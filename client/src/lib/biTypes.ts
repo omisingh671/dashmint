@@ -1,0 +1,193 @@
+export type TimeGrain = 'none' | 'day' | 'week' | 'month' | 'quarter' | 'year';
+export type AggFunction = 'SUM' | 'COUNT' | 'COUNT_DISTINCT' | 'AVG' | 'MIN' | 'MAX' | 'NONE';
+export type FilterOperator =
+  | 'equals'
+  | 'notEquals'
+  | 'contains'
+  | 'greaterThan'
+  | 'lessThan'
+  | 'between'
+  | 'in'
+  | 'isNull'
+  | 'isNotNull';
+
+export type WidgetType = 'kpi' | 'bar' | 'line' | 'area' | 'donut' | 'table';
+export type DatePreset = 'all' | '7d' | '30d' | '90d' | 'ytd' | 'custom';
+
+export interface WidgetJoin {
+  type: 'LEFT' | 'INNER';
+  fromTable?: string;
+  fromColumn: string;
+  relatedTable: string;
+  toColumn: string;
+}
+
+export interface WidgetDimension {
+  key: string;
+  table: string;
+  field: string;
+  label?: string;
+  timeGrain?: TimeGrain;
+}
+
+export interface WidgetMetric {
+  key: string;
+  table: string;
+  field: string;
+  label?: string;
+  function: AggFunction;
+  format?: string;
+}
+
+export interface WidgetFilter {
+  table: string;
+  field: string;
+  operator: FilterOperator;
+  value?: unknown;
+  valueTo?: unknown;
+  sourceWidgetId?: string;
+}
+
+export interface WidgetQueryConfig {
+  baseTable: string;
+  joins?: WidgetJoin[];
+  dimensions?: WidgetDimension[];
+  metrics?: WidgetMetric[];
+  filters?: WidgetFilter[];
+  sortBy?: string;
+  sortOrder?: 'ASC' | 'DESC';
+  limit?: number;
+  dateField?: { table: string; field: string };
+}
+
+export interface WidgetLayoutConfig {
+  colSpan: number;
+  height?: 'sm' | 'md' | 'lg';
+  order: number;
+}
+
+export interface WidgetVisualConfig {
+  format?: 'default' | 'number' | 'currency' | 'percent' | 'date';
+  currencySymbol?: string;
+  showLegend?: boolean;
+  orientation?: 'vertical' | 'horizontal';
+  allowTimeGrainToggle?: boolean;
+}
+
+export interface SlicerConfig {
+  id: string;
+  type: 'dateRange' | 'dropdown';
+  table: string;
+  field: string;
+  label: string;
+  defaultPreset?: DatePreset;
+}
+
+export interface DashboardWidgetModel {
+  id: string;
+  pageId: string;
+  title: string;
+  subtitle?: string | null;
+  type: WidgetType;
+  layoutJson: string;
+  queryConfigJson: string;
+  visualConfigJson: string;
+}
+
+export interface DashboardPageModel {
+  id: string;
+  dashboardId: string;
+  name: string;
+  sortOrder: number;
+  slicersJson: string;
+  widgets: DashboardWidgetModel[];
+}
+
+export interface WidgetColumnMeta {
+  key: string;
+  name: string;
+  displayName: string;
+  type: string;
+  role: 'dimension' | 'metric';
+  function: AggFunction;
+  format?: string;
+  timeGrain?: TimeGrain;
+}
+
+export interface WidgetQueryResult {
+  data: Record<string, unknown>[];
+  columns: WidgetColumnMeta[];
+  totalCount: number;
+  error?: string;
+  comparison?: {
+    previousValue: number | null;
+    currentValue: number | null;
+    deltaPercent: number | null;
+  };
+}
+
+export function safeParseJson<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function formatBiValue(
+  val: unknown,
+  format = 'default',
+  currencySymbol = '$'
+): string {
+  if (val === null || val === undefined || val === '') return '—';
+
+  if (format === 'date') {
+    const d = new Date(String(val));
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleDateString();
+    }
+  }
+
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isNaN(num) && typeof val !== 'boolean') {
+    if (format === 'currency') {
+      const formatted = new Intl.NumberFormat('en-US', {
+        minimumFractionDigits: Number.isInteger(num) ? 0 : 2,
+        maximumFractionDigits: 2
+      }).format(num);
+      return `${currencySymbol}${formatted}`;
+    }
+    if (format === 'percent') {
+      return `${num.toFixed(1)}%`;
+    }
+    if (format === 'number' || typeof val === 'number') {
+      return new Intl.NumberFormat('en-US', {
+        maximumFractionDigits: 2
+      }).format(num);
+    }
+  }
+
+  return String(val);
+}
+
+export function formatCompactNumber(val: number): string {
+  if (Math.abs(val) >= 1_000_000) return `${(val / 1_000_000).toFixed(1)}M`;
+  if (Math.abs(val) >= 1_000) return `${(val / 1_000).toFixed(1)}K`;
+  return String(Math.round(val * 100) / 100);
+}
+
+export function computeDatePresetRange(preset: DatePreset): { from: string; to: string } {
+  const now = new Date();
+  const to = now.toISOString().slice(0, 10);
+
+  if (preset === 'all' || preset === 'custom') {
+    return { from: '', to: '' };
+  }
+  if (preset === 'ytd') {
+    return { from: `${now.getFullYear()}-01-01`, to };
+  }
+  const days = preset === '7d' ? 7 : preset === '30d' ? 30 : 90;
+  const fromDate = new Date(now.getTime() - days * 86400000);
+  return { from: fromDate.toISOString().slice(0, 10), to };
+}

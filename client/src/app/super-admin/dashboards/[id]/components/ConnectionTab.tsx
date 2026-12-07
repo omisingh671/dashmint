@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import api from '@/lib/api';
-import { Save, Play, Settings, Check } from 'lucide-react';
+import { Save, Play, Settings, Check, Server, ExternalLink } from 'lucide-react';
 
 interface ConnectionTabProps {
   dashboardId: string;
@@ -12,6 +13,7 @@ interface ConnectionTabProps {
 }
 
 export default function ConnectionTab({ dashboardId, dashboard, refetch }: ConnectionTabProps) {
+  const queryClient = useQueryClient();
   // Connection form states
   const [host, setHost] = useState('');
   const [port, setPort] = useState('3306');
@@ -52,8 +54,10 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
   const introspectMutation = useMutation({
     mutationFn: () => api.post(`/dashboards/${dashboardId}/introspect`),
     onSuccess: () => {
-      setConnSuccess('Live introspection sync completed successfully. Tables synchronized.');
+      setConnSuccess('Live introspection sync completed successfully. Tables & relations synchronized.');
       setConnError('');
+      queryClient.invalidateQueries({ queryKey: ['relations', dashboardId] });
+      queryClient.invalidateQueries({ queryKey: ['data-sources'] });
       refetch();
     },
     onError: (err: any) => {
@@ -79,7 +83,19 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
       <div className="md:col-span-2 bg-white border border-card-border rounded-2xl p-6.5 shadow-md space-y-6">
-        <h2 className="text-lg font-bold text-text-main">Database Credentials</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-bold text-text-main">Database Credentials</h2>
+          {dashboard?.dataSource && (
+            <Link
+              href={`/super-admin/data-sources/${dashboard.dataSource.id}`}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-3 py-1.5 rounded-xl hover:bg-indigo-100 transition-colors"
+            >
+              <Server className="h-3.5 w-3.5" />
+              Data Source: {dashboard.dataSource.name}
+              <ExternalLink className="h-3 w-3" />
+            </Link>
+          )}
+        </div>
         
         {connSuccess && (
           <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm p-4 rounded-xl flex items-center gap-2.5">

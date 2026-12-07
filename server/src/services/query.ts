@@ -14,17 +14,17 @@ interface QueryParams {
 class ConnectionPoolManager {
   private pools: Map<string, mysql.Pool> = new Map();
 
-  async getPool(dashboardId: string): Promise<mysql.Pool> {
-    if (this.pools.has(dashboardId)) {
-      return this.pools.get(dashboardId)!;
+  async getPool(dataSourceId: string): Promise<mysql.Pool> {
+    if (this.pools.has(dataSourceId)) {
+      return this.pools.get(dataSourceId)!;
     }
 
-    const connInfo = await prisma.databaseConnection.findUnique({
-      where: { dashboardId }
+    const connInfo = await prisma.dataSource.findUnique({
+      where: { id: dataSourceId }
     });
 
     if (!connInfo) {
-      throw new Error(`No database connection configured for dashboard ID ${dashboardId}`);
+      throw new Error(`No data source configured for ID ${dataSourceId}`);
     }
 
     const pool = mysql.createPool({
@@ -39,15 +39,15 @@ class ConnectionPoolManager {
       ssl: connInfo.sslEnabled ? {} : undefined
     });
 
-    this.pools.set(dashboardId, pool);
+    this.pools.set(dataSourceId, pool);
     return pool;
   }
 
-  async closePool(dashboardId: string) {
-    const pool = this.pools.get(dashboardId);
+  async closePool(dataSourceId: string) {
+    const pool = this.pools.get(dataSourceId);
     if (pool) {
       await pool.end();
-      this.pools.delete(dashboardId);
+      this.pools.delete(dataSourceId);
     }
   }
 
@@ -78,10 +78,19 @@ export async function getTableRecords(
   const sortBy = params.sortBy;
   const sortOrder = params.sortOrder === 'DESC' ? 'DESC' : 'ASC';
 
+  const dashboard = await prisma.dashboard.findUnique({
+    where: { id: dashboardId },
+    select: { dataSourceId: true }
+  });
+
+  if (!dashboard?.dataSourceId) {
+    throw new Error(`No data source linked to dashboard '${dashboardId}'`);
+  }
+
   // 1. Fetch schema model and fields from platform database to authenticate visible structures
   const schemaModel = await prisma.schemaModel.findFirst({
     where: {
-      dashboardId,
+      dataSourceId: dashboard.dataSourceId,
       name: tableName,
       isVisible: true
     },
@@ -111,7 +120,7 @@ export async function getTableRecords(
   }
 
   // Get active connection pool
-  const pool = await dbPoolManager.getPool(dashboardId);
+  const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
 
   // 3. Construct search query safely using parameterized criteria
   let whereClause = '';
@@ -214,11 +223,20 @@ export async function getReportRecords(
   const sortBy = params.sortBy;
   const sortOrder = params.sortOrder === 'DESC' ? 'DESC' : 'ASC';
 
+  const dashboard = await prisma.dashboard.findUnique({
+    where: { id: report.dashboardId },
+    select: { dataSourceId: true }
+  });
+
+  if (!dashboard?.dataSourceId) {
+    throw new Error(`No data source linked to dashboard '${report.dashboardId}'`);
+  }
+
   // 1. Fetch all visible columns from platform DB to prevent SQL Injection
   const visibleFields = await prisma.schemaField.findMany({
     where: {
       schemaModel: {
-        dashboardId: report.dashboardId,
+        dataSourceId: dashboard.dataSourceId,
         isVisible: true
       },
       isVisible: true
@@ -376,7 +394,7 @@ export async function getReportRecords(
   }
 
   // Get active connection pool
-  const pool = await dbPoolManager.getPool(report.dashboardId);
+  const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
 
   // 7. Retrieve total count
   let countSql = '';

@@ -64,13 +64,22 @@ router.get('/suggestions', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (r
   }
 
   try {
+    const dashboard = await prisma.dashboard.findUnique({
+      where: { id: dashboardId as string },
+      select: { dataSourceId: true }
+    });
+
+    if (!dashboard?.dataSourceId) {
+      return res.json([]);
+    }
+
     const models = await prisma.schemaModel.findMany({
-      where: { dashboardId: dashboardId as string, isVisible: true },
+      where: { dataSourceId: dashboard.dataSourceId, isVisible: true },
       include: { fields: { where: { isVisible: true } } }
     });
 
     const relations = await prisma.tableRelation.findMany({
-      where: { dashboardId: dashboardId as string }
+      where: { dataSourceId: dashboard.dataSourceId }
     });
 
     const suggestions: any[] = [];

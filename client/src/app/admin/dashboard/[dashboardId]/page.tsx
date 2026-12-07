@@ -2,36 +2,76 @@
 
 import React, { useState } from 'react';
 import { useParams } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import Link from 'next/link';
-import { Database, Table, ArrowRight, Shield, Search, FileSpreadsheet, Layers } from 'lucide-react';
+import {
+  Database,
+  Table,
+  ArrowRight,
+  Shield,
+  Search,
+  FileSpreadsheet,
+  Layers,
+  BarChart3,
+  Settings,
+  Sparkles,
+  Loader2
+} from 'lucide-react';
 import { formatDisplayName } from '@/lib/utils';
+import { DashboardPageModel } from '@/lib/biTypes';
+import { SchemaModelMeta, TableRelationMeta } from '@/lib/types';
+import PowerBiCanvas from '@/components/bi/PowerBiCanvas';
+
+interface DashboardDetailResponse {
+  id: string;
+  name: string;
+  description?: string | null;
+  connection?: { database?: string } | null;
+  dataSource?: {
+    database?: string;
+    relations?: TableRelationMeta[];
+  } | null;
+  models?: SchemaModelMeta[];
+  assignments?: Array<{ permissionsJson: string }>;
+}
 
 export default function DashboardPortalHome() {
   const params = useParams();
+  const queryClient = useQueryClient();
   const dashboardId = params.dashboardId as string;
   const [searchQuery, setSearchQuery] = useState('');
+  const [showRawTables, setShowRawTables] = useState(false);
 
-  // Fetch Dashboard details & assignments
-  const { data: dashboard, isLoading: dl } = useQuery<any>({
+  const { data: dashboard, isLoading: dl } = useQuery<DashboardDetailResponse>({
     queryKey: ['dashboard', dashboardId],
-    queryFn: () => api.get(`/dashboards/${dashboardId}`).then(res => res.data)
+    queryFn: () => api.get<DashboardDetailResponse>(`/dashboards/${dashboardId}`).then(res => res.data)
   });
 
-  if (dl) {
+  const { data: pages, isLoading: pl } = useQuery<DashboardPageModel[]>({
+    queryKey: ['dashboard-pages', dashboardId],
+    queryFn: () => api.get<DashboardPageModel[]>(`/pages/dashboard/${dashboardId}`).then(res => res.data)
+  });
+
+  const autoGenerateMutation = useMutation({
+    mutationFn: () => api.post(`/dashboards/${dashboardId}/auto-generate`, { replaceExisting: false }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['dashboard-pages', dashboardId] });
+      setShowRawTables(false);
+    }
+  });
+
+  if (dl || pl) {
     return (
       <div className="flex flex-1 items-center justify-center p-12">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent"></div>
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
       </div>
     );
   }
 
-  // Filter visible tables/models only
-  const visibleModels = dashboard?.models?.filter((m: any) => m.isVisible) || [];
-
-  // Filter models based on search query
-  const filteredModels = visibleModels.filter((model: any) => {
+  const visibleModels = dashboard?.models?.filter(m => m.isVisible) || [];
+  const relations = dashboard?.dataSource?.relations || [];
+  const filteredModels = visibleModels.filter((model) => {
     const displayName = formatDisplayName(model.displayName || model.name);
     return (
       displayName.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -39,22 +79,61 @@ export default function DashboardPortalHome() {
     );
   });
 
-  // Access control details
-  const isSuperAdmin = dashboard?.assignments?.length === 0;
+  const isSuperAdmin = (dashboard?.assignments?.length ?? 0) === 0;
   let hasExportPermission = isSuperAdmin;
   if (!isSuperAdmin && dashboard?.assignments?.[0]?.permissionsJson) {
     try {
-      const perms = JSON.parse(dashboard.assignments[0].permissionsJson);
+      const perms = JSON.parse(dashboard.assignments[0].permissionsJson) as { export?: boolean };
       hasExportPermission = perms.export === true;
-    } catch (e) {}
+    } catch {
+      hasExportPermission = false;
+    }
+  }
+
+  const hasVisualPages = (pages?.length ?? 0) > 0;
+  const dbName = dashboard?.dataSource?.database || dashboard?.connection?.database;
+
+  if (hasVisualPages && !showRawTables && pages) {
+    return (
+      <PowerBiCanvas
+        dashboardId={dashboardId}
+        dashboardName={dashboard?.name || 'Dashboard'}
+        databaseName={dbName}
+        pages={pages}
+        models={visibleModels}
+        relations={relations}
+        canExport={hasExportPermission}
+        isSuperAdmin={isSuperAdmin}
+        headerActions={
+          <>
+            <button
+              type="button"
+              onClick={() => setShowRawTables(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-card-border text-xs font-bold text-text-main shadow-xs cursor-pointer"
+            >
+              <Table className="h-3.5 w-3.5 text-slate-500" />
+              Browse Tables ({visibleModels.length})
+            </button>
+            {isSuperAdmin && (
+              <Link
+                href={`/super-admin/dashboards/${dashboardId}`}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-card-border text-xs font-bold text-text-main shadow-xs"
+              >
+                <Settings className="h-3.5 w-3.5 text-indigo-600" />
+                Advanced
+              </Link>
+            )}
+          </>
+        }
+      />
+    );
   }
 
   return (
     <div className="flex-1 w-full px-6 lg:px-12 py-10 space-y-8 select-none">
-      {/* Premium Hero Welcome Banner */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-tr from-slate-900 via-indigo-950 to-indigo-900 p-8 md:p-10 shadow-xl border border-indigo-900/40 text-white">
-        <div className="absolute top-[-50%] right-[-10%] w-[350px] h-[350px] rounded-full bg-indigo-500/10 blur-[100px] pointer-events-none"></div>
-        <div className="absolute bottom-[-20%] left-[10%] w-[200px] h-[200px] rounded-full bg-indigo-600/15 blur-[80px] pointer-events-none"></div>
+        <div className="absolute top-[-50%] right-[-10%] w-[350px] h-[350px] rounded-full bg-indigo-500/10 blur-[100px] pointer-events-none" />
+        <div className="absolute bottom-[-20%] left-[10%] w-[200px] h-[200px] rounded-full bg-indigo-600/15 blur-[80px] pointer-events-none" />
 
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-3">
@@ -63,19 +142,55 @@ export default function DashboardPortalHome() {
               Database Portal Active
             </div>
             <h1 className="text-3xl md:text-4xl font-black tracking-tight text-white leading-tight">
-              Welcome to the {dashboard?.name} Portal
+              {dashboard?.name}
             </h1>
             <p className="text-indigo-200/80 max-w-xl text-sm leading-relaxed font-medium">
-              {dashboard?.description || 'This is your custom database portal dashboard. Browse sidebar options or use the table cards below to perform dynamic queries, search column records, and export reports.'}
+              {dashboard?.description || 'Auto-generate an interactive Power BI dashboard or browse database tables below.'}
             </p>
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            {!hasVisualPages && isSuperAdmin && visibleModels.length > 0 && (
+              <button
+                type="button"
+                disabled={autoGenerateMutation.isPending}
+                onClick={() => autoGenerateMutation.mutate()}
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-lg cursor-pointer disabled:opacity-60"
+              >
+                {autoGenerateMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
+                {autoGenerateMutation.isPending ? 'Building Charts...' : 'Auto-Generate Power BI Dashboard'}
+              </button>
+            )}
+            {hasVisualPages && (
+              <button
+                type="button"
+                onClick={() => setShowRawTables(false)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-indigo-950 font-bold text-xs shadow-lg cursor-pointer hover:bg-indigo-50"
+              >
+                <BarChart3 className="h-4 w-4" />
+                View Interactive Charts
+              </button>
+            )}
+            {isSuperAdmin && (
+              <Link
+                href={`/super-admin/dashboards/${dashboardId}`}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-500/30 hover:bg-indigo-500/40 text-white border border-indigo-400/30 font-bold text-xs"
+              >
+                <Settings className="h-4 w-4" />
+                Advanced Config
+              </Link>
+            )}
           </div>
         </div>
 
-        {/* Dashboard Quick Stats Bar inside banner */}
         <div className="relative z-10 grid grid-cols-2 sm:grid-cols-3 gap-4 mt-8 pt-6 border-t border-indigo-900/60 text-xs">
           <div className="space-y-1">
             <p className="text-indigo-300/60 uppercase font-extrabold tracking-widest text-[10px]">Database Name</p>
-            <p className="text-base font-bold truncate text-white">{dashboard?.connection?.database || '-'}</p>
+            <p className="text-base font-bold truncate text-white">{dbName || '-'}</p>
           </div>
           <div className="space-y-1">
             <p className="text-indigo-300/60 uppercase font-extrabold tracking-widest text-[10px]">Available Tables</p>
@@ -94,7 +209,6 @@ export default function DashboardPortalHome() {
         </div>
       </div>
 
-      {/* Main Content Area */}
       <div className="space-y-6 pt-2">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -102,7 +216,6 @@ export default function DashboardPortalHome() {
             <p className="text-xs text-text-muted mt-1 font-medium">Search or select a table from the connection schema to inspect its rows.</p>
           </div>
 
-          {/* Quick Table Search bar */}
           <div className="relative w-full sm:w-80">
             <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none">
               <Search className="h-4 w-4 text-text-muted" />
@@ -117,10 +230,9 @@ export default function DashboardPortalHome() {
           </div>
         </div>
 
-        {/* Responsive Tables Cards Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
           {filteredModels.length > 0 ? (
-            filteredModels.map((model: any) => (
+            filteredModels.map((model) => (
               <Link
                 key={model.id}
                 href={`/admin/dashboard/${dashboardId}/${model.name}`}

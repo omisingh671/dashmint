@@ -38,4 +38,12 @@ This document outlines the next milestones for the Dashmint dynamic dashboard en
 - [x] **Expanded Predefined Business Packs**: Added **CRM / Sales**, **SaaS / Subscriptions**, **Healthcare / Clinic**, and **Project Management** categories.
 - [x] **Intuitive Builder UI & Preview**: Add aggregation selects per column, default sorting inputs, suggestion loader drawer, and test report generation with interactive preview.
 
+## Milestone 5: Multi-DB Power BI Visual Analytics Platform
+*Goal: Connect multiple MySQL databases from one Main Hub and auto-generate interactive Power BI-style dashboards with minimal non-technical tweaking.*
+
+- [x] **Phase 1 — Main Multi-DB Hub & Relation Discovery**: Decoupled `DataSource` from `Dashboard`, added `semanticRole`/`displayFormat` classification, 3-signal FK-less relation discovery with live data previews, and guided 3-step Connect DB Wizard.
+- [x] **Phase 2 — BI Query Engine Upgrade**: Added `executeWidgetQuery` with time-grain grouping (`day`/`week`/`month`/`quarter`/`year`), multi-hop joins, `COUNT_DISTINCT`, runtime slicers, cross-filters, batch widget queries, and CSV export.
+- [x] **Phase 3 — Power BI Canvas & ECharts Suite**: Added `DashboardPage` and `DashboardWidget` models, React 19 ECharts wrapper, KPI cards, Bar/Line/Area/Donut/Table widgets, `SlicerBar`, page tabs, and click-to-cross-filter.
+- [x] **Phase 4 — Auto-Dashboard Generator & Plain-English Tweaks**: Added `generateAutoDashboard`, wired one-click auto-generation into the Connect DB Wizard, built Super Admin in-canvas Edit Mode + plain-English `WidgetEditorDrawer`, and extracted `ReportsTab.tsx` from `dashboards/[id]/page.tsx`.
+
 

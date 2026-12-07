@@ -1,0 +1,596 @@
+import prisma from '../lib/prisma.js';
+import { dbPoolManager } from './query.js';
+
+export type TimeGrain = 'none' | 'day' | 'week' | 'month' | 'quarter' | 'year';
+export type AggFunction = 'SUM' | 'COUNT' | 'COUNT_DISTINCT' | 'AVG' | 'MIN' | 'MAX' | 'NONE';
+export type FilterOperator =
+  | 'equals'
+  | 'notEquals'
+  | 'contains'
+  | 'greaterThan'
+  | 'lessThan'
+  | 'between'
+  | 'in'
+  | 'isNull'
+  | 'isNotNull';
+
+export interface WidgetJoin {
+  type: 'LEFT' | 'INNER';
+  fromTable?: string;
+  fromColumn: string;
+  relatedTable: string;
+  toColumn: string;
+}
+
+export interface WidgetDimension {
+  key: string;
+  table: string;
+  field: string;
+  label?: string;
+  timeGrain?: TimeGrain;
+}
+
+export interface WidgetMetric {
+  key: string;
+  table: string;
+  field: string;
+  label?: string;
+  function: AggFunction;
+  format?: string;
+}
+
+export interface WidgetFilter {
+  table: string;
+  field: string;
+  operator: FilterOperator;
+  value?: any;
+  valueTo?: any;
+}
+
+export interface WidgetQueryConfig {
+  baseTable: string;
+  joins?: WidgetJoin[];
+  dimensions?: WidgetDimension[];
+  metrics?: WidgetMetric[];
+  filters?: WidgetFilter[];
+  sortBy?: string;
+  sortOrder?: 'ASC' | 'DESC';
+  limit?: number;
+  dateField?: { table: string; field: string };
+}
+
+export interface WidgetRuntimeParams {
+  page?: number;
+  limit?: number;
+  search?: string;
+  sortBy?: string;
+  sortOrder?: 'ASC' | 'DESC';
+  slicers?: WidgetFilter[];
+  crossFilters?: WidgetFilter[];
+  includeTotal?: boolean;
+  includeComparison?: boolean;
+}
+
+export interface WidgetColumnMeta {
+  key: string;
+  name: string;
+  displayName: string;
+  type: string;
+  role: 'dimension' | 'metric';
+  function: AggFunction;
+  format?: string;
+  timeGrain?: TimeGrain;
+}
+
+export interface WidgetQueryResult {
+  data: Record<string, any>[];
+  columns: WidgetColumnMeta[];
+  totalCount: number;
+  comparison?: {
+    previousValue: number | null;
+    currentValue: number | null;
+    deltaPercent: number | null;
+  };
+}
+
+function assertSafeAlias(alias: string): string {
+  if (!/^[a-zA-Z0-9_.\- ]{1,80}$/.test(alias)) {
+    throw new Error(`Invalid column alias: ${alias}`);
+  }
+  return alias;
+}
+
+function buildTimeGrainExpression(table: string, field: string, grain: TimeGrain): string {
+  const col = `\`${table}\`.\`${field}\``;
+  switch (grain) {
+    case 'day':
+      return `DATE_FORMAT(${col}, '%Y-%m-%d')`;
+    case 'week':
+      return `DATE_FORMAT(${col}, '%x-W%v')`;
+    case 'month':
+      return `DATE_FORMAT(${col}, '%Y-%m')`;
+    case 'quarter':
+      return `CONCAT(YEAR(${col}), '-Q', QUARTER(${col}))`;
+    case 'year':
+      return `CAST(YEAR(${col}) AS CHAR)`;
+    default:
+      return col;
+  }
+}
+
+function normalizeDateEndBound(val: any, fieldType: string): any {
+  if (
+    typeof val === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(val) &&
+    ['datetime', 'timestamp'].some(t => fieldType.toLowerCase().includes(t))
+  ) {
+    return `${val} 23:59:59`;
+  }
+  return val;
+}
+
+function coerceResultValue(val: any, role: 'dimension' | 'metric', fn: AggFunction): any {
+  if (val === null || val === undefined) return val;
+  if (role === 'metric' && fn !== 'NONE' && typeof val === 'string' && /^-?\d+(\.\d+)?$/.test(val)) {
+    return Number(val);
+  }
+  if (typeof val === 'bigint') {
+    return Number(val);
+  }
+  return val;
+}
+
+function buildWhereParts(
+  filters: WidgetFilter[],
+  validFieldKeys: Set<string>,
+  fieldTypeMap: Map<string, string>
+): { conditions: string[]; params: any[] } {
+  const conditions: string[] = [];
+  const params: any[] = [];
+
+  for (const filter of filters) {
+    const key = `${filter.table}.${filter.field}`;
+    if (!validFieldKeys.has(key)) {
+      throw new Error(`Invalid filter column: ${key}`);
+    }
+
+    const colExpr = `\`${filter.table}\`.\`${filter.field}\``;
+    const fType = fieldTypeMap.get(key) || 'varchar';
+
+    switch (filter.operator) {
+      case 'equals':
+        if (filter.value === null) {
+          conditions.push(`${colExpr} IS NULL`);
+        } else {
+          conditions.push(`${colExpr} = ?`);
+          params.push(filter.value);
+        }
+        break;
+      case 'notEquals':
+        if (filter.value === null) {
+          conditions.push(`${colExpr} IS NOT NULL`);
+        } else {
+          conditions.push(`${colExpr} <> ?`);
+          params.push(filter.value);
+        }
+        break;
+      case 'contains':
+        conditions.push(`${colExpr} LIKE ?`);
+        params.push(`%${filter.value ?? ''}%`);
+        break;
+      case 'greaterThan':
+        conditions.push(`${colExpr} > ?`);
+        params.push(filter.value);
+        break;
+      case 'lessThan':
+        conditions.push(`${colExpr} < ?`);
+        params.push(normalizeDateEndBound(filter.value, fType));
+        break;
+      case 'between':
+        if (filter.value !== undefined && filter.value !== '' && filter.valueTo !== undefined && filter.valueTo !== '') {
+          conditions.push(`${colExpr} >= ? AND ${colExpr} <= ?`);
+          params.push(filter.value, normalizeDateEndBound(filter.valueTo, fType));
+        } else if (filter.value !== undefined && filter.value !== '') {
+          conditions.push(`${colExpr} >= ?`);
+          params.push(filter.value);
+        } else if (filter.valueTo !== undefined && filter.valueTo !== '') {
+          conditions.push(`${colExpr} <= ?`);
+          params.push(normalizeDateEndBound(filter.valueTo, fType));
+        }
+        break;
+      case 'in': {
+        const vals = Array.isArray(filter.value) ? filter.value : [filter.value];
+        const cleanVals = vals.filter(v => v !== undefined && v !== '');
+        if (cleanVals.length > 0) {
+          const placeholders = cleanVals.map(() => '?').join(', ');
+          conditions.push(`${colExpr} IN (${placeholders})`);
+          params.push(...cleanVals);
+        }
+        break;
+      }
+      case 'isNull':
+        conditions.push(`${colExpr} IS NULL`);
+        break;
+      case 'isNotNull':
+        conditions.push(`${colExpr} IS NOT NULL`);
+        break;
+      default:
+        break;
+    }
+  }
+
+  return { conditions, params };
+}
+
+/**
+ * Executes a Power BI-style widget query with time-grain grouping, multi-hop joins,
+ * aggregations, runtime slicers, cross-filters, and optional KPI period comparisons.
+ */
+export async function executeWidgetQuery(
+  dashboardId: string,
+  config: WidgetQueryConfig,
+  runtime: WidgetRuntimeParams = {}
+): Promise<WidgetQueryResult> {
+  const dashboard = await prisma.dashboard.findUnique({
+    where: { id: dashboardId },
+    select: { dataSourceId: true }
+  });
+
+  if (!dashboard?.dataSourceId) {
+    throw new Error(`No data source linked to dashboard '${dashboardId}'`);
+  }
+
+  const visibleFields = await prisma.schemaField.findMany({
+    where: {
+      schemaModel: {
+        dataSourceId: dashboard.dataSourceId,
+        isVisible: true
+      },
+      isVisible: true
+    },
+    include: {
+      schemaModel: true
+    }
+  });
+
+  const validTables = new Set(visibleFields.map(f => f.schemaModel.name));
+  const validFieldKeys = new Set(visibleFields.map(f => `${f.schemaModel.name}.${f.name}`));
+  const fieldTypeMap = new Map(visibleFields.map(f => [`${f.schemaModel.name}.${f.name}`, f.type]));
+  const fieldMetaMap = new Map(visibleFields.map(f => [`${f.schemaModel.name}.${f.name}`, f]));
+
+  if (!validTables.has(config.baseTable)) {
+    throw new Error(`Invalid base table: ${config.baseTable}`);
+  }
+
+  const dimensions = config.dimensions || [];
+  const metrics = config.metrics || [];
+  if (dimensions.length === 0 && metrics.length === 0) {
+    return { data: [], columns: [], totalCount: 0 };
+  }
+
+  // 1. Build multi-hop FROM / JOIN clauses
+  const joinedTables = new Set<string>([config.baseTable]);
+  let sqlFrom = `FROM \`${config.baseTable}\``;
+
+  for (const join of config.joins || []) {
+    const sourceTable = join.fromTable || config.baseTable;
+    if (!joinedTables.has(sourceTable)) {
+      throw new Error(`Join source table '${sourceTable}' must be baseTable or already joined`);
+    }
+    if (!validTables.has(join.relatedTable)) {
+      throw new Error(`Invalid join table: ${join.relatedTable}`);
+    }
+    if (joinedTables.has(join.relatedTable)) {
+      continue;
+    }
+
+    const fromKey = `${sourceTable}.${join.fromColumn}`;
+    const toKey = `${join.relatedTable}.${join.toColumn}`;
+    if (!validFieldKeys.has(fromKey) || !validFieldKeys.has(toKey)) {
+      throw new Error(`Invalid join condition: ${fromKey} = ${toKey}`);
+    }
+
+    const joinType = join.type === 'INNER' ? 'INNER JOIN' : 'LEFT JOIN';
+    sqlFrom += ` ${joinType} \`${join.relatedTable}\` ON \`${sourceTable}\`.\`${join.fromColumn}\` = \`${join.relatedTable}\`.\`${join.toColumn}\``;
+    joinedTables.add(join.relatedTable);
+  }
+
+  // 2. Validate & construct SELECT + GROUP BY clauses
+  const selectParts: string[] = [];
+  const groupByParts: string[] = [];
+  const columnsMeta: WidgetColumnMeta[] = [];
+  const aliasToExpr = new Map<string, string>();
+  const usedKeys = new Set<string>();
+
+  const hasAggregation = metrics.some(m => m.function && m.function !== 'NONE');
+
+  for (const dim of dimensions) {
+    const keyRef = `${dim.table}.${dim.field}`;
+    if (!validFieldKeys.has(keyRef)) {
+      throw new Error(`Unauthorized or invalid dimension column: ${keyRef}`);
+    }
+    if (!joinedTables.has(dim.table)) {
+      throw new Error(`Dimension table '${dim.table}' is not in FROM/JOIN clause`);
+    }
+
+    const safeKey = assertSafeAlias(dim.key);
+    if (usedKeys.has(safeKey)) throw new Error(`Duplicate column key: ${safeKey}`);
+    usedKeys.add(safeKey);
+
+    const grain: TimeGrain = dim.timeGrain || 'none';
+    const expr = buildTimeGrainExpression(dim.table, dim.field, grain);
+    selectParts.push(`${expr} AS \`${safeKey}\``);
+    aliasToExpr.set(safeKey, expr);
+
+    if (hasAggregation) {
+      groupByParts.push(expr);
+    }
+
+    const fMeta = fieldMetaMap.get(keyRef);
+    columnsMeta.push({
+      key: safeKey,
+      name: keyRef,
+      displayName: dim.label || fMeta?.displayName || dim.field,
+      type: fMeta?.type || 'varchar',
+      role: 'dimension',
+      function: 'NONE',
+      format: fMeta?.displayFormat,
+      timeGrain: grain
+    });
+  }
+
+  for (const metric of metrics) {
+    const keyRef = `${metric.table}.${metric.field}`;
+    if (!validFieldKeys.has(keyRef)) {
+      throw new Error(`Unauthorized or invalid metric column: ${keyRef}`);
+    }
+    if (!joinedTables.has(metric.table)) {
+      throw new Error(`Metric table '${metric.table}' is not in FROM/JOIN clause`);
+    }
+
+    const safeKey = assertSafeAlias(metric.key);
+    if (usedKeys.has(safeKey)) throw new Error(`Duplicate column key: ${safeKey}`);
+    usedKeys.add(safeKey);
+
+    const fn = (metric.function || 'NONE').toUpperCase() as AggFunction;
+    let expr = `\`${metric.table}\`.\`${metric.field}\``;
+
+    if (fn === 'COUNT_DISTINCT') {
+      expr = `COUNT(DISTINCT \`${metric.table}\`.\`${metric.field}\`)`;
+    } else if (['SUM', 'COUNT', 'AVG', 'MIN', 'MAX'].includes(fn)) {
+      expr = `${fn}(\`${metric.table}\`.\`${metric.field}\`)`;
+    } else if (fn !== 'NONE') {
+      throw new Error(`Invalid aggregation function: ${fn}`);
+    } else if (hasAggregation) {
+      groupByParts.push(expr);
+    }
+
+    selectParts.push(`${expr} AS \`${safeKey}\``);
+    aliasToExpr.set(safeKey, expr);
+
+    const fMeta = fieldMetaMap.get(keyRef);
+    columnsMeta.push({
+      key: safeKey,
+      name: keyRef,
+      displayName: metric.label || fMeta?.displayName || metric.field,
+      type: fMeta?.type || 'decimal',
+      role: 'metric',
+      function: fn,
+      format: metric.format || fMeta?.displayFormat
+    });
+  }
+
+  // 3. Build WHERE clause (static filters + runtime slicers + cross-filters + search)
+  const applySlicerList = (list: WidgetFilter[] = []) =>
+    list.filter(f => joinedTables.has(f.table));
+
+  const allFilters = [
+    ...(config.filters || []),
+    ...applySlicerList(runtime.slicers),
+    ...applySlicerList(runtime.crossFilters)
+  ];
+
+  const { conditions, params } = buildWhereParts(allFilters, validFieldKeys, fieldTypeMap);
+
+  if (runtime.search && runtime.search.trim()) {
+    const searchStr = `%${runtime.search.trim()}%`;
+    const searchParts: string[] = [];
+    const projectedCols = [...dimensions, ...metrics];
+    for (const col of projectedCols) {
+      const fMeta = fieldMetaMap.get(`${col.table}.${col.field}`);
+      if (fMeta && ['varchar', 'text', 'char', 'string'].some(t => fMeta.type.toLowerCase().includes(t))) {
+        searchParts.push(`\`${col.table}\`.\`${col.field}\` LIKE ?`);
+        params.push(searchStr);
+      }
+    }
+    if (searchParts.length > 0) {
+      conditions.push(`(${searchParts.join(' OR ')})`);
+    }
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const groupByClause = hasAggregation && groupByParts.length > 0 ? `GROUP BY ${groupByParts.join(', ')}` : '';
+
+  // 4. Build ORDER BY clause
+  let orderByClause = '';
+  const activeSortBy = runtime.sortBy || config.sortBy;
+  const activeSortOrder = (runtime.sortOrder || config.sortOrder) === 'DESC' ? 'DESC' : 'ASC';
+
+  if (activeSortBy) {
+    if (aliasToExpr.has(activeSortBy)) {
+      orderByClause = `ORDER BY \`${activeSortBy}\` ${activeSortOrder}`;
+    } else if (validFieldKeys.has(activeSortBy)) {
+      const [sTable, sField] = activeSortBy.split('.');
+      if (!joinedTables.has(sTable)) {
+        throw new Error(`Sort column table '${sTable}' is not in FROM/JOIN clause`);
+      }
+      if (hasAggregation) {
+        const matchingDim = dimensions.find(d => `${d.table}.${d.field}` === activeSortBy);
+        const matchingRawMetric = metrics.find(m => m.function === 'NONE' && `${m.table}.${m.field}` === activeSortBy);
+        const projected = matchingDim || matchingRawMetric;
+        if (!projected) {
+          throw new Error(`Cannot sort aggregated query by ungrouped column '${activeSortBy}'`);
+        }
+        orderByClause = `ORDER BY \`${projected.key}\` ${activeSortOrder}`;
+      } else {
+        orderByClause = `ORDER BY \`${sTable}\`.\`${sField}\` ${activeSortOrder}`;
+      }
+    } else {
+      throw new Error(`Invalid sort column: ${activeSortBy}`);
+    }
+  } else {
+    const timeDim = dimensions.find(d => d.timeGrain && d.timeGrain !== 'none');
+    if (timeDim) {
+      orderByClause = `ORDER BY \`${timeDim.key}\` ASC`;
+    } else if (hasAggregation && dimensions.length > 0 && metrics.length > 0) {
+      orderByClause = `ORDER BY \`${metrics[0].key}\` DESC`;
+    }
+  }
+
+  // 5. Pagination / Limit
+  const effectiveLimit = Math.min(50000, Math.max(1, Number(runtime.limit ?? config.limit ?? 200)));
+  const page = Math.max(1, Number(runtime.page || 1));
+  const offset = (page - 1) * effectiveLimit;
+
+  const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
+
+  let totalCount = 0;
+  if (runtime.includeTotal) {
+    const countSql =
+      hasAggregation && groupByParts.length > 0
+        ? `SELECT COUNT(*) AS total FROM (SELECT 1 ${sqlFrom} ${whereClause} ${groupByClause}) AS sub`
+        : `SELECT COUNT(*) AS total ${sqlFrom} ${whereClause}`;
+    const [countRes] = await pool.query(countSql, params);
+    totalCount = Number((countRes as any)[0]?.total || 0);
+  }
+
+  const recordsSql = `
+    SELECT ${selectParts.join(', ')}
+    ${sqlFrom}
+    ${whereClause}
+    ${groupByClause}
+    ${orderByClause}
+    LIMIT ? OFFSET ?
+  `;
+
+  const [rawRows] = await pool.query(recordsSql, [...params, effectiveLimit, offset]);
+  const data = (rawRows as Record<string, any>[]).map(row => {
+    const cleaned: Record<string, any> = {};
+    for (const col of columnsMeta) {
+      cleaned[col.key] = coerceResultValue(row[col.key], col.role, col.function);
+    }
+    return cleaned;
+  });
+
+  if (!runtime.includeTotal) {
+    totalCount = data.length;
+  }
+
+  // 6. Optional previous-period comparison for KPI cards
+  let comparison: WidgetQueryResult['comparison'];
+  if (runtime.includeComparison && dimensions.length === 0 && metrics.length === 1) {
+    const dateTarget = config.dateField;
+    const activeDateRange = (runtime.slicers || []).find(
+      s =>
+        s.operator === 'between' &&
+        s.value &&
+        s.valueTo &&
+        (!dateTarget || (s.table === dateTarget.table && s.field === dateTarget.field))
+    );
+
+    if (activeDateRange && joinedTables.has(activeDateRange.table)) {
+      const startMs = Date.parse(String(activeDateRange.value));
+      const endMs = Date.parse(String(activeDateRange.valueTo));
+      if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs >= startMs) {
+        const spanMs = endMs - startMs + 86400000;
+        const prevEnd = new Date(startMs - 86400000).toISOString().slice(0, 10);
+        const prevStart = new Date(startMs - spanMs).toISOString().slice(0, 10);
+
+        const prevFilters = allFilters.map(f =>
+          f === activeDateRange ? { ...f, value: prevStart, valueTo: prevEnd } : f
+        );
+        const prevWhere = buildWhereParts(prevFilters, validFieldKeys, fieldTypeMap);
+        const prevWhereSql = prevWhere.conditions.length > 0 ? `WHERE ${prevWhere.conditions.join(' AND ')}` : '';
+        const prevSql = `SELECT ${selectParts[0]} ${sqlFrom} ${prevWhereSql}`;
+        const [prevRows] = await pool.query(prevSql, prevWhere.params);
+        const rawPrev = (prevRows as any[])[0]?.[metrics[0].key];
+        const prevVal = rawPrev != null ? Number(rawPrev) : null;
+        const currVal = data[0]?.[metrics[0].key] != null ? Number(data[0][metrics[0].key]) : null;
+
+        let deltaPercent: number | null = null;
+        if (currVal !== null && prevVal !== null && prevVal !== 0) {
+          deltaPercent = Number((((currVal - prevVal) / Math.abs(prevVal)) * 100).toFixed(1));
+        }
+
+        comparison = {
+          previousValue: prevVal,
+          currentValue: currVal,
+          deltaPercent
+        };
+      }
+    }
+  }
+
+  return { data, columns: columnsMeta, totalCount, comparison };
+}
+
+/**
+ * Fetches distinct values for a slicer dropdown safely from the linked DataSource.
+ */
+export async function getSlicerDistinctValues(
+  dashboardId: string,
+  table: string,
+  field: string,
+  search = '',
+  limit = 100
+): Promise<string[]> {
+  const dashboard = await prisma.dashboard.findUnique({
+    where: { id: dashboardId },
+    select: { dataSourceId: true }
+  });
+
+  if (!dashboard?.dataSourceId) {
+    throw new Error(`No data source linked to dashboard '${dashboardId}'`);
+  }
+
+  const schemaField = await prisma.schemaField.findFirst({
+    where: {
+      name: field,
+      isVisible: true,
+      schemaModel: {
+        dataSourceId: dashboard.dataSourceId,
+        name: table,
+        isVisible: true
+      }
+    }
+  });
+
+  if (!schemaField) {
+    throw new Error(`Invalid slicer field: ${table}.${field}`);
+  }
+
+  const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
+  const safeLimit = Math.min(200, Math.max(1, limit));
+
+  const params: any[] = [];
+  let searchSql = '';
+  if (search.trim()) {
+    searchSql = `AND \`${field}\` LIKE ?`;
+    params.push(`%${search.trim()}%`);
+  }
+  params.push(safeLimit);
+
+  const [rows] = await pool.query(
+    `SELECT DISTINCT \`${field}\` AS val
+     FROM \`${table}\`
+     WHERE \`${field}\` IS NOT NULL ${searchSql}
+     ORDER BY \`${field}\` ASC
+     LIMIT ?`,
+    params
+  );
+
+  return (rows as any[])
+    .map(r => r.val)
+    .filter(v => v !== null && v !== undefined && String(v) !== '')
+    .map(v => String(v));
+}

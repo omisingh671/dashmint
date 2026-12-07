@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import api from '@/lib/api';
+import api, { API_BASE_URL } from '@/lib/api';
 import { Download, Search, ChevronUp, ChevronDown, RefreshCw, AlertCircle } from 'lucide-react';
 import { formatDisplayName } from '@/lib/utils';
 
@@ -93,7 +93,7 @@ export default function DynamicTableView() {
     if (!canExport) return;
     
     // Construct download url with current search and sorting configurations
-    const url = new URL(`http://localhost:5000/api/query/${dashboardId}/${tableName}/export`);
+    const url = new URL(`${API_BASE_URL}/query/${dashboardId}/${tableName}/export`);
     if (debouncedSearch) url.searchParams.append('search', debouncedSearch);
     if (sortBy) {
       url.searchParams.append('sortBy', sortBy);

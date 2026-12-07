@@ -398,6 +398,17 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
                           />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
+                              {sug.confidence && (
+                                <span
+                                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                                    sug.confidence === 'high'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {sug.confidence}
+                                </span>
+                              )}
                               <span className="text-xs font-black text-text-main font-mono">{sug.fromTable}</span>
                               <span className="text-text-muted text-xs font-mono">.{sug.fromColumn}</span>
                               <span className="text-indigo-600 text-xs font-bold font-mono">➔</span>
@@ -405,8 +416,14 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
                               <span className="text-text-muted text-xs font-mono">.{sug.toColumn}</span>
                             </div>
                             <div className="text-[10px] text-text-muted mt-1 font-semibold">
-                              Links source <span className="font-bold text-text-main">{sug.fromDisplayName}</span> to target <span className="font-bold text-text-main">{sug.toDisplayName}</span>
+                              {sug.reason || `Links source ${sug.fromDisplayName} to target ${sug.toDisplayName}`}
                             </div>
+                            {sug.samplePreview && (
+                              <div className="text-[10px] text-slate-600 mt-1 bg-slate-50 border border-card-border rounded px-2 py-0.5 inline-block">
+                                Example: <span className="font-mono">{sug.samplePreview.sourceValue}</span> →{' '}
+                                <span className="font-bold text-text-main">{sug.samplePreview.targetLabel}</span>
+                              </div>
+                            )}
                           </div>
                         </div>
                       );

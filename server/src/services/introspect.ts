@@ -2,18 +2,142 @@ import mysql from 'mysql2/promise';
 import prisma from '../lib/prisma.js';
 import { decrypt } from '../lib/crypto.js';
 
+export type SemanticRole = 'id' | 'date' | 'metric' | 'dimension' | 'text';
+export type DisplayFormat = 'default' | 'number' | 'currency' | 'percent' | 'date';
 
-interface ParsedField {
+export interface ParsedField {
   name: string;
   type: string;
   isPrimaryKey: boolean;
   isNullable: boolean;
   isUnique: boolean;
+  semanticRole: SemanticRole;
+  displayFormat: DisplayFormat;
 }
 
-interface ParsedModel {
+export interface ParsedModel {
   name: string;
   fields: ParsedField[];
+}
+
+const NOISE_TABLES = new Set([
+  '_prisma_migrations',
+  'migrations',
+  'knex_migrations',
+  'knex_migrations_lock',
+  'sequelizemeta',
+  'typeorm_metadata',
+  'sessions',
+  'session',
+  'password_resets',
+  'password_reset_tokens',
+  'failed_jobs',
+  'jobs',
+  'job_batches',
+  'cache',
+  'cache_locks',
+  'personal_access_tokens'
+]);
+
+export function isNoiseTable(tableName: string): boolean {
+  const lower = tableName.toLowerCase();
+  return NOISE_TABLES.has(lower) || lower.startsWith('_prisma');
+}
+
+export function classifyFieldSemantics(
+  fieldName: string,
+  dataType: string,
+  isPrimaryKey: boolean
+): { semanticRole: SemanticRole; displayFormat: DisplayFormat } {
+  const lowerName = fieldName.toLowerCase();
+  const lowerType = dataType.toLowerCase();
+
+  // 1. Primary keys or foreign-key-like identifiers
+  const isIdType = ['int', 'bigint', 'varchar', 'char', 'uuid', 'binary', 'string'].some(t =>
+    lowerType.includes(t)
+  );
+  if (
+    isPrimaryKey ||
+    lowerName === 'id' ||
+    lowerName === '_id' ||
+    (isIdType &&
+      (lowerName.endsWith('_id') ||
+        (lowerName.endsWith('id') && lowerName.length > 2 && /[a-z]id$/i.test(fieldName)) ||
+        lowerName.endsWith('_uuid') ||
+        lowerName === 'uuid'))
+  ) {
+    return { semanticRole: 'id', displayFormat: 'default' };
+  }
+
+  // 2. Date / time columns
+  if (['date', 'datetime', 'timestamp', 'time', 'year'].some(t => lowerType.includes(t))) {
+    return { semanticRole: 'date', displayFormat: 'date' };
+  }
+
+  // 3. Long / unstructured text or sensitive strings
+  if (
+    ['text', 'longtext', 'mediumtext', 'json', 'blob'].some(t => lowerType.includes(t)) ||
+    ['password', 'hash', 'token', 'secret', 'description', 'bio', 'notes', 'comment', 'address', 'url', 'avatar'].some(
+      kw => lowerName.includes(kw)
+    )
+  ) {
+    return { semanticRole: 'text', displayFormat: 'default' };
+  }
+
+  // 4. Boolean / flag fields treated as dimensions
+  if (
+    lowerType === 'boolean' ||
+    lowerType === 'tinyint' ||
+    lowerName.startsWith('is_') ||
+    lowerName.startsWith('has_') ||
+    /^is[A-Z]/.test(fieldName) ||
+    /^has[A-Z]/.test(fieldName)
+  ) {
+    return { semanticRole: 'dimension', displayFormat: 'default' };
+  }
+
+  // 5. Numeric metrics
+  const isNumeric = ['int', 'bigint', 'smallint', 'mediumint', 'decimal', 'float', 'double', 'numeric', 'real'].some(
+    t => lowerType.includes(t)
+  );
+  if (isNumeric) {
+    const isCurrency = [
+      'amount',
+      'price',
+      'cost',
+      'total',
+      'revenue',
+      'fee',
+      'salary',
+      'tax',
+      'discount',
+      'paid',
+      'rate',
+      'balance',
+      'minor',
+      'budget',
+      'profit',
+      'spend',
+      'ltv',
+      'income',
+      'fare'
+    ].some(kw => lowerName.includes(kw));
+    if (isCurrency) {
+      return { semanticRole: 'metric', displayFormat: 'currency' };
+    }
+
+    const isPercent = ['percent', 'pct', 'ratio', 'share', 'margin', 'occupancy', 'completion'].some(kw =>
+      lowerName.includes(kw)
+    );
+    if (isPercent) {
+      return { semanticRole: 'metric', displayFormat: 'percent' };
+    }
+
+    return { semanticRole: 'metric', displayFormat: 'number' };
+  }
+
+  // 6. Default categorical/lookup dimension
+  return { semanticRole: 'dimension', displayFormat: 'default' };
 }
 
 function formatName(name: string): string {
@@ -28,46 +152,94 @@ function formatName(name: string): string {
     .trim();
 }
 
+export interface ConnectionInput {
+  host: string;
+  port: number | string;
+  username: string;
+  password: string;
+  database: string;
+  sslEnabled?: boolean;
+}
+
 /**
- * Introspects a live MySQL database to retrieve tables and field metadata
+ * Tests live connectivity to a MySQL database without persisting anything.
+ */
+export async function testMySQLConnection(connInfo: ConnectionInput, isEncrypted = false): Promise<{ version: string; tableCount: number }> {
+  let connection;
+  try {
+    connection = await mysql.createConnection({
+      host: connInfo.host,
+      port: typeof connInfo.port === 'string' ? parseInt(connInfo.port, 10) : connInfo.port,
+      user: connInfo.username,
+      password: isEncrypted ? decrypt(connInfo.password) : connInfo.password,
+      database: connInfo.database,
+      connectTimeout: 8000,
+      ssl: connInfo.sslEnabled ? {} : undefined
+    });
+
+    const [[versionRow]]: any = await connection.query('SELECT VERSION() AS version');
+    const [[countRow]]: any = await connection.query(
+      `SELECT COUNT(*) AS tableCount FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'`,
+      [connInfo.database]
+    );
+
+    return {
+      version: versionRow?.version || 'MySQL',
+      tableCount: Number(countRow?.tableCount || 0)
+    };
+  } finally {
+    if (connection) {
+      await connection.end();
+    }
+  }
+}
+
+/**
+ * Introspects a live MySQL database to retrieve tables and field metadata.
  */
 export async function introspectMySQLConnection(connInfo: any): Promise<ParsedModel[]> {
   let connection;
   try {
     connection = await mysql.createConnection({
       host: connInfo.host,
-      port: parseInt(connInfo.port),
+      port: parseInt(connInfo.port, 10),
       user: connInfo.username,
       password: decrypt(connInfo.password),
       database: connInfo.database,
       ssl: connInfo.sslEnabled ? {} : undefined
     });
 
-    // 1. Get all tables
     const [tablesResult] = await connection.query(
-      `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ?`,
+      `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'`,
       [connInfo.database]
     );
 
     const tables = (tablesResult as any[]).map(row => row.TABLE_NAME);
     const parsedModels: ParsedModel[] = [];
 
-    // 2. Get column metadata for each table
     for (const table of tables) {
       const [columnsResult] = await connection.query(
-        `SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_KEY 
-         FROM INFORMATION_SCHEMA.COLUMNS 
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+        `SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+         ORDER BY ORDINAL_POSITION ASC`,
         [connInfo.database, table]
       );
 
       const fields: ParsedField[] = (columnsResult as any[]).map(col => {
+        const isPrimaryKey = col.COLUMN_KEY === 'PRI';
+        const isUnique = col.COLUMN_KEY === 'UNI';
+        const typeStr = col.COLUMN_TYPE === 'tinyint(1)' ? 'boolean' : col.DATA_TYPE;
+        const { semanticRole, displayFormat } = classifyFieldSemantics(col.COLUMN_NAME, typeStr, isPrimaryKey);
+
         return {
           name: col.COLUMN_NAME,
           type: col.DATA_TYPE,
-          isPrimaryKey: col.COLUMN_KEY === 'PRI',
+          isPrimaryKey,
           isNullable: col.IS_NULLABLE === 'YES',
-          isUnique: col.COLUMN_KEY === 'UNI'
+          isUnique,
+          semanticRole,
+          displayFormat
         };
       });
 
@@ -86,84 +258,60 @@ export async function introspectMySQLConnection(connInfo: any): Promise<ParsedMo
 }
 
 /**
- * Parses a Prisma schema file text to extract model names, field names, and data types
+ * Parses a Prisma schema file text to extract model names, field names, and data types.
  */
 export function parsePrismaSchemaText(schemaText: string): ParsedModel[] {
   const models: ParsedModel[] = [];
   const lines = schemaText.split(/\r?\n/);
-  
   let currentModel: ParsedModel | null = null;
-  
-  // Set of standard scalar types in Prisma to distinguish DB fields from relational fields
+
   const PRISMA_SCALAR_TYPES = new Set([
     'String', 'Int', 'Boolean', 'Float', 'Decimal', 'DateTime', 'Json', 'Bytes', 'BigInt'
   ]);
 
   for (let line of lines) {
     line = line.trim();
-    
-    // Skip empty lines or comments
-    if (!line || line.startsWith('//') || line.startsWith('#')) {
-      continue;
-    }
+    if (!line || line.startsWith('//') || line.startsWith('#')) continue;
 
-    // Model start block: model User {
     const modelStartMatch = line.match(/^model\s+([A-Za-z0-9_]+)\s*\{/);
     if (modelStartMatch) {
-      currentModel = {
-        name: modelStartMatch[1],
-        fields: []
-      };
+      currentModel = { name: modelStartMatch[1], fields: [] };
       continue;
     }
 
-    // Model end block: }
     if (line === '}' && currentModel) {
       models.push(currentModel);
       currentModel = null;
       continue;
     }
 
-    // Parse field inside a model block
     if (currentModel) {
-      // Split the line by spaces, but ignore anything after decorators or comments
       const tokens = line.split(/\s+/);
       if (tokens.length < 2) continue;
 
       const fieldName = tokens[0];
-      let fieldType = tokens[1];
+      const fieldType = tokens[1];
+      if (fieldName.startsWith('@@') || fieldName.startsWith('@')) continue;
 
-      // If it is a relational decorator or block-level attribute, skip
-      if (fieldName.startsWith('@@') || fieldName.startsWith('@')) {
-        continue;
-      }
-
-      // Check if nullable (e.g. String?)
       const isNullable = fieldType.endsWith('?');
       const cleanType = isNullable ? fieldType.slice(0, -1) : fieldType.replace('[]', '');
-
-      // Check if it's a relational field. Relational fields reference other models.
-      // We check if it is not in scalar types, or starts with model name capitals.
-      // But in SQL, relation fields do not represent actual columns (foreign key ID fields do, e.g. userId Int).
-      // We want to skip relation references (e.g. user User @relation(...)) and keep scalar fields.
-      const isRelational = !PRISMA_SCALAR_TYPES.has(cleanType) && !line.includes('@relation') && cleanType[0] === cleanType[0].toUpperCase();
-      if (isRelational && line.includes('@relation')) {
-        continue;
-      }
       if (!PRISMA_SCALAR_TYPES.has(cleanType) && cleanType[0] === cleanType[0].toUpperCase()) {
-        // This is a relation type (another model name), let's skip it because the foreign key is the physical column
         continue;
       }
 
       const isPrimaryKey = line.includes('@id');
       const isUnique = line.includes('@unique');
+      const normalizedType = cleanType.toLowerCase();
+      const { semanticRole, displayFormat } = classifyFieldSemantics(fieldName, normalizedType, isPrimaryKey);
 
       currentModel.fields.push({
         name: fieldName,
-        type: cleanType.toLowerCase(),
+        type: normalizedType,
         isPrimaryKey,
         isNullable,
-        isUnique
+        isUnique,
+        semanticRole,
+        displayFormat
       });
     }
   }
@@ -172,67 +320,54 @@ export function parsePrismaSchemaText(schemaText: string): ParsedModel[] {
 }
 
 /**
- * Synchronizes parsed schema models and fields with the platform DB
+ * Synchronizes parsed schema models and fields with the platform DB under a DataSource.
  */
-export async function syncDashboardSchema(dashboardId: string, parsedModels: ParsedModel[]) {
-  // We perform the sync using a transaction to ensure integrity
+export async function syncDataSourceSchema(dataSourceId: string, parsedModels: ParsedModel[]) {
   await prisma.$transaction(async (tx) => {
-    // 1. Fetch current schema models in DB
     const existingModels = await tx.schemaModel.findMany({
-      where: { dashboardId },
+      where: { dataSourceId },
       include: { fields: true }
     });
 
-    const existingModelNames = new Set(existingModels.map(m => m.name));
     const parsedModelNames = new Set(parsedModels.map(m => m.name));
 
-    // 2. Delete models that no longer exist in the parsed schema
     for (const model of existingModels) {
       if (!parsedModelNames.has(model.name)) {
-        await tx.schemaModel.delete({
-          where: { id: model.id }
-        });
+        await tx.schemaModel.delete({ where: { id: model.id } });
       }
     }
 
-    // 3. Upsert models and fields
     for (const pModel of parsedModels) {
       const displayName = formatName(pModel.name);
+      const existingModel = existingModels.find(m => m.name === pModel.name);
 
-      // Upsert the schema model
       const dbModel = await tx.schemaModel.upsert({
         where: {
-          dashboardId_name: {
-            dashboardId,
+          dataSourceId_name: {
+            dataSourceId,
             name: pModel.name
           }
         },
         update: {
-          displayName
+          displayName: existingModel ? existingModel.displayName : displayName
         },
         create: {
-          dashboardId,
+          dataSourceId,
           name: pModel.name,
           displayName,
-          isVisible: true
+          isVisible: !isNoiseTable(pModel.name)
         }
       });
 
-      // Synchronize fields for this model
-      const existingFields = existingModels.find(m => m.name === pModel.name)?.fields || [];
-      const existingFieldNames = new Set(existingFields.map(f => f.name));
+      const existingFields = existingModel?.fields || [];
       const parsedFieldNames = new Set(pModel.fields.map(f => f.name));
 
-      // Delete fields that no longer exist
       for (const field of existingFields) {
         if (!parsedFieldNames.has(field.name)) {
-          await tx.schemaField.delete({
-            where: { id: field.id }
-          });
+          await tx.schemaField.delete({ where: { id: field.id } });
         }
       }
 
-      // Upsert fields
       for (const pField of pModel.fields) {
         const fieldDisplayName = formatName(pField.name);
 
@@ -247,7 +382,9 @@ export async function syncDashboardSchema(dashboardId: string, parsedModels: Par
             type: pField.type,
             isPrimaryKey: pField.isPrimaryKey,
             isNullable: pField.isNullable,
-            isUnique: pField.isUnique
+            isUnique: pField.isUnique,
+            semanticRole: pField.semanticRole,
+            displayFormat: pField.displayFormat
           },
           create: {
             schemaModelId: dbModel.id,
@@ -257,23 +394,30 @@ export async function syncDashboardSchema(dashboardId: string, parsedModels: Par
             isPrimaryKey: pField.isPrimaryKey,
             isNullable: pField.isNullable,
             isUnique: pField.isUnique,
-            isVisible: true
+            isVisible: true,
+            semanticRole: pField.semanticRole,
+            displayFormat: pField.displayFormat
           }
         });
       }
     }
+
+    await tx.dataSource.update({
+      where: { id: dataSourceId },
+      data: { lastSyncedAt: new Date() }
+    });
   });
 }
 
 /**
- * Introspects and synchronizes foreign keys from a MySQL database
+ * Introspects and synchronizes physical foreign keys from a MySQL database under a DataSource.
  */
-export async function syncMySQLRelations(dashboardId: string, connInfo: any) {
+export async function syncMySQLRelations(dataSourceId: string, connInfo: any) {
   let connection;
   try {
     connection = await mysql.createConnection({
       host: connInfo.host,
-      port: parseInt(connInfo.port),
+      port: parseInt(connInfo.port, 10),
       user: connInfo.username,
       password: decrypt(connInfo.password),
       database: connInfo.database,
@@ -297,12 +441,10 @@ export async function syncMySQLRelations(dashboardId: string, connInfo: any) {
     const introspectedRelations = relationsResult as any[];
 
     await prisma.$transaction(async (tx) => {
-      // 1. Get existing relations in platform DB
       const existing = await tx.tableRelation.findMany({
-        where: { dashboardId }
+        where: { dataSourceId }
       });
 
-      // We only delete introspected (non-manual) relations that are not in the current database introspection result
       for (const rel of existing) {
         if (rel.isManual) continue;
         const stillExists = introspectedRelations.some(
@@ -316,12 +458,11 @@ export async function syncMySQLRelations(dashboardId: string, connInfo: any) {
         }
       }
 
-      // 2. Upsert current introspected relations
       for (const ir of introspectedRelations) {
         await tx.tableRelation.upsert({
           where: {
-            dashboardId_fromTable_fromColumn_toTable_toColumn: {
-              dashboardId,
+            dataSourceId_fromTable_fromColumn_toTable_toColumn: {
+              dataSourceId,
               fromTable: ir.TABLE_NAME,
               fromColumn: ir.COLUMN_NAME,
               toTable: ir.REFERENCED_TABLE_NAME,
@@ -329,15 +470,16 @@ export async function syncMySQLRelations(dashboardId: string, connInfo: any) {
             }
           },
           update: {
-            // Nothing to update if already exists
+            confidence: 'high'
           },
           create: {
-            dashboardId,
+            dataSourceId,
             fromTable: ir.TABLE_NAME,
             fromColumn: ir.COLUMN_NAME,
             toTable: ir.REFERENCED_TABLE_NAME,
             toColumn: ir.REFERENCED_COLUMN_NAME,
-            isManual: false
+            isManual: false,
+            confidence: 'high'
           }
         });
       }

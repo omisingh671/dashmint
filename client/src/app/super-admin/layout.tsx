@@ -4,13 +4,13 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import api from '@/lib/api';
-import { LayoutDashboard, Users, Database, FileText, LogOut } from 'lucide-react';
+import { LayoutDashboard, Users, Database, Server, LogOut } from 'lucide-react';
 
 export default function SuperAdminLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [loading, setLoading] = useState(true);
-  const [user, setUser] = useState<any>(null);
+  const [user, setUser] = useState<{ id: string; email: string; globalRole: string } | null>(null);
 
   useEffect(() => {
     api.get('/auth/me')
@@ -51,7 +51,8 @@ export default function SuperAdminLayout({ children }: { children: React.ReactNo
   }
 
   const navItems = [
-    { name: 'Overview', href: '/super-admin', icon: LayoutDashboard },
+    { name: 'Main Hub', href: '/super-admin', icon: LayoutDashboard },
+    { name: 'Data Sources', href: '/super-admin/data-sources', icon: Server },
     { name: 'Dashboards', href: '/super-admin/dashboards', icon: Database },
     { name: 'Admin Users', href: '/super-admin/admins', icon: Users },
   ];

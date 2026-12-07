@@ -4,17 +4,19 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import api from '@/lib/api';
-import { Plus, Edit2, Trash2, Database, ArrowRight, Settings, X } from 'lucide-react';
+import { Plus, Edit2, Trash2, Database, ArrowRight, X } from 'lucide-react';
+import { DashboardSummary, DataSourceSummary, getApiErrorMessage } from '@/lib/types';
 import ConfirmationModal from '@/components/ConfirmationModal';
 
 export default function DashboardsManagement() {
   const queryClient = useQueryClient();
   const [activeModal, setActiveModal] = useState<'create' | 'edit' | null>(null);
-  const [selectedDashboard, setSelectedDashboard] = useState<any>(null);
+  const [selectedDashboard, setSelectedDashboard] = useState<DashboardSummary | null>(null);
 
   // Form states
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [dataSourceId, setDataSourceId] = useState('');
   const [error, setError] = useState('');
 
   // Confirmation modal states
@@ -34,31 +36,37 @@ export default function DashboardsManagement() {
   });
 
   // Queries
-  const { data: dashboards, isLoading: dl } = useQuery({
+  const { data: dashboards, isLoading: dl } = useQuery<DashboardSummary[]>({
     queryKey: ['dashboards'],
-    queryFn: () => api.get('/dashboards').then(res => res.data)
+    queryFn: () => api.get<DashboardSummary[]>('/dashboards').then(res => res.data)
+  });
+
+  const { data: dataSources } = useQuery<DataSourceSummary[]>({
+    queryKey: ['data-sources'],
+    queryFn: () => api.get<DataSourceSummary[]>('/data-sources').then(res => res.data)
   });
 
   // Mutations
   const createMutation = useMutation({
-    mutationFn: (newDb: any) => api.post('/dashboards', newDb),
+    mutationFn: (newDb: { name: string; description?: string; dataSourceId?: string }) => api.post('/dashboards', newDb),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['dashboards'] });
       closeModal();
     },
-    onError: (err: any) => {
-      setError(err.response?.data?.error || 'Failed to create dashboard');
+    onError: (err: unknown) => {
+      setError(getApiErrorMessage(err, 'Failed to create dashboard'));
     }
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }: any) => api.put(`/dashboards/${id}`, data),
+    mutationFn: ({ id, data }: { id: string; data: { name: string; description?: string; dataSourceId?: string | null } }) =>
+      api.put(`/dashboards/${id}`, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['dashboards'] });
       closeModal();
     },
-    onError: (err: any) => {
-      setError(err.response?.data?.error || 'Failed to update dashboard');
+    onError: (err: unknown) => {
+      setError(getApiErrorMessage(err, 'Failed to update dashboard'));
     }
   });
 
@@ -73,14 +81,16 @@ export default function DashboardsManagement() {
     setError('');
     setName('');
     setDescription('');
+    setDataSourceId(dataSources?.[0]?.id || '');
     setActiveModal('create');
   };
 
-  const openEditModal = (db: any) => {
+  const openEditModal = (db: DashboardSummary) => {
     setError('');
     setSelectedDashboard(db);
     setName(db.name);
     setDescription(db.description || '');
+    setDataSourceId(db.dataSourceId || '');
     setActiveModal('edit');
   };
 
@@ -89,17 +99,22 @@ export default function DashboardsManagement() {
     setSelectedDashboard(null);
     setName('');
     setDescription('');
+    setDataSourceId('');
     setError('');
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    createMutation.mutate({ name, description });
+    createMutation.mutate({ name, description, dataSourceId: dataSourceId || undefined });
   };
 
   const handleEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    updateMutation.mutate({ id: selectedDashboard.id, data: { name, description } });
+    if (!selectedDashboard) return;
+    updateMutation.mutate({
+      id: selectedDashboard.id,
+      data: { name, description, dataSourceId: dataSourceId || null }
+    });
   };
 
   if (dl) {
@@ -129,7 +144,7 @@ export default function DashboardsManagement() {
       {/* Grid of dashboards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {dashboards && dashboards.length > 0 ? (
-          dashboards.map((db: any) => (
+          dashboards.map((db) => (
             <div
               key={db.id}
               className="bg-white border border-card-border rounded-2xl p-6 flex flex-col justify-between hover:border-slate-300 glow-card transition-all duration-300 shadow-md"
@@ -244,6 +259,24 @@ export default function DashboardsManagement() {
                   className="block w-full rounded-xl border border-card-border bg-white py-3 px-4 text-text-main placeholder-slate-400 sm:text-sm"
                   placeholder="Sales Dashboard"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-2">
+                  Connected Database (Data Source)
+                </label>
+                <select
+                  value={dataSourceId}
+                  onChange={(e) => setDataSourceId(e.target.value)}
+                  className="block w-full rounded-xl border border-card-border bg-white py-3 px-4 text-text-main sm:text-sm"
+                >
+                  <option value="">-- Configure DB Later --</option>
+                  {dataSources?.map((ds) => (
+                    <option key={ds.id} value={ds.id}>
+                      {ds.name} ({ds.database})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>

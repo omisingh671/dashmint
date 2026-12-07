@@ -1,0 +1,448 @@
+import { Router, Response } from 'express';
+import { z } from 'zod';
+import { GlobalRole } from '@prisma/client';
+import prisma from '../lib/prisma.js';
+import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
+import { createAuditLog } from '../services/audit.js';
+import { encrypt } from '../lib/crypto.js';
+import {
+  testMySQLConnection,
+  introspectMySQLConnection,
+  parsePrismaSchemaText,
+  syncDataSourceSchema,
+  syncMySQLRelations
+} from '../services/introspect.js';
+import {
+  discoverDataSourceRelations,
+  autoLinkHighConfidenceRelations
+} from '../services/relationDiscovery.js';
+import { dbPoolManager } from '../services/query.js';
+
+const router = Router();
+
+router.use(authenticateToken);
+router.use(requireGlobalRole([GlobalRole.SUPER_ADMIN]));
+
+const connectionSchema = z.object({
+  name: z.string().min(1).optional(),
+  description: z.string().optional().nullable(),
+  host: z.string().min(1),
+  port: z.coerce.number().int().min(1).max(65535).default(3306),
+  username: z.string().min(1),
+  password: z.string().optional().default(''),
+  database: z.string().min(1),
+  sslEnabled: z.boolean().optional().default(false),
+  domainHint: z.string().optional().default('auto')
+});
+
+// POST /api/data-sources/test - Test MySQL connectivity
+router.post('/test', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { dataSourceId } = req.body;
+
+  try {
+    if (dataSourceId && !req.body.password) {
+      const existing = await prisma.dataSource.findUnique({ where: { id: dataSourceId } });
+      if (!existing) {
+        return res.status(404).json({ error: 'Data source not found' });
+      }
+      const info = await testMySQLConnection(
+        {
+          host: req.body.host || existing.host,
+          port: req.body.port || existing.port,
+          username: req.body.username || existing.username,
+          password: existing.password,
+          database: req.body.database || existing.database,
+          sslEnabled: req.body.sslEnabled !== undefined ? !!req.body.sslEnabled : existing.sslEnabled
+        },
+        true
+      );
+      return res.json({ success: true, ...info });
+    }
+
+    const parsed = connectionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Host, port, username, and database are required' });
+    }
+
+    const info = await testMySQLConnection(parsed.data, false);
+    return res.json({ success: true, ...info });
+  } catch (error: any) {
+    return res.status(400).json({ error: `Connection failed: ${error.message || 'Unable to reach MySQL server'}` });
+  }
+});
+
+// GET /api/data-sources - List all connected data sources
+router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  try {
+    const dataSources = await prisma.dataSource.findMany({
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        host: true,
+        port: true,
+        username: true,
+        database: true,
+        sslEnabled: true,
+        domainHint: true,
+        lastSyncedAt: true,
+        createdAt: true,
+        updatedAt: true,
+        dashboards: {
+          select: {
+            id: true,
+            name: true,
+            description: true,
+            createdAt: true
+          },
+          orderBy: { createdAt: 'desc' }
+        },
+        _count: {
+          select: {
+            models: true,
+            relations: true,
+            dashboards: true
+          }
+        }
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+
+    return res.json(dataSources);
+  } catch (error) {
+    console.error('List data sources error:', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/data-sources/:id - Get full details (schema + relations + dashboards, no password)
+router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { id } = req.params;
+
+  try {
+    const dataSource = await prisma.dataSource.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        host: true,
+        port: true,
+        username: true,
+        database: true,
+        sslEnabled: true,
+        domainHint: true,
+        lastSyncedAt: true,
+        createdAt: true,
+        updatedAt: true,
+        models: {
+          include: {
+            fields: true
+          },
+          orderBy: { name: 'asc' }
+        },
+        relations: {
+          orderBy: { createdAt: 'desc' }
+        },
+        dashboards: {
+          select: {
+            id: true,
+            name: true,
+            description: true,
+            createdAt: true
+          }
+        }
+      }
+    });
+
+    if (!dataSource) {
+      return res.status(404).json({ error: 'Data source not found' });
+    }
+
+    return res.json(dataSource);
+  } catch (error) {
+    console.error('Get data source error:', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/data-sources - Create a new data source
+router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const parsed = connectionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Valid name, host, port, username, and database are required' });
+  }
+
+  const data = parsed.data;
+  const dsName = data.name?.trim() || `${data.database} (${data.host})`;
+
+  try {
+    const created = await prisma.dataSource.create({
+      data: {
+        name: dsName,
+        description: data.description || null,
+        host: data.host,
+        port: data.port,
+        username: data.username,
+        password: data.password ? encrypt(data.password) : '',
+        database: data.database,
+        sslEnabled: data.sslEnabled,
+        domainHint: data.domainHint || 'auto'
+      },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        host: true,
+        port: true,
+        username: true,
+        database: true,
+        sslEnabled: true,
+        domainHint: true,
+        lastSyncedAt: true,
+        createdAt: true,
+        updatedAt: true
+      }
+    });
+
+    await createAuditLog(
+      req.user!.id,
+      'CREATE_DATA_SOURCE',
+      `Super admin connected data source: ${created.name} (${created.database})`,
+      req.ip
+    );
+
+    return res.status(201).json(created);
+  } catch (error) {
+    console.error('Create data source error:', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// PUT /api/data-sources/:id - Update data source settings
+router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { id } = req.params;
+  const { name, description, host, port, username, password, database, sslEnabled, domainHint } = req.body;
+
+  try {
+    const existing = await prisma.dataSource.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Data source not found' });
+    }
+
+    await dbPoolManager.closePool(id);
+
+    const updated = await prisma.dataSource.update({
+      where: { id },
+      data: {
+        name: name !== undefined ? name : existing.name,
+        description: description !== undefined ? description : existing.description,
+        host: host !== undefined ? host : existing.host,
+        port: port !== undefined ? parseInt(port, 10) : existing.port,
+        username: username !== undefined ? username : existing.username,
+        password: password !== undefined && password !== '' ? encrypt(password) : existing.password,
+        database: database !== undefined ? database : existing.database,
+        sslEnabled: sslEnabled !== undefined ? !!sslEnabled : existing.sslEnabled,
+        domainHint: domainHint !== undefined ? domainHint : existing.domainHint
+      },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        host: true,
+        port: true,
+        username: true,
+        database: true,
+        sslEnabled: true,
+        domainHint: true,
+        lastSyncedAt: true,
+        createdAt: true,
+        updatedAt: true
+      }
+    });
+
+    await createAuditLog(
+      req.user!.id,
+      'UPDATE_DATA_SOURCE',
+      `Super admin updated data source: ${updated.name}`,
+      req.ip
+    );
+
+    return res.json(updated);
+  } catch (error) {
+    console.error('Update data source error:', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// DELETE /api/data-sources/:id - Remove data source
+router.delete('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { id } = req.params;
+
+  try {
+    const existing = await prisma.dataSource.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Data source not found' });
+    }
+
+    await dbPoolManager.closePool(id);
+    await prisma.dataSource.delete({ where: { id } });
+
+    await createAuditLog(
+      req.user!.id,
+      'DELETE_DATA_SOURCE',
+      `Super admin deleted data source: ${existing.name}`,
+      req.ip
+    );
+
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('Delete data source error:', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/data-sources/:id/introspect - Introspect live MySQL, classify columns, and auto-discover relations
+router.post('/:id/introspect', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { id } = req.params;
+
+  try {
+    const dataSource = await prisma.dataSource.findUnique({ where: { id } });
+    if (!dataSource) {
+      return res.status(404).json({ error: 'Data source not found' });
+    }
+
+    const parsedModels = await introspectMySQLConnection(dataSource);
+    await syncDataSourceSchema(id, parsedModels);
+    await syncMySQLRelations(id, dataSource);
+
+    const discovery = await autoLinkHighConfidenceRelations(id);
+
+    await createAuditLog(
+      req.user!.id,
+      'INTROSPECT_DATABASE',
+      `Super admin introspected data source ${dataSource.name} (${parsedModels.length} tables, ${discovery.autoLinkedCount} auto-linked relations)`,
+      req.ip
+    );
+
+    return res.json({
+      success: true,
+      tableCount: parsedModels.length,
+      models: parsedModels,
+      autoLinkedCount: discovery.autoLinkedCount,
+      discoveryMode: discovery.mode,
+      reviewNeeded: discovery.reviewNeeded
+    });
+  } catch (error: any) {
+    console.error('Data source introspection error:', error);
+    return res.status(500).json({ error: `Introspection failed: ${error.message || error}` });
+  }
+});
+
+// POST /api/data-sources/:id/upload-schema - Parse & sync Prisma schema text
+router.post('/:id/upload-schema', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { id } = req.params;
+  const { schemaText } = req.body;
+
+  if (!schemaText) {
+    return res.status(400).json({ error: 'schemaText is required' });
+  }
+
+  try {
+    const dataSource = await prisma.dataSource.findUnique({ where: { id } });
+    if (!dataSource) {
+      return res.status(404).json({ error: 'Data source not found' });
+    }
+
+    const parsedModels = parsePrismaSchemaText(schemaText);
+    await syncDataSourceSchema(id, parsedModels);
+    const discovery = await autoLinkHighConfidenceRelations(id);
+
+    await createAuditLog(
+      req.user!.id,
+      'UPLOAD_PRISMA_SCHEMA',
+      `Super admin uploaded Prisma schema for data source: ${dataSource.name}`,
+      req.ip
+    );
+
+    return res.json({
+      success: true,
+      models: parsedModels,
+      autoLinkedCount: discovery.autoLinkedCount,
+      reviewNeeded: discovery.reviewNeeded
+    });
+  } catch (error: any) {
+    console.error('Prisma upload error:', error);
+    return res.status(500).json({ error: `Schema parsing failed: ${error.message || error}` });
+  }
+});
+
+// PUT /api/data-sources/:id/schema-config - Update visibility, labels, and semantic roles
+router.put('/:id/schema-config', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { id } = req.params;
+  const { config } = req.body;
+
+  if (!config || !Array.isArray(config.models)) {
+    return res.status(400).json({ error: 'Invalid configuration format' });
+  }
+
+  try {
+    const dataSource = await prisma.dataSource.findUnique({ where: { id } });
+    if (!dataSource) {
+      return res.status(404).json({ error: 'Data source not found' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      for (const modelCfg of config.models) {
+        await tx.schemaModel.update({
+          where: { id: modelCfg.id, dataSourceId: id },
+          data: {
+            isVisible: modelCfg.isVisible,
+            displayName: modelCfg.displayName
+          }
+        });
+
+        if (Array.isArray(modelCfg.fields)) {
+          for (const fieldCfg of modelCfg.fields) {
+            await tx.schemaField.update({
+              where: { id: fieldCfg.id, schemaModelId: modelCfg.id },
+              data: {
+                isVisible: fieldCfg.isVisible,
+                displayName: fieldCfg.displayName,
+                ...(fieldCfg.semanticRole ? { semanticRole: fieldCfg.semanticRole } : {}),
+                ...(fieldCfg.displayFormat ? { displayFormat: fieldCfg.displayFormat } : {})
+              }
+            });
+          }
+        }
+      }
+    });
+
+    await createAuditLog(
+      req.user!.id,
+      'UPDATE_SCHEMA_CONFIG',
+      `Super admin updated schema config for data source: ${dataSource.name}`,
+      req.ip
+    );
+
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('Save data source schema config error:', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/data-sources/:id/relation-suggestions - Run 3-signal relation discovery
+router.get('/:id/relation-suggestions', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { id } = req.params;
+
+  try {
+    const result = await discoverDataSourceRelations(id);
+    return res.json(result);
+  } catch (error: any) {
+    console.error('Data source relation discovery error:', error);
+    return res.status(500).json({ error: error.message || 'Failed to discover relations' });
+  }
+});
+
+export default router;

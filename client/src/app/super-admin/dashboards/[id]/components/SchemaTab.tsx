@@ -71,6 +71,18 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
     setSchemaModels(nextModels);
   };
 
+  const handleFieldRoleChange = (modelIdx: number, fieldIdx: number, val: string) => {
+    const nextModels = [...schemaModels];
+    nextModels[modelIdx].fields[fieldIdx].semanticRole = val;
+    setSchemaModels(nextModels);
+  };
+
+  const handleFieldFormatChange = (modelIdx: number, fieldIdx: number, val: string) => {
+    const nextModels = [...schemaModels];
+    nextModels[modelIdx].fields[fieldIdx].displayFormat = val;
+    setSchemaModels(nextModels);
+  };
+
   const handleSchemaConfigSubmit = () => {
     setSchemaSuccess('');
     setSchemaError('');
@@ -83,7 +95,9 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
         fields: m.fields.map((f: any) => ({
           id: f.id,
           isVisible: f.isVisible,
-          displayName: f.displayName
+          displayName: f.displayName,
+          semanticRole: f.semanticRole,
+          displayFormat: f.displayFormat
         }))
       }))
     };
@@ -164,6 +178,8 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
                             <th className="pb-3 text-left">DB Column</th>
                             <th className="pb-3 text-left">Friendly Label</th>
                             <th className="pb-3 text-left">Data Type</th>
+                            <th className="pb-3 text-left">Role</th>
+                            <th className="pb-3 text-left">Format</th>
                             <th className="pb-3 text-left">Keys</th>
                           </tr>
                         </thead>
@@ -188,6 +204,32 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
                                 />
                               </td>
                               <td className="py-3 text-[10px] font-bold text-text-muted uppercase font-mono">{field.type}</td>
+                              <td className="py-3">
+                                <select
+                                  value={field.semanticRole || 'dimension'}
+                                  onChange={(e) => handleFieldRoleChange(mIdx, fIdx, e.target.value)}
+                                  className="rounded-lg border border-card-border bg-white px-2 py-1 text-[11px] font-medium text-text-main"
+                                >
+                                  <option value="metric">Metric</option>
+                                  <option value="dimension">Dimension</option>
+                                  <option value="date">Date</option>
+                                  <option value="id">ID / Key</option>
+                                  <option value="text">Text</option>
+                                </select>
+                              </td>
+                              <td className="py-3">
+                                <select
+                                  value={field.displayFormat || 'default'}
+                                  onChange={(e) => handleFieldFormatChange(mIdx, fIdx, e.target.value)}
+                                  className="rounded-lg border border-card-border bg-white px-2 py-1 text-[11px] font-medium text-text-main"
+                                >
+                                  <option value="default">Default</option>
+                                  <option value="currency">Currency</option>
+                                  <option value="number">Number</option>
+                                  <option value="percent">Percent</option>
+                                  <option value="date">Date</option>
+                                </select>
+                              </td>
                               <td className="py-3">
                                 {field.isPrimaryKey && (
                                   <span className="text-[9px] font-extrabold uppercase bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded font-mono">

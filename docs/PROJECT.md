@@ -314,6 +314,11 @@ Update this section after every major implementation.
 - [x] Custom column aggregations (SUM, COUNT, AVG, MIN, MAX) with dynamic GROUP BY compilation
 - [x] Default sorting configurations for custom reports
 - [x] Database-driven Report Suggestion Engine (schema and relationship introspective analysis)
+- [x] Shared Multi-DB Data Sources Hub (`DataSource` 1:N `Dashboard`) with semantic column role/format auto-classification
+- [x] 3-Signal Missing-Relation Discovery (naming/synonyms + live MySQL value-overlap sampling + noise filtering)
+- [x] BI Widget SQL Compiler (time-grain grouping, multi-hop joins, `COUNT_DISTINCT`, runtime slicers, cross-filters, KPI period comparisons)
+- [x] Interactive Power BI Canvas (`DashboardPage`, `DashboardWidget`, ECharts Bar/Line/Area/Donut, KPI cards, Table widgets, SlicerBar, cross-filtering)
+- [x] One-Click Auto-Dashboard Generator (`POST /api/dashboards/:id/auto-generate`) and Super Admin plain-English In-Canvas Edit Mode
 
 ### In Progress
 

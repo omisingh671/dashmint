@@ -1,28 +1,40 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
 import Link from 'next/link';
-import { Table, ChevronRight, LayoutGrid, Layers } from 'lucide-react';
+import { Table, Layers, BarChart3, ChevronDown, ChevronRight } from 'lucide-react';
 import { formatDisplayName } from '@/lib/utils';
+import { SchemaModelMeta } from '@/lib/types';
+
+interface DashboardLayoutData {
+  id: string;
+  name: string;
+  models?: SchemaModelMeta[];
+}
+
+interface ReportSummary {
+  id: string;
+  name: string;
+}
 
 export default function DashboardPortalLayout({ children }: { children: React.ReactNode }) {
   const params = useParams();
   const pathname = usePathname();
   const router = useRouter();
   const dashboardId = params.dashboardId as string;
+  const [tablesOpen, setTablesOpen] = useState(true);
 
-  const { data: dashboard, isLoading: dl, isError } = useQuery<any>({
+  const { data: dashboard, isLoading: dl, isError } = useQuery<DashboardLayoutData>({
     queryKey: ['dashboard', dashboardId],
-    queryFn: () => api.get(`/dashboards/${dashboardId}`).then((res: any) => res.data)
+    queryFn: () => api.get<DashboardLayoutData>(`/dashboards/${dashboardId}`).then(res => res.data)
   });
 
-  // Fetch assigned custom reports
-  const { data: reports } = useQuery<any[]>({
+  const { data: reports } = useQuery<ReportSummary[]>({
     queryKey: ['portal-reports', dashboardId],
-    queryFn: () => api.get(`/reports`, { params: { dashboardId } }).then((res: any) => res.data)
+    queryFn: () => api.get<ReportSummary[]>('/reports', { params: { dashboardId } }).then(res => res.data)
   });
 
   React.useEffect(() => {
@@ -34,23 +46,19 @@ export default function DashboardPortalLayout({ children }: { children: React.Re
   if (dl) {
     return (
       <div className="flex flex-1 items-center justify-center p-12">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent"></div>
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
       </div>
     );
   }
 
-  // Filter visible tables/models only
-  const visibleModels = dashboard?.models?.filter((m: any) => m.isVisible) || [];
+  const visibleModels = dashboard?.models?.filter(m => m.isVisible) || [];
 
-  // Determine if a specific table page is active
   const isReportRoute = pathname.includes('/report/');
   const isOverviewRoute = pathname === `/admin/dashboard/${dashboardId}`;
-  const activeTableName = !isOverviewRoute && !isReportRoute && pathname.startsWith(`/admin/dashboard/${dashboardId}/`)
-    ? pathname.substring(`/admin/dashboard/${dashboardId}/`.length)
-    : null;
-  const activeModel = activeTableName
-    ? visibleModels.find((m: any) => m.name === activeTableName)
-    : null;
+  const activeTableName =
+    !isOverviewRoute && !isReportRoute && pathname.startsWith(`/admin/dashboard/${dashboardId}/`)
+      ? pathname.substring(`/admin/dashboard/${dashboardId}/`.length)
+      : null;
 
   return (
     <div className="flex-1 flex min-h-0 min-w-0">
@@ -69,46 +77,75 @@ export default function DashboardPortalLayout({ children }: { children: React.Re
         </div>
 
         <div className="space-y-6 flex-1">
-          {/* Tables Section */}
+          {/* Visual Dashboard Overview */}
           <div className="space-y-1.5">
-            <span className="block text-[10px] font-bold text-text-muted uppercase tracking-widest mb-2 font-mono">Database Tables</span>
-            
+            <span className="block text-[10px] font-bold text-text-muted uppercase tracking-widest mb-2 font-mono">
+              Dashboard
+            </span>
+
             <Link
               href={`/admin/dashboard/${dashboardId}`}
               className={`flex items-center justify-between gap-3 px-4 py-2.5 text-xs font-bold rounded-xl transition-all duration-200 border group ${
-                pathname === `/admin/dashboard/${dashboardId}`
+                isOverviewRoute
                   ? 'bg-linear-to-r from-indigo-600 to-indigo-500 text-white shadow-md shadow-indigo-600/10 border-indigo-500/20'
                   : 'text-text-muted hover:bg-slate-200/50 hover:text-text-main border-transparent'
               }`}
             >
               <div className="flex items-center gap-2 truncate">
-                <Layers className={`h-4 w-4 shrink-0 transition-all ${
-                  pathname === `/admin/dashboard/${dashboardId}` ? 'text-white opacity-90' : 'text-indigo-500 opacity-60 group-hover:opacity-100 group-hover:text-indigo-600'
-                }`} />
+                <BarChart3
+                  className={`h-4 w-4 shrink-0 transition-all ${
+                    isOverviewRoute ? 'text-white opacity-90' : 'text-indigo-500 opacity-70 group-hover:opacity-100'
+                  }`}
+                />
                 <span>Overview</span>
               </div>
-              <span className="inline-flex items-center rounded-md bg-indigo-50 group-hover:bg-indigo-150 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700 border border-indigo-200 transition-colors">
-                {visibleModels.length}
-              </span>
             </Link>
+          </div>
 
-            {activeModel && (
-              <div className="pl-3 border-l border-indigo-500 ml-4 mt-1.5 animate-fadeIn">
-                <span className="flex items-center gap-2 px-3 py-2 text-xs font-bold rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-700 shadow-xs">
-                  <Table className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-                  <span className="truncate">{formatDisplayName(activeModel.displayName || activeModel.name)}</span>
-                </span>
+          {/* Tables Section */}
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() => setTablesOpen(prev => !prev)}
+              className="w-full flex items-center justify-between text-[10px] font-bold text-text-muted uppercase tracking-widest mb-1 font-mono cursor-pointer hover:text-text-main"
+            >
+              <span>Database Tables ({visibleModels.length})</span>
+              {tablesOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            </button>
+
+            {tablesOpen && (
+              <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
+                {visibleModels.map((model) => {
+                  const tableUrl = `/admin/dashboard/${dashboardId}/${model.name}`;
+                  const isActive = activeTableName === model.name;
+                  return (
+                    <Link
+                      key={model.id}
+                      href={tableUrl}
+                      className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl transition-all border ${
+                        isActive
+                          ? 'bg-indigo-50 border-indigo-100 text-indigo-700 font-bold'
+                          : 'text-text-muted hover:bg-slate-200/50 hover:text-text-main border-transparent'
+                      }`}
+                    >
+                      <Table className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-indigo-600' : 'text-slate-400'}`} />
+                      <span className="truncate">{formatDisplayName(model.displayName || model.name)}</span>
+                    </Link>
+                  );
+                })}
               </div>
             )}
           </div>
 
           {/* Reports Section */}
           <div className="space-y-1.5">
-            <span className="block text-[10px] font-bold text-text-muted uppercase tracking-widest mb-2 font-mono">Custom Reports</span>
-            
+            <span className="block text-[10px] font-bold text-text-muted uppercase tracking-widest mb-2 font-mono">
+              Custom Reports
+            </span>
+
             {reports && reports.length > 0 ? (
               <div className="space-y-1">
-                {reports.map((report: any) => {
+                {reports.map((report) => {
                   const reportUrl = `/admin/dashboard/${dashboardId}/report/${report.id}`;
                   const isReportActive = pathname === reportUrl;
                   return (
@@ -122,7 +159,9 @@ export default function DashboardPortalLayout({ children }: { children: React.Re
                       }`}
                     >
                       <Layers className={`h-3.5 w-3.5 shrink-0 ${isReportActive ? 'text-indigo-600' : 'text-slate-400'}`} />
-                      <span className="truncate" title={report.name}>{report.name}</span>
+                      <span className="truncate" title={report.name}>
+                        {report.name}
+                      </span>
                     </Link>
                   );
                 })}
@@ -134,7 +173,7 @@ export default function DashboardPortalLayout({ children }: { children: React.Re
         </div>
       </aside>
 
-      {/* Main Table Screen Viewport */}
+      {/* Main Screen Viewport */}
       <main className="flex-1 overflow-y-auto flex flex-col min-w-0 bg-bg-main">
         {children}
       </main>

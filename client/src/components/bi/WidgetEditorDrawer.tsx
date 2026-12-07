@@ -1,0 +1,777 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  X,
+  BarChart3,
+  LineChart,
+  PieChart,
+  Hash,
+  Table as TableIcon,
+  AreaChart,
+  Sparkles,
+  Link2,
+  Loader2,
+  AlertCircle
+} from 'lucide-react';
+import api from '@/lib/api';
+import {
+  AggFunction,
+  DashboardWidgetModel,
+  TimeGrain,
+  WidgetJoin,
+  WidgetLayoutConfig,
+  WidgetQueryConfig,
+  WidgetType,
+  WidgetVisualConfig,
+  safeParseJson
+} from '@/lib/biTypes';
+import { SchemaFieldMeta, SchemaModelMeta, TableRelationMeta, getApiErrorMessage } from '@/lib/types';
+
+interface WidgetEditorDrawerProps {
+  isOpen: boolean;
+  onClose: () => void;
+  dashboardId: string;
+  pageId: string;
+  models: SchemaModelMeta[];
+  relations: TableRelationMeta[];
+  editingWidget: DashboardWidgetModel | null;
+  defaultOrder: number;
+  onSaved: () => void;
+}
+
+interface JoinedDimOption {
+  value: string; // "joined:relIdx:targetTable:targetField"
+  label: string;
+  table: string;
+  field: string;
+  joins: WidgetJoin[];
+}
+
+const STYLE_OPTIONS: Array<{ type: WidgetType; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { type: 'kpi', label: 'KPI Card', icon: Hash },
+  { type: 'bar', label: 'Bar Chart', icon: BarChart3 },
+  { type: 'line', label: 'Line Chart', icon: LineChart },
+  { type: 'area', label: 'Area Chart', icon: AreaChart },
+  { type: 'donut', label: 'Donut', icon: PieChart },
+  { type: 'table', label: 'Table', icon: TableIcon }
+];
+
+function buildInitialState(
+  editingWidget: DashboardWidgetModel | null,
+  models: SchemaModelMeta[]
+) {
+  const firstModel = models[0];
+  const firstField = firstModel?.fields?.[0];
+  const defaultMetric =
+    firstModel?.fields.find(f => f.semanticRole === 'metric') || firstField;
+
+  if (!editingWidget) {
+    return {
+      type: 'bar' as WidgetType,
+      title: 'New Chart',
+      subtitle: '',
+      baseTable: firstModel?.name || '',
+      metricFn: (defaultMetric?.semanticRole === 'metric' ? 'SUM' : 'COUNT') as AggFunction,
+      metricField: defaultMetric?.name || '',
+      dimSpec: '',
+      timeGrain: 'month' as TimeGrain,
+      format: (defaultMetric?.displayFormat || 'default') as 'default' | 'number' | 'currency' | 'percent',
+      colSpan: 6,
+      height: 'md' as 'sm' | 'md' | 'lg',
+      limit: 10,
+      sortMode: 'metric_desc' as 'metric_desc' | 'metric_asc' | 'dim_asc',
+      tableFields: firstModel?.fields.filter(f => f.semanticRole !== 'id').slice(0, 4).map(f => f.name) || []
+    };
+  }
+
+  const q = safeParseJson<WidgetQueryConfig>(editingWidget.queryConfigJson, { baseTable: firstModel?.name || '' });
+  const l = safeParseJson<WidgetLayoutConfig>(editingWidget.layoutJson, { colSpan: 6, height: 'md', order: 0 });
+  const v = safeParseJson<WidgetVisualConfig>(editingWidget.visualConfigJson, {});
+  const primaryM = q.metrics?.[0];
+  const primaryD = q.dimensions?.[0];
+
+  let dimSpec = '';
+  if (primaryD) {
+    dimSpec =
+      primaryD.table === q.baseTable
+        ? `direct:${primaryD.field}`
+        : `joined:${primaryD.table}:${primaryD.field}`;
+  }
+
+  let sortMode: 'metric_desc' | 'metric_asc' | 'dim_asc' = 'metric_desc';
+  if (q.sortBy && primaryD && q.sortBy === primaryD.key) {
+    sortMode = 'dim_asc';
+  } else if (q.sortOrder === 'ASC' && q.sortBy === primaryM?.key) {
+    sortMode = 'metric_asc';
+  }
+
+  return {
+    type: editingWidget.type,
+    title: editingWidget.title,
+    subtitle: editingWidget.subtitle || '',
+    baseTable: q.baseTable || firstModel?.name || '',
+    metricFn: (primaryM?.function || 'COUNT') as AggFunction,
+    metricField: primaryM?.field || defaultMetric?.name || '',
+    dimSpec,
+    timeGrain: (primaryD?.timeGrain && primaryD.timeGrain !== 'none' ? primaryD.timeGrain : 'month') as TimeGrain,
+    format: (v.format || primaryM?.format || 'default') as 'default' | 'number' | 'currency' | 'percent',
+    colSpan: l.colSpan || 6,
+    height: (l.height || 'md') as 'sm' | 'md' | 'lg',
+    limit: q.limit || 10,
+    sortMode,
+    tableFields: (q.dimensions || []).filter(d => d.table === q.baseTable).map(d => d.field)
+  };
+}
+
+export default function WidgetEditorDrawer({
+  isOpen,
+  onClose,
+  dashboardId,
+  pageId,
+  models,
+  relations,
+  editingWidget,
+  defaultOrder,
+  onSaved
+}: WidgetEditorDrawerProps) {
+  const queryClient = useQueryClient();
+  const initial = useMemo(() => buildInitialState(editingWidget, models), [editingWidget, models]);
+
+  const [type, setType] = useState<WidgetType>(initial.type);
+  const [title, setTitle] = useState(initial.title);
+  const [subtitle, setSubtitle] = useState(initial.subtitle);
+  const [baseTable, setBaseTable] = useState(initial.baseTable);
+  const [metricFn, setMetricFn] = useState<AggFunction>(initial.metricFn);
+  const [metricField, setMetricField] = useState(initial.metricField);
+  const [dimSpec, setDimSpec] = useState(initial.dimSpec);
+  const [timeGrain, setTimeGrain] = useState<TimeGrain>(initial.timeGrain);
+  const [format, setFormat] = useState<'default' | 'number' | 'currency' | 'percent'>(initial.format);
+  const [colSpan, setColSpan] = useState<number>(initial.colSpan);
+  const [height, setHeight] = useState<'sm' | 'md' | 'lg'>(initial.height);
+  const [limit, setLimit] = useState<number>(initial.limit);
+  const [sortMode, setSortMode] = useState<'metric_desc' | 'metric_asc' | 'dim_asc'>(initial.sortMode);
+  const [tableFields, setTableFields] = useState<string[]>(initial.tableFields);
+  const [error, setError] = useState('');
+
+  // Inline orphan ID linker state
+  const [quickLinkTarget, setQuickLinkTarget] = useState('');
+
+  const activeModel = useMemo(
+    () => models.find(m => m.name === baseTable) || models[0],
+    [models, baseTable]
+  );
+
+  const visibleFields = useMemo(
+    () => (activeModel?.fields || []).filter(f => f.isVisible),
+    [activeModel]
+  );
+
+  const rankedMetricFields = useMemo(() => {
+    return [...visibleFields].sort((a, b) => {
+      const aScore = a.semanticRole === 'metric' ? 2 : a.isPrimaryKey ? 1 : 0;
+      const bScore = b.semanticRole === 'metric' ? 2 : b.isPrimaryKey ? 1 : 0;
+      return bScore - aScore;
+    });
+  }, [visibleFields]);
+
+  // Build auto-joined dimension options from TableRelations (1-hop & 2-hop)
+  const joinedDimOptions = useMemo<JoinedDimOption[]>(() => {
+    if (!activeModel) return [];
+    const opts: JoinedDimOption[] = [];
+    const seen = new Set<string>();
+    const modelsMap = new Map(models.map(m => [m.name, m]));
+
+    const hop1 = relations.filter(r => r.fromTable === activeModel.name);
+    for (const r1 of hop1) {
+      const t1 = modelsMap.get(r1.toTable);
+      if (!t1) continue;
+      for (const f of t1.fields.filter(fl => fl.isVisible && fl.semanticRole === 'dimension' && !fl.isPrimaryKey)) {
+        const key = `${t1.name}:${f.name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        opts.push({
+          value: `joined:${key}`,
+          label: `${t1.displayName} → ${f.displayName}`,
+          table: t1.name,
+          field: f.name,
+          joins: [
+            {
+              type: 'LEFT',
+              fromTable: activeModel.name,
+              fromColumn: r1.fromColumn,
+              relatedTable: t1.name,
+              toColumn: r1.toColumn
+            }
+          ]
+        });
+      }
+
+      const hop2 = relations.filter(r => r.fromTable === t1.name && r.toTable !== activeModel.name);
+      for (const r2 of hop2) {
+        const t2 = modelsMap.get(r2.toTable);
+        if (!t2) continue;
+        for (const f of t2.fields.filter(fl => fl.isVisible && fl.semanticRole === 'dimension' && !fl.isPrimaryKey)) {
+          const key = `${t2.name}:${f.name}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          opts.push({
+            value: `joined:${key}`,
+            label: `${t2.displayName} → ${f.displayName}`,
+            table: t2.name,
+            field: f.name,
+            joins: [
+              {
+                type: 'LEFT',
+                fromTable: activeModel.name,
+                fromColumn: r1.fromColumn,
+                relatedTable: t1.name,
+                toColumn: r1.toColumn
+              },
+              {
+                type: 'LEFT',
+                fromTable: t1.name,
+                fromColumn: r2.fromColumn,
+                relatedTable: t2.name,
+                toColumn: r2.toColumn
+              }
+            ]
+          });
+        }
+      }
+    }
+    return opts;
+  }, [activeModel, models, relations]);
+
+  const selectedDirectField: SchemaFieldMeta | undefined = useMemo(() => {
+    if (!dimSpec.startsWith('direct:')) return undefined;
+    const fName = dimSpec.slice('direct:'.length);
+    return visibleFields.find(f => f.name === fName);
+  }, [dimSpec, visibleFields]);
+
+  const isSelectedDimDate = selectedDirectField?.semanticRole === 'date';
+  const isOrphanIdField =
+    !!selectedDirectField &&
+    !selectedDirectField.isPrimaryKey &&
+    selectedDirectField.semanticRole === 'id' &&
+    !relations.some(r => r.fromTable === baseTable && r.fromColumn === selectedDirectField.name);
+
+  const handleTableChange = (nextTable: string) => {
+    setBaseTable(nextTable);
+    const m = models.find(mod => mod.name === nextTable);
+    const mFields = m?.fields.filter(f => f.isVisible) || [];
+    const bestMetric = mFields.find(f => f.semanticRole === 'metric') || mFields[0];
+    setMetricField(bestMetric?.name || '');
+    setMetricFn(bestMetric?.semanticRole === 'metric' ? 'SUM' : 'COUNT');
+    const bestDim = mFields.find(f => f.semanticRole === 'dimension' || f.semanticRole === 'date');
+    setDimSpec(bestDim ? `direct:${bestDim.name}` : '');
+    setTableFields(mFields.filter(f => f.semanticRole !== 'id').slice(0, 4).map(f => f.name));
+  };
+
+  const quickLinkMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedDirectField || !quickLinkTarget) return;
+      const targetModel = models.find(m => m.name === quickLinkTarget);
+      const targetPk = targetModel?.fields.find(f => f.isPrimaryKey) || targetModel?.fields[0];
+      if (!targetModel || !targetPk) throw new Error('Target table has no primary key');
+
+      await api.post(`/relations/${dashboardId}`, {
+        fromTable: baseTable,
+        fromColumn: selectedDirectField.name,
+        toTable: targetModel.name,
+        toColumn: targetPk.name
+      });
+
+      const labelField =
+        targetModel.fields.find(f => f.isVisible && f.semanticRole === 'dimension' && !f.isPrimaryKey) ||
+        targetPk;
+      return { targetTable: targetModel.name, labelField: labelField.name };
+    },
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['dashboard', dashboardId] });
+      queryClient.invalidateQueries({ queryKey: ['relations', dashboardId] });
+      if (res) {
+        setDimSpec(`joined:${res.targetTable}:${res.labelField}`);
+      }
+      setQuickLinkTarget('');
+      setError('');
+    },
+    onError: (err: unknown) => {
+      setError(getApiErrorMessage(err, 'Failed to link tables'));
+    }
+  });
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      if (!baseTable) throw new Error('Please choose a data table');
+
+      let queryConfig: WidgetQueryConfig;
+      if (type === 'table') {
+        const chosenFields = tableFields.length > 0 ? tableFields : visibleFields.slice(0, 4).map(f => f.name);
+        queryConfig = {
+          baseTable,
+          dimensions: chosenFields.map(f => ({
+            key: `col_${f}`,
+            table: baseTable,
+            field: f,
+            label: visibleFields.find(vf => vf.name === f)?.displayName || f
+          })),
+          metrics: [],
+          limit: limit || 25
+        };
+      } else {
+        const selectedMetricMeta = visibleFields.find(f => f.name === metricField);
+        const metricKey = 'metric_val';
+        const metricObj = {
+          key: metricKey,
+          table: baseTable,
+          field: metricField || visibleFields[0]?.name || 'id',
+          label: selectedMetricMeta?.displayName || metricField,
+          function: metricFn,
+          format
+        };
+
+        let joins: WidgetJoin[] = [];
+        const dimensions: WidgetQueryConfig['dimensions'] = [];
+
+        if (type !== 'kpi') {
+          if (dimSpec.startsWith('direct:')) {
+            const fName = dimSpec.slice('direct:'.length);
+            const fMeta = visibleFields.find(f => f.name === fName);
+            dimensions.push({
+              key: 'group_key',
+              table: baseTable,
+              field: fName,
+              label: fMeta?.displayName || fName,
+              timeGrain: fMeta?.semanticRole === 'date' ? timeGrain : 'none'
+            });
+          } else if (dimSpec.startsWith('joined:')) {
+            const opt = joinedDimOptions.find(o => o.value === dimSpec);
+            if (opt) {
+              joins = opt.joins;
+              dimensions.push({
+                key: 'group_key',
+                table: opt.table,
+                field: opt.field,
+                label: opt.label
+              });
+            }
+          }
+          if (dimensions.length === 0) {
+            throw new Error('Please select a "Group By" column for this chart');
+          }
+        }
+
+        const dateFieldMeta = visibleFields.find(f => f.semanticRole === 'date');
+        queryConfig = {
+          baseTable,
+          joins,
+          dimensions,
+          metrics: [metricObj],
+          limit: type === 'kpi' ? 1 : limit,
+          ...(type === 'kpi' && dateFieldMeta
+            ? { dateField: { table: baseTable, field: dateFieldMeta.name } }
+            : {}),
+          ...(type !== 'kpi' && sortMode === 'dim_asc' && dimensions[0]
+            ? { sortBy: dimensions[0].key, sortOrder: 'ASC' }
+            : type !== 'kpi' && sortMode === 'metric_asc'
+              ? { sortBy: metricKey, sortOrder: 'ASC' }
+              : type !== 'kpi'
+                ? { sortBy: metricKey, sortOrder: 'DESC' }
+                : {})
+        };
+      }
+
+      const existingLayout = editingWidget
+        ? safeParseJson<WidgetLayoutConfig>(editingWidget.layoutJson, { colSpan: 6, order: defaultOrder })
+        : { colSpan, order: defaultOrder };
+
+      const payload = {
+        title: title.trim() || 'Untitled Widget',
+        subtitle: subtitle.trim() || null,
+        type,
+        layout: {
+          colSpan,
+          height,
+          order: existingLayout.order ?? defaultOrder
+        },
+        queryConfig,
+        visualConfig: {
+          format,
+          currencySymbol: '$',
+          showLegend: true,
+          orientation: type === 'bar' && colSpan <= 6 ? 'horizontal' : 'vertical',
+          allowTimeGrainToggle: isSelectedDimDate
+        }
+      };
+
+      if (editingWidget) {
+        return api.put(`/pages/widgets/${editingWidget.id}`, payload);
+      }
+      return api.post(`/pages/${pageId}/widgets`, payload);
+    },
+    onSuccess: () => {
+      onSaved();
+      onClose();
+    },
+    onError: (err: unknown) => {
+      setError(getApiErrorMessage(err, err instanceof Error ? err.message : 'Failed to save widget'));
+    }
+  });
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs">
+      <div className="bg-white w-full max-w-lg h-full shadow-2xl border-l border-card-border flex flex-col">
+        <div className="px-6 py-4 border-b border-card-border flex items-center justify-between bg-slate-50">
+          <div>
+            <h2 className="text-base font-black text-text-main">
+              {editingWidget ? 'Tweak Widget' : 'Add Visual Widget'}
+            </h2>
+            <p className="text-[11px] text-text-muted">Plain-English visual builder — no SQL required</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-slate-200/60 cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="p-6 overflow-y-auto flex-1 space-y-5">
+          {error && (
+            <div className="bg-red-50 border border-red-200 text-red-800 text-xs p-3 rounded-xl flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* 1. Chart Style */}
+          <div className="space-y-2">
+            <label className="block text-xs font-bold text-text-muted uppercase tracking-wider">
+              1. Visual Style
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {STYLE_OPTIONS.map((opt) => {
+                const Icon = opt.icon;
+                const active = type === opt.type;
+                return (
+                  <button
+                    key={opt.type}
+                    type="button"
+                    onClick={() => {
+                      setType(opt.type);
+                      if (opt.type === 'kpi') {
+                        setColSpan(3);
+                        setHeight('sm');
+                      } else if (colSpan === 3) {
+                        setColSpan(6);
+                        setHeight('md');
+                      }
+                    }}
+                    className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                      active
+                        ? 'bg-indigo-50 border-indigo-400 text-indigo-700 shadow-xs'
+                        : 'bg-white border-card-border text-text-muted hover:text-text-main'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Title & Subtitle */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-1">
+                Title *
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="w-full rounded-xl border border-card-border px-3 py-2 text-sm"
+                placeholder="e.g. Revenue by Room Type"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-1">
+                Subtitle
+              </label>
+              <input
+                type="text"
+                value={subtitle}
+                onChange={(e) => setSubtitle(e.target.value)}
+                className="w-full rounded-xl border border-card-border px-3 py-2 text-sm"
+                placeholder="Optional note"
+              />
+            </div>
+          </div>
+
+          {/* 3. Data Table */}
+          <div>
+            <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-1">
+              2. Pick Data Table
+            </label>
+            <select
+              value={baseTable}
+              onChange={(e) => handleTableChange(e.target.value)}
+              className="w-full rounded-xl border border-card-border bg-white px-3 py-2.5 text-sm font-medium"
+            >
+              {models.map(m => (
+                <option key={m.id} value={m.name}>
+                  {m.displayName} ({m.name})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 4. Measure or Table Columns */}
+          {type === 'table' ? (
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-text-muted uppercase tracking-wider">
+                3. Columns to Show
+              </label>
+              <div className="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto p-3 border border-card-border rounded-xl bg-slate-50">
+                {visibleFields.map((f) => {
+                  const checked = tableFields.includes(f.name);
+                  return (
+                    <label key={f.id} className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setTableFields(prev => [...prev, f.name]);
+                          } else {
+                            setTableFields(prev => prev.filter(x => x !== f.name));
+                          }
+                        }}
+                      />
+                      <span className="truncate">{f.displayName}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <label className="block text-xs font-bold text-text-muted uppercase tracking-wider">
+                3. What to Measure
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={metricFn}
+                  onChange={(e) => setMetricFn(e.target.value as AggFunction)}
+                  className="rounded-xl border border-card-border bg-white px-3 py-2.5 text-xs font-bold"
+                >
+                  <option value="SUM">Total (Sum)</option>
+                  <option value="COUNT">Count of Records</option>
+                  <option value="COUNT_DISTINCT">Unique Count</option>
+                  <option value="AVG">Average</option>
+                  <option value="MAX">Maximum</option>
+                  <option value="MIN">Minimum</option>
+                </select>
+                <select
+                  value={metricField}
+                  onChange={(e) => setMetricField(e.target.value)}
+                  className="rounded-xl border border-card-border bg-white px-3 py-2.5 text-xs font-medium"
+                >
+                  {rankedMetricFields.map(f => (
+                    <option key={f.id} value={f.name}>
+                      {f.displayName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
+          {/* 5. Group By (for non-KPI, non-Table charts) */}
+          {type !== 'kpi' && type !== 'table' && (
+            <div className="space-y-2.5">
+              <label className="block text-xs font-bold text-text-muted uppercase tracking-wider">
+                4. Group By (X-Axis / Slices)
+              </label>
+              <select
+                value={dimSpec}
+                onChange={(e) => setDimSpec(e.target.value)}
+                className="w-full rounded-xl border border-card-border bg-white px-3 py-2.5 text-sm font-medium"
+              >
+                <option value="">-- Choose Grouping Column --</option>
+                <optgroup label={`Columns on ${activeModel?.displayName || baseTable}`}>
+                  {visibleFields.map(f => (
+                    <option key={f.id} value={`direct:${f.name}`}>
+                      {f.displayName} {f.semanticRole === 'date' ? '(Date)' : ''}
+                    </option>
+                  ))}
+                </optgroup>
+                {joinedDimOptions.length > 0 && (
+                  <optgroup label="Linked Tables (Auto-Joined)">
+                    {joinedDimOptions.map(opt => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+
+              {isSelectedDimDate && (
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="text-[11px] font-bold text-text-muted">Time Grouping:</span>
+                  {(['day', 'week', 'month', 'quarter', 'year'] as TimeGrain[]).map(g => (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => setTimeGrain(g)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold capitalize cursor-pointer border ${
+                        timeGrain === g
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-slate-50 text-text-muted border-card-border'
+                      }`}
+                    >
+                      {g}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {isOrphanIdField && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                    Showing raw IDs? Link `{selectedDirectField.name}` to show human names:
+                  </div>
+                  <div className="flex gap-2">
+                    <select
+                      value={quickLinkTarget}
+                      onChange={(e) => setQuickLinkTarget(e.target.value)}
+                      className="flex-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="">-- Pick Target Table --</option>
+                      {models
+                        .filter(m => m.name !== baseTable)
+                        .map(m => (
+                          <option key={m.id} value={m.name}>
+                            {m.displayName}
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!quickLinkTarget || quickLinkMutation.isPending}
+                      onClick={() => quickLinkMutation.mutate()}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      Link
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 6. Layout & Formatting */}
+          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-card-border">
+            <div>
+              <label className="block text-[11px] font-bold text-text-muted uppercase tracking-wider mb-1">
+                Number Format
+              </label>
+              <select
+                value={format}
+                onChange={(e) => setFormat(e.target.value as 'default' | 'number' | 'currency' | 'percent')}
+                className="w-full rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-medium"
+              >
+                <option value="default">Auto</option>
+                <option value="currency">Currency ($)</option>
+                <option value="number">Number</option>
+                <option value="percent">Percent (%)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-text-muted uppercase tracking-wider mb-1">
+                Card Width
+              </label>
+              <select
+                value={colSpan}
+                onChange={(e) => setColSpan(Number(e.target.value))}
+                className="w-full rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-medium"
+              >
+                <option value={3}>1/4 Width (KPI)</option>
+                <option value={4}>1/3 Width</option>
+                <option value={6}>1/2 Width</option>
+                <option value={8}>2/3 Width</option>
+                <option value={12}>Full Width</option>
+              </select>
+            </div>
+
+            {type !== 'kpi' && (
+              <>
+                <div>
+                  <label className="block text-[11px] font-bold text-text-muted uppercase tracking-wider mb-1">
+                    Row Limit (Top-N)
+                  </label>
+                  <select
+                    value={limit}
+                    onChange={(e) => setLimit(Number(e.target.value))}
+                    className="w-full rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-medium"
+                  >
+                    <option value={5}>Top 5</option>
+                    <option value={10}>Top 10</option>
+                    <option value={20}>Top 20</option>
+                    <option value={100}>Up to 100</option>
+                  </select>
+                </div>
+
+                {type !== 'table' && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-text-muted uppercase tracking-wider mb-1">
+                      Sorting
+                    </label>
+                    <select
+                      value={sortMode}
+                      onChange={(e) => setSortMode(e.target.value as 'metric_desc' | 'metric_asc' | 'dim_asc')}
+                      className="w-full rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-medium"
+                    >
+                      <option value="metric_desc">Highest First</option>
+                      <option value="metric_asc">Lowest First</option>
+                      <option value="dim_asc">Chronological / A-Z</option>
+                    </select>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="px-6 py-4 border-t border-card-border bg-slate-50 flex items-center justify-end gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-xs font-bold text-text-muted bg-white border border-card-border rounded-xl cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={saveMutation.isPending}
+            onClick={() => saveMutation.mutate()}
+            className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl shadow-sm cursor-pointer disabled:opacity-50"
+          >
+            {saveMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {editingWidget ? 'Save Widget Tweaks' : 'Add Widget'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
