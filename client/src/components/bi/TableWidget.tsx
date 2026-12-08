@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Download, AlertCircle, ChevronUp, ChevronDown } from 'lucide-react';
 import { API_BASE_URL } from '@/lib/api';
+import TableCellValue from '@/components/TableCellValue';
 import {
   DashboardWidgetModel,
   WidgetFilter,
@@ -176,7 +177,11 @@ export default function TableWidget({
                           col.role === 'metric' ? 'font-bold text-text-main tabular-nums' : 'text-slate-700 font-medium'
                         }`}
                       >
-                        {display}
+                        <TableCellValue
+                          value={display}
+                          columnLabel={col.displayName}
+                          maxLength={38}
+                        />
                       </td>
                     );
                   })}

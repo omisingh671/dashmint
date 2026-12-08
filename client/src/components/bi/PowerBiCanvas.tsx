@@ -401,6 +401,7 @@ export default function PowerBiCanvas({
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
+          {headerActions}
           {isSuperAdmin && (
             <button
               type="button"
@@ -418,14 +419,72 @@ export default function PowerBiCanvas({
           <button
             type="button"
             onClick={() => refetch()}
+            title="Refresh dashboard data"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-card-border text-xs font-bold text-text-main shadow-xs cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 text-indigo-600 ${isFetching ? 'animate-spin' : ''}`} />
             Refresh
           </button>
-          {headerActions}
         </div>
       </div>
+
+      {/* Top Page Tabs Bar (Above the Fold) */}
+      {pages.length > 0 && (
+        <div className="mx-4 sm:mx-6 lg:mx-10 mb-5 bg-white border border-card-border rounded-2xl px-3 sm:px-4 py-2 flex items-center gap-2 overflow-x-auto shadow-xs">
+          <span className="text-[10px] font-extrabold uppercase tracking-widest text-text-muted pr-1.5 shrink-0">
+            Pages
+          </span>
+          {pages.map((p) => {
+            const active = activePage?.id === p.id;
+            return (
+              <div key={p.id} className="inline-flex items-center shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPageId(p.id)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
+                    active
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                      : 'bg-slate-50 text-text-muted border-card-border hover:text-text-main hover:bg-slate-100'
+                  }`}
+                >
+                  {p.name}
+                </button>
+                {editMode && isSuperAdmin && pages.length > 1 && active && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmState({
+                        isOpen: true,
+                        title: 'Delete Page',
+                        message: `Delete page "${p.name}" and all its widgets?`,
+                        onConfirm: () => {
+                          deletePageMutation.mutate(p.id);
+                          setConfirmState(prev => ({ ...prev, isOpen: false }));
+                        }
+                      })
+                    }
+                    className="ml-1 p-1 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                    title="Delete page"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+          {editMode && isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => createPageMutation.mutate(`Page ${pages.length + 1}`)}
+              disabled={createPageMutation.isPending}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-text-main cursor-pointer shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Page
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Super Admin Edit Toolbar */}
       {editMode && isSuperAdmin && activePage && (
@@ -514,64 +573,6 @@ export default function PowerBiCanvas({
           </div>
         )}
       </div>
-
-      {/* Power BI-style Page Tabs Bar */}
-      {pages.length > 0 && (
-        <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur-sm border-t border-card-border px-4 sm:px-6 lg:px-10 py-2.5 flex items-center gap-2 overflow-x-auto">
-          <span className="text-[10px] font-extrabold uppercase tracking-widest text-text-muted pr-2 shrink-0">
-            Pages
-          </span>
-          {pages.map((p) => {
-            const active = activePage?.id === p.id;
-            return (
-              <div key={p.id} className="inline-flex items-center shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setSelectedPageId(p.id)}
-                  className={`px-4 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
-                    active
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                      : 'bg-slate-50 text-text-muted border-card-border hover:text-text-main hover:bg-slate-100'
-                  }`}
-                >
-                  {p.name}
-                </button>
-                {editMode && isSuperAdmin && pages.length > 1 && active && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmState({
-                        isOpen: true,
-                        title: 'Delete Page',
-                        message: `Delete page "${p.name}" and all its widgets?`,
-                        onConfirm: () => {
-                          deletePageMutation.mutate(p.id);
-                          setConfirmState(prev => ({ ...prev, isOpen: false }));
-                        }
-                      })
-                    }
-                    className="ml-1 p-1 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
-                    title="Delete page"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-
-          {editMode && isSuperAdmin && (
-            <button
-              type="button"
-              onClick={() => createPageMutation.mutate(`Page ${pages.length + 1}`)}
-              disabled={createPageMutation.isPending}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-text-main cursor-pointer shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add Page
-            </button>
-          )}
-        </div>
-      )}
 
       {activePage && (
         <WidgetEditorDrawer

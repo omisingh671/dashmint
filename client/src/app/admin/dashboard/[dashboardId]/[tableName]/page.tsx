@@ -7,6 +7,7 @@ import api, { API_BASE_URL } from '@/lib/api';
 import { Download, Search, ChevronUp, ChevronDown, RefreshCw, AlertCircle } from 'lucide-react';
 import { formatDisplayName } from '@/lib/utils';
 import PaginationBar from '@/components/PaginationBar';
+import TableCellValue from '@/components/TableCellValue';
 
 export default function DynamicTableView() {
   const params = useParams();
@@ -229,13 +230,11 @@ export default function DynamicTableView() {
 
                       return (
                         <td key={col.name} className="px-6 py-4 text-sm text-text-main font-medium whitespace-nowrap">
-                          {col.isPrimaryKey ? (
-                            <span className="font-mono text-[10px] bg-indigo-55 border border-indigo-200 text-indigo-700 font-bold px-2 py-0.5 rounded-lg shadow-sm">
-                              {displayVal}
-                            </span>
-                          ) : (
-                            displayVal
-                          )}
+                          <TableCellValue
+                            value={displayVal}
+                            columnLabel={formatDisplayName(col.displayName)}
+                            isPrimaryKey={col.isPrimaryKey}
+                          />
                         </td>
                       );
                     })}
