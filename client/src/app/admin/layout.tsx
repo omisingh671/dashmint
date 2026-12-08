@@ -56,7 +56,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       <header className="min-h-16 py-2.5 border-b border-card-border bg-card-bg z-20 shadow-sm shrink-0">
         <div className="w-full flex items-center justify-between gap-2 px-4 sm:px-6 lg:px-10">
           <Link href="/admin" className="text-lg sm:text-2xl font-black text-text-main tracking-tight flex items-center gap-2 shrink-0">
-            <div className="h-7 w-7 bg-gradient-to-tr from-indigo-600 to-indigo-400 rounded-lg flex items-center justify-center font-black text-sm text-white shadow-md shadow-indigo-500/15 shrink-0">D</div>
+            <div className="h-7 w-7 bg-linear-to-tr from-indigo-600 to-indigo-400 rounded-lg flex items-center justify-center font-black text-sm text-white shadow-md shadow-indigo-500/15 shrink-0">D</div>
             <span>Dash<span className="text-indigo-600 font-extrabold">Mint</span></span>
             <span className="hidden md:inline-flex text-[10px] font-bold uppercase tracking-widest bg-indigo-500/10 text-indigo-600 px-2.5 py-0.5 rounded-md border border-indigo-500/10 font-mono ml-1 whitespace-nowrap">
               Admin Portal
@@ -94,7 +94,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
       {/* Main viewport */}
       <div className="flex-1 flex min-h-0 min-w-0 relative">
-        <div className="absolute top-[-10%] left-[5%] w-[400px] h-[400px] rounded-full bg-indigo-500/5 blur-[120px] pointer-events-none"></div>
+        <div className="absolute top-[-10%] left-[5%] w-100 h-100 rounded-full bg-indigo-500/5 blur-[120px] pointer-events-none"></div>
         <div className="flex-1 flex min-h-0 min-w-0 relative z-10">
           {children}
         </div>

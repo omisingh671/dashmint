@@ -359,7 +359,7 @@ export default function SuperAdminMainHub() {
           </div>
         </div>
 
-        <div className="overflow-x-auto max-h-[380px]">
+        <div className="overflow-x-auto max-h-95">
           {ll ? (
             <div className="p-8 text-center text-xs text-text-muted flex items-center justify-center gap-2">
               <RefreshCw className="h-4 w-4 animate-spin" /> Loading audit logs...

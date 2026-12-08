@@ -73,6 +73,8 @@ function buildInitialState(
       type: 'bar' as WidgetType,
       title: 'New Chart',
       subtitle: '',
+      customSql: '',
+      rawQueryConfig: null as WidgetQueryConfig | null,
       baseTable: firstModel?.name || '',
       metricFn: (defaultMetric?.semanticRole === 'metric' ? 'SUM' : 'COUNT') as AggFunction,
       metricField: defaultMetric?.name || '',
@@ -112,6 +114,8 @@ function buildInitialState(
     type: editingWidget.type,
     title: editingWidget.title,
     subtitle: editingWidget.subtitle || '',
+    customSql: q.customSql || '',
+    rawQueryConfig: q,
     baseTable: q.baseTable || firstModel?.name || '',
     metricFn: (primaryM?.function || 'COUNT') as AggFunction,
     metricField: primaryM?.field || defaultMetric?.name || '',
@@ -144,6 +148,8 @@ export default function WidgetEditorDrawer({
   const [type, setType] = useState<WidgetType>(initial.type);
   const [title, setTitle] = useState(initial.title);
   const [subtitle, setSubtitle] = useState(initial.subtitle);
+  const [customSql, setCustomSql] = useState(initial.customSql);
+  const isCustomSqlWidget = !!initial.customSql;
   const [baseTable, setBaseTable] = useState(initial.baseTable);
   const [metricFn, setMetricFn] = useState<AggFunction>(initial.metricFn);
   const [metricField, setMetricField] = useState(initial.metricField);
@@ -306,6 +312,34 @@ export default function WidgetEditorDrawer({
 
   const saveMutation = useMutation({
     mutationFn: async () => {
+      if (isCustomSqlWidget && initial.rawQueryConfig) {
+        if (!customSql.trim()) throw new Error('Custom SQL query cannot be empty');
+        const preservedQueryConfig: WidgetQueryConfig = {
+          ...initial.rawQueryConfig,
+          customSql: customSql.trim(),
+          limit: type === 'kpi' ? 1 : limit
+        };
+        const existingLayout = editingWidget
+          ? safeParseJson<WidgetLayoutConfig>(editingWidget.layoutJson, { colSpan: 6, order: defaultOrder })
+          : { colSpan, order: defaultOrder };
+        return api.put(`/pages/widgets/${editingWidget!.id}`, {
+          title: title.trim() || 'Custom Metric',
+          subtitle: subtitle.trim() || null,
+          type,
+          layout: {
+            colSpan,
+            height,
+            order: existingLayout.order ?? defaultOrder
+          },
+          queryConfig: preservedQueryConfig,
+          visualConfig: {
+            format,
+            currencySymbol,
+            showLegend: type === 'donut'
+          }
+        });
+      }
+
       if (!baseTable) throw new Error('Please choose a data table');
 
       let queryConfig: WidgetQueryConfig;
@@ -516,6 +550,27 @@ export default function WidgetEditorDrawer({
             </div>
           </div>
 
+          {/* 3. Custom SQL OR Visual Data Table */}
+          {isCustomSqlWidget ? (
+            <div className="space-y-2 p-3.5 rounded-xl bg-slate-50 border border-indigo-200">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-indigo-900 uppercase tracking-wider">
+                  2. Custom Read-Only SQL (SELECT Only)
+                </label>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                  SQL Preserved
+                </span>
+              </div>
+              <textarea
+                value={customSql}
+                onChange={(e) => setCustomSql(e.target.value)}
+                rows={4}
+                spellCheck={false}
+                className="w-full rounded-xl border border-card-border bg-slate-950 text-emerald-300 font-mono text-xs p-3"
+              />
+            </div>
+          ) : (
+          <>
           {/* 3. Data Table */}
           <div>
             <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-1">
@@ -679,6 +734,8 @@ export default function WidgetEditorDrawer({
                 </div>
               )}
             </div>
+          )}
+          </>
           )}
 
           {/* 6. Layout & Formatting */}

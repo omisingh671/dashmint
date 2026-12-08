@@ -31,6 +31,7 @@ export interface AiWidgetProposal {
   title: string;
   subtitle: string;
   explanation: string;
+  warning?: string;
   type: WidgetType;
   layout: WidgetLayoutConfig;
   queryConfig: WidgetQueryConfig;
@@ -303,6 +304,13 @@ export default function AiPromptBar({
               </button>
             </div>
           </div>
+
+          {preview.proposal.warning && (
+            <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-900 flex items-center gap-2 font-medium">
+              <AlertCircle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+              <span>{preview.proposal.warning}</span>
+            </div>
+          )}
 
           {pinError && (
             <div className="px-4 py-2 bg-rose-50 border-b border-rose-200 text-xs text-rose-700 flex items-center gap-2">

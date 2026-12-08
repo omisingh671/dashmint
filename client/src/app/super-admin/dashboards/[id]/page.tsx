@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
-import { ArrowLeft, Sparkles, ExternalLink, Loader2, Check, AlertCircle } from 'lucide-react';
+import { ArrowLeft, Sparkles, ExternalLink, Loader2, Check, AlertCircle, Pencil } from 'lucide-react';
 import Link from 'next/link';
 import ConnectionTab from './components/ConnectionTab';
 import PrismaTab from './components/PrismaTab';
@@ -25,16 +25,39 @@ interface DashboardConfigResponse {
 export default function DashboardConfig() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const dashboardId = params.id as string;
 
-  const [activeTab, setActiveTab] = useState<'connection' | 'prisma' | 'schema' | 'relations' | 'reports'>('connection');
+  const initialTab = searchParams.get('tab');
+  const validInitialTab =
+    initialTab === 'prisma' || initialTab === 'schema' || initialTab === 'relations' || initialTab === 'reports'
+      ? initialTab
+      : 'connection';
+
+  const [activeTab, setActiveTab] = useState<'connection' | 'prisma' | 'schema' | 'relations' | 'reports'>(validInitialTab);
   const [bannerMsg, setBannerMsg] = useState('');
   const [bannerErr, setBannerErr] = useState('');
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
 
   const { data: dashboard, isLoading: dl, refetch } = useQuery<DashboardConfigResponse>({
     queryKey: ['dashboard', dashboardId],
     queryFn: () => api.get<DashboardConfigResponse>(`/dashboards/${dashboardId}`).then(res => res.data)
+  });
+
+  const renameMutation = useMutation({
+    mutationFn: (nextName: string) => api.put(`/dashboards/${dashboardId}`, { name: nextName }),
+    onSuccess: () => {
+      setRenaming(false);
+      refetch();
+      queryClient.invalidateQueries({ queryKey: ['dashboards'] });
+      setBannerMsg('Dashboard name updated.');
+      setBannerErr('');
+    },
+    onError: (err: unknown) => {
+      setBannerErr(getApiErrorMessage(err, 'Failed to rename dashboard'));
+    }
   });
 
   const autoGenerateMutation = useMutation({
@@ -81,7 +104,52 @@ export default function DashboardConfig() {
             <span className="text-[10px] font-bold text-text-muted uppercase tracking-widest font-mono">
               Advanced Dashboard Settings
             </span>
-            <h1 className="text-3xl font-black text-text-main tracking-tight mt-1">{dashboard?.name}</h1>
+            {renaming ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (renameDraft.trim()) renameMutation.mutate(renameDraft.trim());
+                }}
+                className="flex flex-wrap items-center gap-2 mt-1"
+              >
+                <input
+                  type="text"
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  className="rounded-xl border border-indigo-300 bg-white px-3 py-1.5 text-lg font-bold text-text-main min-w-[240px]"
+                  autoFocus
+                />
+                <button
+                  type="submit"
+                  disabled={renameMutation.isPending || !renameDraft.trim()}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRenaming(false)}
+                  className="px-3 py-1.5 rounded-xl bg-white border border-card-border text-xs font-bold text-text-muted cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <div className="flex items-center gap-2 mt-1">
+                <h1 className="text-2xl sm:text-3xl font-black text-text-main tracking-tight">{dashboard?.name}</h1>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenameDraft(dashboard?.name || '');
+                    setRenaming(true);
+                  }}
+                  title="Rename dashboard"
+                  className="p-1.5 rounded-lg text-text-muted hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                >
+                  <Pencil className="h-4 w-4" />
+                </button>
+              </div>
+            )}
           </div>
         </div>
 

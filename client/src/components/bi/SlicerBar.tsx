@@ -43,7 +43,7 @@ function DropdownSlicer({ dashboardId, slicer }: DropdownSlicerProps) {
           const val = e.target.value;
           setDropdownValues(slicer.id, val ? [val] : []);
         }}
-        className="bg-transparent text-xs font-bold text-text-main focus:outline-none cursor-pointer max-w-[150px]"
+        className="bg-transparent text-xs font-bold text-text-main focus:outline-none cursor-pointer max-w-37.5"
       >
         <option value="">All</option>
         {options.map((opt) => (

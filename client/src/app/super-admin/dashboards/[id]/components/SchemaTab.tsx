@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
-import { Save, Check, ChevronDown, ChevronRight, Eye, EyeOff } from 'lucide-react';
+import { Save, Check, ChevronDown, ChevronRight, Eye, EyeOff, Search } from 'lucide-react';
 
 interface SchemaTabProps {
   dashboardId: string;
@@ -15,6 +15,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
   // Schema configuration state
   const [schemaModels, setSchemaModels] = useState<any[]>([]);
   const [expandedModels, setExpandedModels] = useState<Record<string, boolean>>({});
+  const [tableSearch, setTableSearch] = useState('');
 
   // Messages
   const [schemaSuccess, setSchemaSuccess] = useState('');
@@ -127,7 +128,42 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
 
         {schemaModels.length > 0 ? (
           <div className="space-y-4 pt-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="relative flex-1">
+                <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={tableSearch}
+                  onChange={(e) => setTableSearch(e.target.value)}
+                  placeholder={`Search across ${schemaModels.length} tables...`}
+                  className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-card-border bg-white text-xs sm:text-sm text-text-main"
+                />
+              </div>
+              <span className="text-[11px] font-bold text-text-muted shrink-0">
+                Showing{' '}
+                {
+                  schemaModels.filter(m => {
+                    const q = tableSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      String(m.name || '').toLowerCase().includes(q) ||
+                      String(m.displayName || '').toLowerCase().includes(q)
+                    );
+                  }).length
+                }{' '}
+                of {schemaModels.length} tables
+              </span>
+            </div>
+
             {schemaModels.map((model, mIdx) => {
+              const q = tableSearch.trim().toLowerCase();
+              if (
+                q &&
+                !String(model.name || '').toLowerCase().includes(q) &&
+                !String(model.displayName || '').toLowerCase().includes(q)
+              ) {
+                return null;
+              }
               const isExpanded = !!expandedModels[model.id];
               return (
                 <div key={model.id} className="border border-card-border bg-slate-50 rounded-2xl overflow-hidden shadow-sm">

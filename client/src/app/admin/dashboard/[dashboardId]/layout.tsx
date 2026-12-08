@@ -5,7 +5,7 @@ import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
 import Link from 'next/link';
-import { Table, Layers, BarChart3, ChevronDown, ChevronRight, Menu, X } from 'lucide-react';
+import { Table, Layers, BarChart3, ChevronDown, ChevronRight, Menu, X, Search } from 'lucide-react';
 import { formatDisplayName } from '@/lib/utils';
 import { SchemaModelMeta } from '@/lib/types';
 
@@ -26,6 +26,7 @@ export default function DashboardPortalLayout({ children }: { children: React.Re
   const router = useRouter();
   const dashboardId = params.dashboardId as string;
   const [tablesOpen, setTablesOpen] = useState(true);
+  const [tableFilter, setTableFilter] = useState('');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const { data: dashboard, isLoading: dl, isError } = useQuery<DashboardLayoutData>({
@@ -103,46 +104,10 @@ export default function DashboardPortalLayout({ children }: { children: React.Re
           </Link>
         </div>
 
-        {/* Tables Section */}
-        <div className="space-y-1.5">
-          <button
-            type="button"
-            onClick={() => setTablesOpen(prev => !prev)}
-            className="w-full flex items-center justify-between text-[10px] font-bold text-text-muted uppercase tracking-widest mb-1 font-mono cursor-pointer hover:text-text-main"
-          >
-            <span>Database Tables ({visibleModels.length})</span>
-            {tablesOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-          </button>
-
-          {tablesOpen && (
-            <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
-              {visibleModels.map((model) => {
-                const tableUrl = `/admin/dashboard/${dashboardId}/${model.name}`;
-                const isActive = activeTableName === model.name;
-                return (
-                  <Link
-                    key={model.id}
-                    href={tableUrl}
-                    onClick={onNavigate}
-                    className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl transition-all border ${
-                      isActive
-                        ? 'bg-indigo-50 border-indigo-100 text-indigo-700 font-bold'
-                        : 'text-text-muted hover:bg-slate-200/50 hover:text-text-main border-transparent'
-                    }`}
-                  >
-                    <Table className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-indigo-600' : 'text-slate-400'}`} />
-                    <span className="truncate">{formatDisplayName(model.displayName || model.name)}</span>
-                  </Link>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Reports Section */}
+        {/* Reports Section (Placed ABOVE Raw Tables so Admins find curated reports first) */}
         <div className="space-y-1.5">
           <span className="block text-[10px] font-bold text-text-muted uppercase tracking-widest mb-2 font-mono">
-            Custom Reports
+            Custom Reports ({reports?.length || 0})
           </span>
 
           {reports && reports.length > 0 ? (
@@ -171,6 +136,62 @@ export default function DashboardPortalLayout({ children }: { children: React.Re
             </div>
           ) : (
             <p className="text-[10px] text-text-muted italic px-3 py-2 font-medium">No assigned reports.</p>
+          )}
+        </div>
+
+        {/* Tables Section (with instant search filter for large DBs) */}
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setTablesOpen(prev => !prev)}
+            className="w-full flex items-center justify-between text-[10px] font-bold text-text-muted uppercase tracking-widest font-mono cursor-pointer hover:text-text-main"
+          >
+            <span>Database Tables ({visibleModels.length})</span>
+            {tablesOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          </button>
+
+          {tablesOpen && (
+            <div className="space-y-1.5">
+              {visibleModels.length > 8 && (
+                <div className="relative">
+                  <Search className="h-3 w-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={tableFilter}
+                    onChange={(e) => setTableFilter(e.target.value)}
+                    placeholder="Filter tables..."
+                    className="w-full pl-7 pr-2.5 py-1.5 rounded-lg border border-card-border bg-white text-[11px] text-text-main placeholder:text-slate-400"
+                  />
+                </div>
+              )}
+              <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
+                {visibleModels
+                  .filter(m => {
+                    const q = tableFilter.trim().toLowerCase();
+                    if (!q) return true;
+                    return m.name.toLowerCase().includes(q) || (m.displayName || '').toLowerCase().includes(q);
+                  })
+                  .map((model) => {
+                    const tableUrl = `/admin/dashboard/${dashboardId}/${model.name}`;
+                    const isActive = activeTableName === model.name;
+                    return (
+                      <Link
+                        key={model.id}
+                        href={tableUrl}
+                        onClick={onNavigate}
+                        className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl transition-all border ${
+                          isActive
+                            ? 'bg-indigo-50 border-indigo-100 text-indigo-700 font-bold'
+                            : 'text-text-muted hover:bg-slate-200/50 hover:text-text-main border-transparent'
+                        }`}
+                      >
+                        <Table className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-indigo-600' : 'text-slate-400'}`} />
+                        <span className="truncate">{formatDisplayName(model.displayName || model.name)}</span>
+                      </Link>
+                    );
+                  })}
+              </div>
+            </div>
           )}
         </div>
       </div>

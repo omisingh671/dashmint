@@ -150,7 +150,7 @@ export default function CardSliderSection<T>({
         <div
           ref={trackRef}
           onScroll={syncScrollButtons}
-          className="flex gap-5 overflow-x-auto scroll-smooth snap-x snap-mandatory pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="flex gap-5 overflow-x-auto scroll-smooth snap-x snap-mandatory pb-1 scrollbar-none [&::-webkit-scrollbar]:hidden"
         >
           {items.map((item) => (
             <div

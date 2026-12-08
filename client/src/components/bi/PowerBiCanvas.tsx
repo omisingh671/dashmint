@@ -401,7 +401,6 @@ export default function PowerBiCanvas({
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          {headerActions}
           {isSuperAdmin && (
             <button
               type="button"
@@ -416,6 +415,7 @@ export default function PowerBiCanvas({
               {editMode ? 'Done Editing' : 'Edit Dashboard'}
             </button>
           )}
+          {headerActions}
           <button
             type="button"
             onClick={() => refetch()}

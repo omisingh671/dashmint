@@ -126,9 +126,9 @@ export default function TableWidget({
         )}
       </div>
 
-      <div className="flex-1 overflow-auto min-h-[220px] max-h-[340px] border border-card-border rounded-xl">
+      <div className="flex-1 overflow-auto min-h-55 max-h-85 border border-card-border rounded-xl">
         {isLoading ? (
-          <div className="h-full min-h-[200px] flex items-center justify-center">
+          <div className="h-full min-h-50 flex items-center justify-center">
             <div className="h-7 w-7 animate-spin rounded-full border-3 border-indigo-500 border-t-transparent" />
           </div>
         ) : result?.error ? (

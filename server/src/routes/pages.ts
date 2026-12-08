@@ -9,6 +9,21 @@ import {
   AuthenticatedRequest
 } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
+import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
+
+function validateWidgetCustomSqlIfPresent(queryConfigText: string): string {
+  try {
+    const parsed = JSON.parse(queryConfigText) as { customSql?: unknown };
+    if (typeof parsed?.customSql === 'string' && parsed.customSql.trim()) {
+      parsed.customSql = assertSafeReadOnlySelectSql(parsed.customSql);
+      return JSON.stringify(parsed);
+    }
+  } catch (err: any) {
+    if (err instanceof SyntaxError) return queryConfigText;
+    throw err;
+  }
+  return queryConfigText;
+}
 
 const router = Router();
 
@@ -185,6 +200,11 @@ router.post(
       const widgetCount = await prisma.dashboardWidget.count({ where: { pageId } });
       const defaultLayout = { colSpan: parsed.data.type === 'kpi' ? 3 : 6, height: 'md', order: widgetCount };
 
+      const rawQueryConfigText = parsed.data.queryConfigJson
+        ? parsed.data.queryConfigJson
+        : JSON.stringify(parsed.data.queryConfig || {});
+      const safeQueryConfigText = validateWidgetCustomSqlIfPresent(rawQueryConfigText);
+
       const widget = await prisma.dashboardWidget.create({
         data: {
           pageId,
@@ -194,9 +214,7 @@ router.post(
           layoutJson: parsed.data.layoutJson
             ? parsed.data.layoutJson
             : JSON.stringify(parsed.data.layout || defaultLayout),
-          queryConfigJson: parsed.data.queryConfigJson
-            ? parsed.data.queryConfigJson
-            : JSON.stringify(parsed.data.queryConfig || {}),
+          queryConfigJson: safeQueryConfigText,
           visualConfigJson: parsed.data.visualConfigJson
             ? parsed.data.visualConfigJson
             : JSON.stringify(parsed.data.visualConfig || {})
@@ -230,6 +248,13 @@ router.put(
         return res.status(400).json({ error: 'Invalid widget type' });
       }
 
+      const nextQueryConfigText =
+        queryConfigJson !== undefined
+          ? validateWidgetCustomSqlIfPresent(toJsonText(queryConfigJson, '{}'))
+          : queryConfig !== undefined
+            ? validateWidgetCustomSqlIfPresent(JSON.stringify(queryConfig))
+            : existing.queryConfigJson;
+
       const updated = await prisma.dashboardWidget.update({
         where: { id: widgetId },
         data: {
@@ -242,12 +267,7 @@ router.put(
               : layout !== undefined
                 ? JSON.stringify(layout)
                 : existing.layoutJson,
-          queryConfigJson:
-            queryConfigJson !== undefined
-              ? toJsonText(queryConfigJson, '{}')
-              : queryConfig !== undefined
-                ? JSON.stringify(queryConfig)
-                : existing.queryConfigJson,
+          queryConfigJson: nextQueryConfigText,
           visualConfigJson:
             visualConfigJson !== undefined
               ? toJsonText(visualConfigJson, '{}')

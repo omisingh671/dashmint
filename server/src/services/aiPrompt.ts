@@ -16,6 +16,7 @@ export interface AiWidgetProposal {
   title: string;
   subtitle: string;
   explanation: string;
+  warning?: string;
   type: WidgetVisualType;
   layout: { colSpan: number; height: 'sm' | 'md' | 'lg' };
   queryConfig: WidgetQueryConfig;
@@ -332,21 +333,37 @@ async function parsePromptLocally(
       }
     }
 
-    // 2. Check linked tables via TableRelation
+    // 2. Check linked tables via TableRelation (and check if prompt named a specific field on that linked table, e.g. "customer segment")
     for (const targetM of models) {
       if (targetM.name === baseModel.name) continue;
       let tScore = 0;
       for (const t of rightTokens) {
         if (matchesToken(targetM.name, t) || matchesToken(targetM.displayName, t)) tScore += 12;
       }
-      if (tScore > bestFieldScore) {
+
+      // Check if rightTokens explicitly named a specific column on targetM (e.g. "segment", "city", "category")
+      let bestTargetField: SchemaFieldNode | null = null;
+      let bestTargetFieldScore = 0;
+      for (const tf of targetM.fields.filter(fl => fl.isVisible && !fl.isPrimaryKey)) {
+        let fs = tf.semanticRole === 'dimension' ? 1 : 0;
+        for (const t of rightTokens) {
+          if (matchesToken(tf.name, t) || matchesToken(tf.displayName, t)) fs += 10;
+        }
+        if (fs >= 10 && fs > bestTargetFieldScore) {
+          bestTargetFieldScore = fs;
+          bestTargetField = tf;
+        }
+      }
+
+      const combinedScore = tScore + bestTargetFieldScore;
+      if (combinedScore > bestFieldScore) {
         const path = findJoinPath(baseModel.name, targetM.name, relations, validTables);
-        const lbl = pickLabelField(targetM);
-        if (path && lbl) {
-          bestFieldScore = tScore;
+        const chosenField = bestTargetField || pickLabelField(targetM);
+        if (path && chosenField) {
+          bestFieldScore = combinedScore;
           dimTable = targetM.name;
-          dimField = lbl.name;
-          dimLabel = targetM.displayName;
+          dimField = chosenField.name;
+          dimLabel = bestTargetField ? `${targetM.displayName} ${chosenField.displayName}` : targetM.displayName;
           joins = path;
         }
       }
@@ -391,26 +408,66 @@ async function parsePromptLocally(
     }
   }
 
-  // Match distinct status values if user mentioned e.g. "confirmed", "completed", "pending"
-  const statusField = baseModel.fields.find(
-    f => f.isVisible && ['status', 'state'].some(kw => f.name.toLowerCase().includes(kw))
-  );
-  if (statusField) {
-    try {
-      const vals = await getSlicerDistinctValues(dashboardId, baseModel.name, statusField.name, '', 30);
-      const matchedVal = vals.find(v => lower.includes(v.toLowerCase()));
-      if (matchedVal) {
-        filters.push({
-          table: baseModel.name,
-          field: statusField.name,
-          operator: 'equals',
-          value: matchedVal
-        });
-      }
-    } catch {
-      // Ignore slicer lookup errors
+  // Match distinct categorical/dimension values on baseModel and 1-hop related tables
+  // (e.g. "status = CONFIRMED", "channel = Mobile App", "from VIP customers")
+  const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const candidateFilterModels: Array<{ model: SchemaModelNode; joinPath: WidgetJoin[] }> = [
+    { model: baseModel, joinPath: [] }
+  ];
+  for (const rel of relations.filter(r => r.fromTable === baseModel.name)) {
+    const relModel = models.find(m => m.name === rel.toTable);
+    if (relModel && validTables.has(relModel.name)) {
+      const path = findJoinPath(baseModel.name, relModel.name, relations, validTables);
+      if (path) candidateFilterModels.push({ model: relModel, joinPath: path });
     }
   }
+
+  for (const { model: fm, joinPath } of candidateFilterModels.slice(0, 5)) {
+    const dimFilterFields = fm.fields
+      .filter(
+        f =>
+          f.isVisible &&
+          !f.isPrimaryKey &&
+          f.semanticRole === 'dimension' &&
+          !['email', 'phone', 'name', 'full_name', 'title', 'slug'].some(skip => f.name.toLowerCase().includes(skip))
+      )
+      .slice(0, 5);
+
+    for (const df of dimFilterFields) {
+      try {
+        const vals = await getSlicerDistinctValues(dashboardId, fm.name, df.name, '', 30);
+        // Prefer longest matching value first (e.g. "Mobile App" over "App")
+        const sortedVals = [...vals].filter(v => v.length >= 2).sort((a, b) => b.length - a.length);
+        const matchedVal = sortedVals.find(v => {
+          const rx = new RegExp(`\\b${escapeRegExp(v.toLowerCase())}\\b`, 'i');
+          return rx.test(lower);
+        });
+        if (matchedVal) {
+          // Ensure joinPath is included if this filter lives on a related table
+          for (const j of joinPath) {
+            if (!joins.some(ej => ej.relatedTable === j.relatedTable && ej.fromColumn === j.fromColumn)) {
+              joins = [...joins, j];
+            }
+          }
+          filters.push({
+            table: fm.name,
+            field: df.name,
+            operator: 'equals',
+            value: matchedVal
+          });
+          break;
+        }
+      } catch {
+        // Ignore slicer lookup errors
+      }
+    }
+  }
+
+  const hasExplicitFilterPhrase = /\b(where|only|from\s+[a-z0-9_]+|filtered\s+by)\b/.test(lower);
+  const filterWarning =
+    hasExplicitFilterPhrase && filters.length === 0
+      ? 'Could not match a specific filter value from your phrasing — showing unfiltered results.'
+      : undefined;
 
   const format =
     aggFn === 'COUNT' || aggFn === 'COUNT_DISTINCT'
@@ -421,6 +478,11 @@ async function parsePromptLocally(
           ? 'percent'
           : 'number';
 
+  const filterSummary =
+    filters.length > 0
+      ? ` · Filtered by ${filters.map(f => `${f.table}.${f.field} = ${f.value}`).join(', ')}`
+      : '';
+
   if (visualType === 'table') {
     const tblFields = baseModel.fields
       .filter(f => f.isVisible && !f.isPrimaryKey && f.semanticRole !== 'text')
@@ -428,7 +490,8 @@ async function parsePromptLocally(
     return {
       title: `${baseModel.displayName} Records`,
       subtitle: filters.length > 0 ? 'Filtered table view' : 'Generated from prompt',
-      explanation: `Showing ${tblFields.length} columns from ${baseModel.displayName}.`,
+      explanation: `Showing ${tblFields.length} columns from ${baseModel.displayName}${filterSummary}.`,
+      warning: filterWarning,
       type: 'table',
       layout: { colSpan: 12, height: 'md' },
       queryConfig: {
@@ -463,11 +526,13 @@ async function parsePromptLocally(
     return {
       title: metricLabel,
       subtitle: `${baseModel.displayName} (${aggFn})`,
-      explanation: `Calculated ${aggFn} on ${baseModel.displayName}.${chosenMetricField.name}.`,
+      explanation: `Calculated ${aggFn} on ${baseModel.displayName}.${chosenMetricField.name}${filterSummary}.`,
+      warning: filterWarning,
       type: 'kpi',
       layout: { colSpan: 4, height: 'sm' },
       queryConfig: {
         baseTable: baseModel.name,
+        joins,
         metrics: [
           {
             key: 'metric_val',
@@ -492,7 +557,8 @@ async function parsePromptLocally(
   return {
     title,
     subtitle: joins.length > 0 ? `Joined ${baseModel.displayName} → ${dimLabel}` : `${baseModel.displayName}`,
-    explanation: `${aggFn} of ${chosenMetricField.displayName} grouped by ${dimLabel}${timeGrain ? ` (${timeGrain})` : ''}.`,
+    explanation: `${aggFn} of ${chosenMetricField.displayName} grouped by ${dimLabel}${timeGrain ? ` (${timeGrain})` : ''}${filterSummary}.`,
+    warning: filterWarning,
     type: visualType,
     layout: { colSpan: visualType === 'donut' ? 4 : 6, height: 'md' },
     queryConfig: {
