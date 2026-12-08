@@ -217,6 +217,8 @@ export async function discoverDataSourceRelations(dataSourceId: string): Promise
 
   const suggestions: RelationSuggestion[] = [];
   const seenPairs = new Set<string>();
+  const isLargeSchema = models.length > 35;
+  const samplingDeadlineMs = Date.now() + 12000; // 12s budget so remote RDS never hangs HTTP requests
 
   try {
     for (const modelA of models) {
@@ -232,10 +234,11 @@ export async function discoverDataSourceRelations(dataSourceId: string): Promise
         const { suffixType } = extractPrefix(fieldA.name);
         const isIndexed = indexedColumns.has(`${modelA.name.toLowerCase()}.${fieldA.name.toLowerCase()}`);
 
+        // Pre-rank plausible target tables for fieldA so a 100-table DB doesn't do N*M remote queries
+        const rawTargets: Array<{ modelB: typeof models[number]; targetKey: typeof models[number]['fields'][number]; namingScore: number }> = [];
         for (const modelB of models) {
           if (modelA.name === modelB.name) continue;
 
-          // Candidate target keys on B: single-column PK or explicit id/_id or unique code
           const pkFieldsB = modelB.fields.filter(f => f.isPrimaryKey);
           const singlePkB = pkFieldsB.length === 1 ? pkFieldsB[0] : undefined;
           const targetKey =
@@ -251,20 +254,33 @@ export async function discoverDataSourceRelations(dataSourceId: string): Promise
           if (existingKeys.has(relKey) || seenPairs.has(relKey)) continue;
 
           const namingScore = scoreNameMatch(fieldA.name, modelB.name);
-
-          // Avoid expensive sampling on obvious non-FK metrics unless named or indexed
           const isCandidate =
             namingScore > 0 ||
-            suffixType !== 'none' ||
-            (isIndexed && fieldA.semanticRole !== 'metric');
+            (!isLargeSchema && (suffixType !== 'none' || (isIndexed && fieldA.semanticRole !== 'metric')));
 
-          if (!isCandidate) continue;
+          if (isCandidate) {
+            rawTargets.push({ modelB, targetKey, namingScore });
+          }
+        }
+
+        if (rawTargets.length === 0) continue;
+
+        // If column already matches table(s) by name, only check those naming-matched targets!
+        const hasNamedTargets = rawTargets.some(t => t.namingScore > 0);
+        const filteredTargets = hasNamedTargets
+          ? rawTargets.filter(t => t.namingScore > 0)
+          : rawTargets;
+
+        for (const { modelB, targetKey, namingScore } of filteredTargets) {
+          const relKey = `${modelA.name.toLowerCase()}.${fieldA.name.toLowerCase()}->${modelB.name.toLowerCase()}.${targetKey.name.toLowerCase()}`;
+          if (seenPairs.has(relKey)) continue;
 
           let overlapRatio: number | null = null;
           let sampledCount = 0;
           let samplePreview: RelationSuggestion['samplePreview'];
+          const canRunLiveSampling = connection && Date.now() < samplingDeadlineMs;
 
-          if (connection) {
+          if (canRunLiveSampling && connection) {
             const cacheKey = `${modelA.name}.${fieldA.name}`;
             let sampleVals = sampledValuesCache.get(cacheKey);
 

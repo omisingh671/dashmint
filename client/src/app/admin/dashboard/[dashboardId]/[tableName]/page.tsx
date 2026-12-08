@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import api, { API_BASE_URL } from '@/lib/api';
 import { Download, Search, ChevronUp, ChevronDown, RefreshCw, AlertCircle } from 'lucide-react';
 import { formatDisplayName } from '@/lib/utils';
+import PaginationBar from '@/components/PaginationBar';
 
 export default function DynamicTableView() {
   const params = useParams();
@@ -252,28 +253,13 @@ export default function DynamicTableView() {
         </div>
 
         {/* Pagination control footer */}
-        <div className="border-t border-card-border bg-slate-50 px-6 py-4 flex items-center justify-between select-none">
-          <div className="text-xs text-text-muted font-medium">
-            Showing page <span className="font-bold text-text-main bg-white px-1.5 py-0.5 rounded border border-card-border">{page}</span> of <span className="font-bold text-text-main">{totalPages}</span> ({totalCount} total rows)
-          </div>
-          
-          <div className="flex gap-2">
-            <button
-              onClick={() => setPage(p => Math.max(1, p - 1))}
-              disabled={page <= 1 || loading}
-              className="rounded-xl bg-white border border-card-border px-4 py-2.5 text-xs font-bold text-text-muted hover:text-text-main hover:border-slate-300 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-all active:scale-95 shadow-sm"
-            >
-              Previous
-            </button>
-            <button
-              onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-              disabled={page >= totalPages || loading}
-              className="rounded-xl bg-white border border-card-border px-4 py-2.5 text-xs font-bold text-text-muted hover:text-text-main hover:border-slate-300 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-all active:scale-95 shadow-sm"
-            >
-              Next
-            </button>
-          </div>
-        </div>
+        <PaginationBar
+          page={page}
+          totalPages={totalPages}
+          totalCount={totalCount}
+          loading={loading}
+          onPageChange={setPage}
+        />
       </div>
     </div>
   );

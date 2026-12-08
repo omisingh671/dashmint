@@ -135,25 +135,30 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
 
   const connectAndScanMutation = useMutation({
     mutationFn: async () => {
-      const dsRes = await api.post<DataSourceSummary>('/data-sources', {
-        name: name.trim() || `${database} (${host})`,
-        host,
-        port: parseInt(port, 10),
-        username,
-        password,
-        database,
-        sslEnabled,
-        domainHint,
-        currencySymbol
-      });
-      const ds = dsRes.data;
+      // Reuse already-created dataSource if Step 1 created it on a previous attempt
+      let ds = createdDataSource;
+      if (!ds) {
+        const dsRes = await api.post<DataSourceSummary>('/data-sources', {
+          name: name.trim() || `${database} (${host})`,
+          host,
+          port: parseInt(port, 10),
+          username,
+          password,
+          database,
+          sslEnabled,
+          domainHint,
+          currencySymbol
+        });
+        ds = dsRes.data;
+        setCreatedDataSource(ds);
+      }
       const introRes = await api.post<{
         tableCount?: number;
         models?: unknown[];
         autoLinkedCount?: number;
         discoveryMode?: string;
         reviewNeeded?: RelationSuggestionItem[];
-      }>(`/data-sources/${ds.id}/introspect`);
+      }>(`/data-sources/${ds.id}/introspect`, {}, { timeout: 90000 });
       return { ds, intro: introRes.data };
     },
     onSuccess: ({ ds, intro }) => {
@@ -519,6 +524,70 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
                       </p>
                     </div>
                   </div>
+
+                  {(() => {
+                    const selectedCount = reviewSuggestions.filter((_, i) => !!selectedReviewIdx[i]).length;
+                    const allSelected = selectedCount === reviewSuggestions.length;
+                    const isNameMatched = (reason: string) =>
+                      reason.toLowerCase().includes('column name matches target table');
+                    const nameMatchedCount = reviewSuggestions.filter(s => isNameMatched(s.reason)).length;
+
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-slate-50 border border-card-border">
+                        <label className="inline-flex items-center gap-2 text-xs font-bold text-text-main cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={allSelected}
+                            onChange={() => {
+                              if (allSelected) {
+                                setSelectedReviewIdx({});
+                              } else {
+                                const next: Record<number, boolean> = {};
+                                reviewSuggestions.forEach((_, i) => {
+                                  next[i] = true;
+                                });
+                                setSelectedReviewIdx(next);
+                              }
+                            }}
+                            className="h-4 w-4 rounded border-card-border text-indigo-600"
+                          />
+                          <span>Select All ({reviewSuggestions.length})</span>
+                          {selectedCount > 0 && (
+                            <span className="text-[11px] font-semibold text-indigo-600">
+                              · {selectedCount} selected
+                            </span>
+                          )}
+                        </label>
+
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {nameMatchedCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next: Record<number, boolean> = {};
+                                reviewSuggestions.forEach((s, i) => {
+                                  if (isNameMatched(s.reason)) next[i] = true;
+                                });
+                                setSelectedReviewIdx(next);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-[11px] font-bold text-indigo-700 cursor-pointer transition-colors"
+                            >
+                              Select Name-Matched ({nameMatchedCount})
+                            </button>
+                          )}
+                          {selectedCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedReviewIdx({})}
+                              className="px-2 py-1 rounded-lg text-[11px] font-bold text-text-muted hover:text-rose-600 cursor-pointer transition-colors"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
                   <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
                     {reviewSuggestions.map((sug, idx) => {
                       const checked = !!selectedReviewIdx[idx];

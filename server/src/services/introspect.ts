@@ -228,23 +228,32 @@ export async function introspectMySQLConnection(connInfo: any): Promise<ParsedMo
     });
 
     const [tablesResult] = await connection.query(
-      `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'`,
+      `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME ASC`,
       [connInfo.database]
     );
 
-    const tables = (tablesResult as any[]).map(row => row.TABLE_NAME);
-    const parsedModels: ParsedModel[] = [];
+    const tables = (tablesResult as any[]).map(row => String(row.TABLE_NAME));
 
-    for (const table of tables) {
-      const [columnsResult] = await connection.query(
-        `SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY
-         FROM INFORMATION_SCHEMA.COLUMNS
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
-         ORDER BY ORDINAL_POSITION ASC`,
-        [connInfo.database, table]
-      );
+    // Fetch ALL columns across all tables in 1 single query (instead of N separate roundtrips!)
+    const [allColumnsResult] = await connection.query(
+      `SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ?
+       ORDER BY TABLE_NAME ASC, ORDINAL_POSITION ASC`,
+      [connInfo.database]
+    );
 
-      const fields: ParsedField[] = (columnsResult as any[]).map(col => {
+    const columnsByTable = new Map<string, any[]>();
+    for (const col of allColumnsResult as any[]) {
+      const tName = String(col.TABLE_NAME);
+      const list = columnsByTable.get(tName);
+      if (list) list.push(col);
+      else columnsByTable.set(tName, [col]);
+    }
+
+    const parsedModels: ParsedModel[] = tables.map((table) => {
+      const cols = columnsByTable.get(table) || [];
+      const fields: ParsedField[] = cols.map((col) => {
         const isPrimaryKey = col.COLUMN_KEY === 'PRI';
         const isUnique = col.COLUMN_KEY === 'UNI';
         const typeStr = col.COLUMN_TYPE === 'tinyint(1)' ? 'boolean' : col.DATA_TYPE;
@@ -261,11 +270,8 @@ export async function introspectMySQLConnection(connInfo: any): Promise<ParsedMo
         };
       });
 
-      parsedModels.push({
-        name: table,
-        fields
-      });
-    }
+      return { name: table, fields };
+    });
 
     return parsedModels;
   } finally {
@@ -341,90 +347,132 @@ export function parsePrismaSchemaText(schemaText: string): ParsedModel[] {
  * Synchronizes parsed schema models and fields with the platform DB under a DataSource.
  */
 export async function syncDataSourceSchema(dataSourceId: string, parsedModels: ParsedModel[]) {
-  await prisma.$transaction(async (tx) => {
-    const existingModels = await tx.schemaModel.findMany({
-      where: { dataSourceId },
-      include: { fields: true }
-    });
-
-    const parsedModelNames = new Set(parsedModels.map(m => m.name));
-
-    for (const model of existingModels) {
-      if (!parsedModelNames.has(model.name)) {
-        await tx.schemaModel.delete({ where: { id: model.id } });
-      }
-    }
-
-    for (const pModel of parsedModels) {
-      const displayName = formatName(pModel.name);
-      const existingModel = existingModels.find(m => m.name === pModel.name);
-
-      const dbModel = await tx.schemaModel.upsert({
-        where: {
-          dataSourceId_name: {
-            dataSourceId,
-            name: pModel.name
-          }
-        },
-        update: {
-          displayName: existingModel ? existingModel.displayName : displayName
-        },
-        create: {
-          dataSourceId,
-          name: pModel.name,
-          displayName,
-          isVisible: !isNoiseTable(pModel.name)
-        }
+  await prisma.$transaction(
+    async (tx) => {
+      const existingModels = await tx.schemaModel.findMany({
+        where: { dataSourceId },
+        include: { fields: true }
       });
 
-      const existingFields = existingModel?.fields || [];
-      const parsedFieldNames = new Set(pModel.fields.map(f => f.name));
+      const parsedModelNames = new Set(parsedModels.map(m => m.name));
+      const staleModelIds = existingModels
+        .filter(m => !parsedModelNames.has(m.name))
+        .map(m => m.id);
+      if (staleModelIds.length > 0) {
+        await tx.schemaModel.deleteMany({ where: { id: { in: staleModelIds } } });
+      }
 
-      for (const field of existingFields) {
-        if (!parsedFieldNames.has(field.name)) {
-          await tx.schemaField.delete({ where: { id: field.id } });
+      const existingModelMap = new Map(existingModels.map(m => [m.name, m]));
+
+      for (const pModel of parsedModels) {
+        const displayName = formatName(pModel.name);
+        const existingModel = existingModelMap.get(pModel.name);
+
+        let dbModelId: string;
+        if (!existingModel) {
+          const created = await tx.schemaModel.create({
+            data: {
+              dataSourceId,
+              name: pModel.name,
+              displayName,
+              isVisible: !isNoiseTable(pModel.name)
+            }
+          });
+          dbModelId = created.id;
+
+          if (pModel.fields.length > 0) {
+            await tx.schemaField.createMany({
+              data: pModel.fields.map(pField => ({
+                schemaModelId: dbModelId,
+                name: pField.name,
+                displayName: formatName(pField.name),
+                type: pField.type,
+                isPrimaryKey: pField.isPrimaryKey,
+                isNullable: pField.isNullable,
+                isUnique: pField.isUnique,
+                isVisible: true,
+                semanticRole: pField.semanticRole,
+                displayFormat: pField.displayFormat
+              }))
+            });
+          }
+          continue;
+        }
+
+        dbModelId = existingModel.id;
+        const existingFields = existingModel.fields || [];
+        const existingFieldMap = new Map(existingFields.map(f => [f.name, f]));
+        const parsedFieldNames = new Set(pModel.fields.map(f => f.name));
+
+        const staleFieldIds = existingFields
+          .filter(f => !parsedFieldNames.has(f.name))
+          .map(f => f.id);
+        if (staleFieldIds.length > 0) {
+          await tx.schemaField.deleteMany({ where: { id: { in: staleFieldIds } } });
+        }
+
+        const fieldsToCreate: Array<{
+          schemaModelId: string;
+          name: string;
+          displayName: string;
+          type: string;
+          isPrimaryKey: boolean;
+          isNullable: boolean;
+          isUnique: boolean;
+          isVisible: boolean;
+          semanticRole: string;
+          displayFormat: string;
+        }> = [];
+
+        for (const pField of pModel.fields) {
+          const prev = existingFieldMap.get(pField.name);
+          if (!prev) {
+            fieldsToCreate.push({
+              schemaModelId: dbModelId,
+              name: pField.name,
+              displayName: formatName(pField.name),
+              type: pField.type,
+              isPrimaryKey: pField.isPrimaryKey,
+              isNullable: pField.isNullable,
+              isUnique: pField.isUnique,
+              isVisible: true,
+              semanticRole: pField.semanticRole,
+              displayFormat: pField.displayFormat
+            });
+          } else if (
+            prev.type !== pField.type ||
+            prev.isPrimaryKey !== pField.isPrimaryKey ||
+            prev.isNullable !== pField.isNullable ||
+            prev.isUnique !== pField.isUnique ||
+            prev.semanticRole !== pField.semanticRole ||
+            prev.displayFormat !== pField.displayFormat
+          ) {
+            await tx.schemaField.update({
+              where: { id: prev.id },
+              data: {
+                type: pField.type,
+                isPrimaryKey: pField.isPrimaryKey,
+                isNullable: pField.isNullable,
+                isUnique: pField.isUnique,
+                semanticRole: pField.semanticRole,
+                displayFormat: pField.displayFormat
+              }
+            });
+          }
+        }
+
+        if (fieldsToCreate.length > 0) {
+          await tx.schemaField.createMany({ data: fieldsToCreate });
         }
       }
 
-      for (const pField of pModel.fields) {
-        const fieldDisplayName = formatName(pField.name);
-
-        await tx.schemaField.upsert({
-          where: {
-            schemaModelId_name: {
-              schemaModelId: dbModel.id,
-              name: pField.name
-            }
-          },
-          update: {
-            type: pField.type,
-            isPrimaryKey: pField.isPrimaryKey,
-            isNullable: pField.isNullable,
-            isUnique: pField.isUnique,
-            semanticRole: pField.semanticRole,
-            displayFormat: pField.displayFormat
-          },
-          create: {
-            schemaModelId: dbModel.id,
-            name: pField.name,
-            displayName: fieldDisplayName,
-            type: pField.type,
-            isPrimaryKey: pField.isPrimaryKey,
-            isNullable: pField.isNullable,
-            isUnique: pField.isUnique,
-            isVisible: true,
-            semanticRole: pField.semanticRole,
-            displayFormat: pField.displayFormat
-          }
-        });
-      }
-    }
-
-    await tx.dataSource.update({
-      where: { id: dataSourceId },
-      data: { lastSyncedAt: new Date() }
-    });
-  });
+      await tx.dataSource.update({
+        where: { id: dataSourceId },
+        data: { lastSyncedAt: new Date() }
+      });
+    },
+    { maxWait: 10000, timeout: 60000 }
+  );
 }
 
 /**

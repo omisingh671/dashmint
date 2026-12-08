@@ -319,11 +319,19 @@ router.post('/:id/introspect', async (req: AuthenticatedRequest, res: Response):
       return res.status(404).json({ error: 'Data source not found' });
     }
 
+    const t0 = Date.now();
     const parsedModels = await introspectMySQLConnection(dataSource);
+    const tMysql = Date.now();
     await syncDataSourceSchema(id, parsedModels);
+    const tSync = Date.now();
     await syncMySQLRelations(id, dataSource);
-
+    const tFk = Date.now();
     const discovery = await autoLinkHighConfidenceRelations(id);
+    const tDone = Date.now();
+
+    console.log(
+      `[Introspect:${dataSource.database}] tables=${parsedModels.length} mysql=${tMysql - t0}ms prismaSync=${tSync - tMysql}ms fkSync=${tFk - tSync}ms discovery=${tDone - tFk}ms total=${tDone - t0}ms`
+    );
 
     await createAuditLog(
       req.user!.id,

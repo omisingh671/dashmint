@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import ConnectDatabaseWizard from '@/components/ConnectDatabaseWizard';
 import CardSliderSection from '@/components/CardSliderSection';
+import PaginationBar from '@/components/PaginationBar';
 
 export default function SuperAdminMainHub() {
   const router = useRouter();
@@ -402,28 +403,13 @@ export default function SuperAdminMainHub() {
         </div>
 
         {auditLogs && auditLogs.totalCount > 0 && (
-          <div className="border-t border-card-border bg-slate-50 px-5 py-3 flex items-center justify-between text-xs">
-            <div className="text-text-muted font-medium">
-              Page <span className="font-bold text-text-main">{page}</span> of{' '}
-              <span className="font-bold text-text-main">{Math.ceil(auditLogs.totalCount / limit) || 1}</span>
-            </div>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setPage(p => Math.max(1, p - 1))}
-                disabled={page <= 1}
-                className="rounded-lg bg-white border border-card-border px-3 py-1.5 font-bold text-text-muted disabled:opacity-40 cursor-pointer"
-              >
-                Previous
-              </button>
-              <button
-                onClick={() => setPage(p => Math.min(Math.ceil(auditLogs.totalCount / limit) || 1, p + 1))}
-                disabled={page >= (Math.ceil(auditLogs.totalCount / limit) || 1)}
-                className="rounded-lg bg-white border border-card-border px-3 py-1.5 font-bold text-text-muted disabled:opacity-40 cursor-pointer"
-              >
-                Next
-              </button>
-            </div>
-          </div>
+          <PaginationBar
+            page={page}
+            totalPages={Math.ceil(auditLogs.totalCount / limit) || 1}
+            totalCount={auditLogs.totalCount}
+            compact
+            onPageChange={setPage}
+          />
         )}
       </div>
 
