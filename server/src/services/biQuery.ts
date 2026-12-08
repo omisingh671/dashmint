@@ -1,6 +1,7 @@
 import prisma from '../lib/prisma.js';
 import { dbPoolManager } from './query.js';
-import { executeCustomSqlReport } from './customSql.js';
+import { executeCustomSqlReport, prepareCustomSqlReport } from './customSql.js';
+import type { CsvQuery } from './csv.js';
 
 export type TimeGrain = 'none' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 export type AggFunction = 'SUM' | 'COUNT' | 'COUNT_DISTINCT' | 'AVG' | 'MIN' | 'MAX' | 'NONE';
@@ -230,11 +231,30 @@ function buildWhereParts(
  * Executes a Power BI-style widget query with time-grain grouping, multi-hop joins,
  * aggregations, runtime slicers, cross-filters, and optional KPI period comparisons.
  */
-export async function executeWidgetQuery(
+export function executeWidgetQuery(
   dashboardId: string,
   config: WidgetQueryConfig,
   runtime: WidgetRuntimeParams = {}
-): Promise<WidgetQueryResult> {
+) {
+  return runWidgetQuery(dashboardId, config, runtime, false);
+}
+
+export function prepareWidgetCsv(
+  dashboardId: string,
+  config: WidgetQueryConfig,
+  runtime: WidgetRuntimeParams = {}
+) {
+  return runWidgetQuery(dashboardId, config, runtime, true);
+}
+
+function runWidgetQuery(dashboardId: string, config: WidgetQueryConfig, runtime: WidgetRuntimeParams, csv: false): Promise<WidgetQueryResult>;
+function runWidgetQuery(dashboardId: string, config: WidgetQueryConfig, runtime: WidgetRuntimeParams, csv: true): Promise<CsvQuery>;
+async function runWidgetQuery(
+  dashboardId: string,
+  config: WidgetQueryConfig,
+  runtime: WidgetRuntimeParams,
+  csv: boolean
+): Promise<WidgetQueryResult | CsvQuery> {
   const dashboard = await prisma.dashboard.findUnique({
     where: { id: dashboardId },
     select: { dataSourceId: true }
@@ -248,16 +268,21 @@ export async function executeWidgetQuery(
   if (config.customSql && config.customSql.trim()) {
     const isTableMode = (config.dimensions?.length || 0) === 0 && (config.metrics?.length || 0) === 0;
     const isChartMode = (config.dimensions?.length || 0) >= 1 && (config.metrics?.length || 0) >= 1;
-    const sqlRes = await executeCustomSqlReport(dashboardId, config.customSql, {
+    const sqlParams = {
       page: runtime.page || 1,
       limit: isTableMode ? Math.min(200, runtime.limit ?? config.limit ?? 20) : Math.min(200, config.limit ?? 50),
       search: runtime.search,
       sortBy: runtime.sortBy,
       sortOrder: runtime.sortOrder,
       includeTotal: runtime.includeTotal
-    });
+    };
+    const prepared = csv ? await prepareCustomSqlReport(dashboardId, config.customSql, sqlParams) : null;
+    const sqlRes = prepared
+      ? { columns: prepared.columns, data: [] as Record<string, unknown>[], totalCount: 0 }
+      : await executeCustomSqlReport(dashboardId, config.customSql, sqlParams);
 
     if (isTableMode) {
+      if (prepared) return prepared;
       const cols: WidgetColumnMeta[] = sqlRes.columns.map(c => ({
         key: c.name,
         name: c.name,
@@ -284,10 +309,21 @@ export async function executeWidgetQuery(
             sqlRes.columns[1]?.name ||
             sqlRes.columns[0]?.name;
 
-      const rows = sqlRes.data.map(r => ({
+      const mapRow = (r: Record<string, unknown>) => ({
         [dimCfg.key]: lblName ? r[lblName] ?? 'N/A' : 'N/A',
         [metCfg.key]: valName && r[valName] != null ? Number(r[valName]) : 0
-      }));
+      });
+      if (prepared) {
+        return {
+          ...prepared,
+          columns: [
+            { name: dimCfg.key, displayName: dimCfg.label || lblName || 'Category' },
+            { name: metCfg.key, displayName: metCfg.label || valName || 'Value' }
+          ],
+          mapRow
+        };
+      }
+      const rows = sqlRes.data.map(mapRow);
 
       return {
         data: rows,
@@ -326,11 +362,22 @@ export async function executeWidgetQuery(
       config.valueField && sqlRes.columns.some(c => c.name === config.valueField)
         ? config.valueField
         : sqlRes.columns.find(c => c.type === 'decimal')?.name || sqlRes.columns[0]?.name;
-    const rawVal = valCol && sqlRes.data[0] ? sqlRes.data[0][valCol] : null;
-    const numVal = rawVal !== null && rawVal !== undefined && rawVal !== '' ? Number(rawVal) : 0;
+    const mapRow = (row: Record<string, unknown>) => {
+      const rawVal = valCol ? row[valCol] : null;
+      const numVal = rawVal != null && rawVal !== '' ? Number(rawVal) : 0;
+      return { [metCfg.key]: Number.isNaN(numVal) ? 0 : numVal };
+    };
+    if (prepared) {
+      return {
+        ...prepared,
+        sql: `${prepared.sql} LIMIT 1`,
+        columns: [{ name: metCfg.key, displayName: metCfg.label || valCol || 'KPI Value' }],
+        mapRow
+      };
+    }
 
     return {
-      data: [{ [metCfg.key]: Number.isNaN(numVal) ? 0 : numVal }],
+      data: [mapRow(sqlRes.data[0] ?? {})],
       totalCount: 1,
       columns: [
         {
@@ -628,8 +675,32 @@ export async function executeWidgetQuery(
   const page = Math.max(1, Number(runtime.page || 1));
   const offset = (page - 1) * effectiveLimit;
 
-  const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
+  const recordsSql = `
+    SELECT ${selectParts.join(', ')}
+    ${sqlFrom}
+    ${whereClause}
+    ${groupByClause}
+    ${orderByClause}
+  `;
+  const mapRow = (row: Record<string, unknown>) => {
+    const cleaned: Record<string, any> = {};
+    for (const col of columnsMeta) {
+      cleaned[col.key] = coerceResultValue(row[col.key], col.role, col.function);
+    }
+    return cleaned;
+  };
 
+  if (csv) {
+    return {
+      dataSourceId: dashboard.dataSourceId,
+      sql: recordsSql,
+      values: params,
+      columns: columnsMeta.map(column => ({ name: column.key, displayName: column.displayName })),
+      mapRow
+    };
+  }
+
+  const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
   let totalCount = 0;
   if (runtime.includeTotal) {
     const countSql =
@@ -640,23 +711,8 @@ export async function executeWidgetQuery(
     totalCount = Number((countRes as any)[0]?.total || 0);
   }
 
-  const recordsSql = `
-    SELECT ${selectParts.join(', ')}
-    ${sqlFrom}
-    ${whereClause}
-    ${groupByClause}
-    ${orderByClause}
-    LIMIT ? OFFSET ?
-  `;
-
-  const [rawRows] = await pool.query(recordsSql, [...params, effectiveLimit, offset]);
-  const data = (rawRows as Record<string, any>[]).map(row => {
-    const cleaned: Record<string, any> = {};
-    for (const col of columnsMeta) {
-      cleaned[col.key] = coerceResultValue(row[col.key], col.role, col.function);
-    }
-    return cleaned;
-  });
+  const [rawRows] = await pool.query(`${recordsSql} LIMIT ? OFFSET ?`, [...params, effectiveLimit, offset]);
+  const data = (rawRows as Record<string, unknown>[]).map(mapRow);
 
   if (!runtime.includeTotal) {
     totalCount = data.length;

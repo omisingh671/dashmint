@@ -41,21 +41,11 @@ function toDisplayLabel(name: string): string {
  * Safely runs a Super Admin custom SELECT query against the dashboard's connected MySQL DataSource
  * using a READ ONLY connection pool, derived-table pagination, and strict SQL guardrails.
  */
-export async function executeCustomSqlReport(
+export async function prepareCustomSqlReport(
   dashboardId: string,
   rawSql: string,
   params: CustomSqlQueryParams = {}
-): Promise<{
-  data: Record<string, unknown>[];
-  columns: CustomSqlColumn[];
-  totalCount: number;
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
-}> {
+) {
   const safeSql = assertSafeReadOnlySelectSql(rawSql);
 
   const dashboard = await prisma.dashboard.findUnique({
@@ -68,11 +58,7 @@ export async function executeCustomSqlReport(
   }
 
   const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
-  const page = Math.max(1, Number(params.page || 1));
-  const limit = Math.min(50000, Math.max(1, Number(params.limit || 25)));
-  const offset = (page - 1) * limit;
   const search = (params.search || '').trim();
-  const includeTotal = params.includeTotal !== false;
 
   // Probe 1 row first (or run directly) to discover exact result columns reliably
   const [probeRows, probeFields] = await pool.query({
@@ -119,20 +105,42 @@ export async function executeCustomSqlReport(
     orderSql = `ORDER BY \`__dm_sub\`.\`${params.sortBy.replace(/`/g, '')}\` ${dir}`;
   }
 
+  return {
+    dataSourceId: dashboard.dataSourceId,
+    columns,
+    sql: `SELECT * FROM (${safeSql}) AS __dm_sub ${whereSql} ${orderSql}`,
+    countSql: `SELECT COUNT(*) AS total FROM (${safeSql}) AS __dm_sub ${whereSql}`,
+    values: queryValues,
+    timeout: 10000
+  };
+}
+
+export async function executeCustomSqlReport(
+  dashboardId: string,
+  rawSql: string,
+  params: CustomSqlQueryParams = {}
+) {
+  const query = await prepareCustomSqlReport(dashboardId, rawSql, params);
+  const pool = await dbPoolManager.getPool(query.dataSourceId);
+  const page = Math.max(1, Number(params.page || 1));
+  const limit = Math.min(50000, Math.max(1, Number(params.limit || 25)));
+  const offset = (page - 1) * limit;
+  const includeTotal = params.includeTotal !== false;
+
   let totalCount = 0;
   if (includeTotal) {
     const [cntRows] = await pool.query({
-      sql: `SELECT COUNT(*) AS total FROM (${safeSql}) AS __dm_sub ${whereSql}`,
-      values: queryValues,
-      timeout: 10000
+      sql: query.countSql,
+      values: query.values,
+      timeout: query.timeout
     });
     totalCount = Number((cntRows as Array<{ total?: number }>)[0]?.total || 0);
   }
 
   const [rows] = await pool.query({
-    sql: `SELECT * FROM (${safeSql}) AS __dm_sub ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
-    values: [...queryValues, limit, offset],
-    timeout: 10000
+    sql: `${query.sql} LIMIT ? OFFSET ?`,
+    values: [...query.values, limit, offset],
+    timeout: query.timeout
   });
 
   const data = (Array.isArray(rows) ? rows : []) as Record<string, unknown>[];
@@ -142,7 +150,7 @@ export async function executeCustomSqlReport(
 
   return {
     data,
-    columns,
+    columns: query.columns,
     totalCount,
     pagination: {
       page,

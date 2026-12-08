@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import mysql from 'mysql2/promise';
+
+// Run against a disposable local app and bundled ecommerce fixture. The platform
+// schema must have been initialized and seeded before running this suite.
+const apiUrl = new URL(process.env.DASHMINT_REPORT_TEST_URL);
+const platformUrl = new URL(process.env.DASHMINT_REPORT_TEST_DB);
+assert.equal(apiUrl.hostname, '127.0.0.1');
+assert.equal(platformUrl.hostname, '127.0.0.1');
+assert.equal(platformUrl.pathname, '/dashmint_review_platform');
+
+const fixturePassword = 'DashmintFixtureRead28';
+const superLogin = { email: 'super@dashmint.com', password: 'adminpassword' };
+
+function client(cookie) {
+  return async function request(method, path, { body, status = 200, signal } = {}) {
+    const response = await fetch(new URL(path, apiUrl), {
+      method,
+      headers: { ...(cookie ? { cookie } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: signal ?? AbortSignal.timeout(30000)
+    });
+    const value = await response.text();
+    assert.equal(response.status, status, `${method} ${path}: ${value.slice(0, 300)}`);
+    return {
+      data: response.headers.get('content-type')?.includes('application/json') ? JSON.parse(value) : value,
+      cookie: response.headers.getSetCookie()[0]?.split(';')[0],
+      disposition: response.headers.get('content-disposition')
+    };
+  };
+}
+
+async function signIn(credentials) {
+  const { cookie } = await client()('POST', '/api/auth/login', { body: credentials });
+  assert.ok(cookie);
+  return client(cookie);
+}
+
+test('report accuracy, assignment scope, and complete CSVs against MySQL', async t => {
+  const db = await mysql.createConnection(platformUrl.href);
+  t.after(() => db.end());
+  const superAdmin = await signIn(superLogin);
+  const suffix = randomUUID().slice(0, 8);
+  const events = `qa_events_${suffix}`;
+  const count = 50025;
+  const table = mysql.escapeId(`sample_ecommerce_db.${events}`);
+  const composite = `qa_order_labels_${suffix}`;
+  await db.query(`CREATE TABLE ${table} (id INT PRIMARY KEY, label VARCHAR(50) NOT NULL)`);
+  await db.query(
+    `CREATE TABLE ${mysql.escapeId(`sample_ecommerce_db.${composite}`)}
+     (order_id INT NOT NULL, label_id INT NOT NULL, PRIMARY KEY (order_id, label_id))`
+  );
+  await db.query('SET SESSION cte_max_recursion_depth = 51000');
+  await db.query(
+    `INSERT INTO ${table} (id, label)
+     WITH RECURSIVE seq AS (SELECT 1 n UNION ALL SELECT n + 1 FROM seq WHERE n < ?)
+     SELECT n, CONCAT('Shipment ', n) FROM seq`, [count]
+  );
+
+  const { data: source } = await superAdmin('POST', '/api/data-sources', {
+    status: 201,
+    body: {
+      name: `Regression ${suffix}`, host: '127.0.0.1', port: Number(platformUrl.port),
+      username: 'dashmint_reader', password: fixturePassword, database: 'sample_ecommerce_db',
+      domainHint: 'ecommerce', currencySymbol: '$'
+    }
+  });
+  await superAdmin('POST', `/api/data-sources/${source.id}/introspect`, { body: {} });
+  const { data: dashboard } = await superAdmin('POST', '/api/dashboards', {
+    status: 201, body: { name: `Sales QA ${suffix}`, dataSourceId: source.id }
+  });
+  const saveReport = (name, definition) => superAdmin('POST', '/api/reports', {
+    status: 201, body: { dashboardId: dashboard.id, name, ...definition }
+  });
+  const credentials = { email: `support-${suffix}@example.test`, password: 'DashmintRegression27' };
+  const { data: account } = await superAdmin('POST', '/api/admins', { status: 201, body: credentials });
+  const admin = await signIn(credentials);
+
+  const { data: report } = await saveReport('Shipment reconciliation', {
+    baseTable: events,
+    columnsJson: [{ table: events, field: 'id' }, { table: events, field: 'label' }]
+  });
+  const shareReport = (reportId, canExport) => superAdmin('POST', '/api/assignments/reports', {
+    body: { reportId, userId: account.id, canExport }
+  });
+
+  await t.test('a view-only recipient can open the report without gaining dashboard access', async () => {
+    const { data: assignment } = await shareReport(report.id, false);
+    assert.equal(assignment.autoGrantedDashboard, false);
+    const { data: home } = await admin('GET', '/api/dashboards');
+    assert.deepEqual(home, []);
+    const { data: reports } = await admin('GET', '/api/reports');
+    assert.deepEqual(reports.map(row => row.id), [report.id]);
+    const { data: details } = await admin('GET', `/api/reports/${report.id}`);
+    assert.deepEqual(details.assignments, [{ userId: account.id, canExport: false }]);
+    assert.equal(details.columnsJson, undefined);
+    const { data: result } = await admin('GET', `/api/reports/${report.id}/query?limit=25`);
+    assert.equal(result.totalCount, count);
+    assert.equal(result.data.length, 25);
+    await admin('GET', `/api/pages/dashboard/${dashboard.id}`, { status: 403 });
+    await admin('GET', `/api/reports/${report.id}/export`, { status: 403 });
+  });
+
+  await t.test('unsafe existing and new totals are blocked while a safe joined measure matches MySQL', async () => {
+    const joinsJson = [{ type: 'LEFT', relatedTable: 'order_items', fromColumn: 'id', toColumn: 'order_id' }];
+    const columnsJson = [{ table: 'order_items', field: 'quantity', function: 'SUM' }];
+    const mixed = [...columnsJson, { table: 'orders', field: 'final_amount', function: 'SUM' }];
+    const { data: itemTotals } = await saveReport('Item quantity', { baseTable: 'orders', joinsJson, columnsJson });
+    const { data: safe } = await superAdmin('GET', `/api/reports/${itemTotals.id}/query`);
+    const [[expected]] = await db.query('SELECT SUM(quantity) AS quantity FROM sample_ecommerce_db.order_items');
+    assert.equal(safe.totalCount, 1);
+    assert.equal(safe.data[0]['order_items.quantity'], expected.quantity);
+    const { data: validation } = await superAdmin('POST', '/api/reports', {
+      status: 422,
+      body: { dashboardId: dashboard.id, name: 'Unsafe sum', baseTable: 'orders', joinsJson, columnsJson: mixed }
+    });
+    assert.match(validation.error, /repeat rows used by SUM\(orders\.final_amount\)/);
+    await superAdmin('PUT', `/api/reports/${itemTotals.id}`, { status: 422, body: { columnsJson: mixed } });
+    const legacyId = randomUUID();
+    await db.execute(
+      `INSERT INTO reports (id, dashboardId, name, baseTable, columnsJson, joinsJson, filtersJson, updatedAt)
+       VALUES (?, ?, 'Legacy mixed-grain totals', 'orders', ?, ?, '[]', NOW())`,
+      [legacyId, dashboard.id, JSON.stringify(mixed), JSON.stringify(joinsJson)]
+    );
+    await superAdmin('GET', `/api/reports/${legacyId}/query`, { status: 422 });
+    await superAdmin('GET', `/api/reports/${legacyId}/export`, { status: 422 });
+    await superAdmin('POST', '/api/reports', {
+      status: 422,
+      body: {
+        dashboardId: dashboard.id,
+        name: 'Composite key only',
+        baseTable: 'orders',
+        joinsJson: [{ type: 'LEFT', relatedTable: composite, fromColumn: 'id', toColumn: 'order_id' }],
+        columnsJson: [mixed[1]]
+      }
+    });
+  });
+
+  await t.test('generated payments state their scope and order items use the extended amount', async () => {
+    const { data: generated } = await superAdmin('POST', `/api/dashboards/${dashboard.id}/auto-generate`, {
+      status: 201, body: { replaceExisting: true }
+    });
+    const payments = generated.pages.find(page => page.name === 'Payments');
+    const paymentTotal = payments.widgets.find(widget => widget.title === 'Total Recorded Payment Amount');
+    assert.match(paymentTotal.subtitle, /all payment statuses/i);
+    const items = generated.pages.find(page => page.name === 'Order Items');
+    assert.ok(items.widgets.some(widget => widget.title === 'Total Line Amount'));
+    assert.ok(items.widgets.every(widget => !widget.title.includes('Unit Price')));
+  });
+
+  await t.test('structured, SQL, table, and widget CSVs contain all matching rows', async () => {
+    await shareReport(report.id, true);
+    const standalone = await admin('GET', `/api/reports/${report.id}/export?search=Shipment+50025`);
+    assert.match(standalone.data, /"Shipment 50025"$/);
+    assert.deepEqual((await admin('GET', '/api/dashboards')).data, []);
+    const { data: custom } = await saveReport('Shipment SQL', {
+      customSql: `SELECT id, label FROM ${mysql.escapeId(events)}`
+    });
+    await shareReport(custom.id, true);
+    await superAdmin('POST', '/api/assignments', {
+      body: { dashboardId: dashboard.id, userId: account.id, permissions: { read: true, export: true } }
+    });
+
+    const widget = {
+      dashboardId: dashboard.id,
+      queryConfig: {
+        baseTable: events,
+        dimensions: [{ key: 'shipment', table: events, field: 'label' }],
+        sortBy: `${events}.id`,
+        sortOrder: 'ASC',
+        limit: 20
+      }
+    };
+    const exports = await Promise.all([
+      admin('GET', `/api/reports/${report.id}/export?sortBy=${events}.id`),
+      admin('GET', `/api/reports/${custom.id}/export?sortBy=id`),
+      admin('GET', `/api/query/${dashboard.id}/${events}/export?sortBy=id`),
+      admin('POST', '/api/widgets/export', { body: widget }),
+      admin('POST', '/api/widgets/export', {
+        body: { ...widget, queryConfig: { baseTable: events, customSql: `SELECT id, label FROM ${mysql.escapeId(events)}` }, runtime: { sortBy: 'id' } }
+      })
+    ]);
+    for (const csv of exports) {
+      const rows = csv.data.split('\n');
+      assert.match(csv.disposition, /attachment;.*\.csv/);
+      assert.equal(rows.length, count + 1);
+      assert.match(rows.at(-1), /"Shipment 50025"$/);
+    }
+    const rowIds = exports[0].data.split('\n').slice(1).map(line => Number(line.match(/^"(\d+)","/)?.[1]));
+    assert.ok(rowIds.every((id, index) => id === index + 1));
+
+    const empty = await admin('GET', `/api/reports/${report.id}/export?search=unknown-shipment-label`);
+    assert.equal(empty.data.split('\n').length, 1);
+    const filtered = await admin('GET', `/api/reports/${report.id}/export?search=Shipment+50025`);
+    assert.equal(filtered.data.split('\n').length, 2);
+    assert.match(filtered.data, /"Shipment 50025"$/);
+    await shareReport(report.id, false);
+    await admin('GET', `/api/reports/${report.id}/export`, { status: 403 });
+  });
+
+  // Leave a report-only recipient in the disposable instance for the browser walkthrough.
+  const { data: assignments } = await superAdmin('GET', '/api/assignments');
+  const dashboardGrant = assignments.find(row => row.userId === account.id && row.dashboardId === dashboard.id);
+  await superAdmin('DELETE', `/api/assignments/${dashboardGrant.id}`);
+  t.diagnostic(`Browser fixture user: ${credentials.email}`);
+});

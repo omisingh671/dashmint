@@ -1,7 +1,9 @@
-import mysql from 'mysql2/promise';
+import type { Pool as RawPool } from 'mysql2';
+import type { Pool, RowDataPacket } from 'mysql2/promise';
 import prisma from '../lib/prisma.js';
 import { decrypt } from '../lib/crypto.js';
 import { createReadOnlyCustomerPool } from '../lib/customerMysql.js';
+import { validateReportGrain } from './reportGrain.js';
 
 
 interface QueryParams {
@@ -13,12 +15,11 @@ interface QueryParams {
 }
 
 class ConnectionPoolManager {
-  private pools: Map<string, mysql.Pool> = new Map();
+  private pools = new Map<string, { raw: RawPool; promise: Pool }>();
 
-  async getPool(dataSourceId: string): Promise<mysql.Pool> {
-    if (this.pools.has(dataSourceId)) {
-      return this.pools.get(dataSourceId)!;
-    }
+  private async getConnectionPools(dataSourceId: string) {
+    const existing = this.pools.get(dataSourceId);
+    if (existing) return existing;
 
     const connInfo = await prisma.dataSource.findUnique({
       where: { id: dataSourceId }
@@ -28,7 +29,10 @@ class ConnectionPoolManager {
       throw new Error(`No data source configured for ID ${dataSourceId}`);
     }
 
-    const pool = createReadOnlyCustomerPool({
+    const initialized = this.pools.get(dataSourceId);
+    if (initialized) return initialized;
+
+    const raw = createReadOnlyCustomerPool({
       host: connInfo.host,
       port: connInfo.port,
       user: connInfo.username,
@@ -37,21 +41,30 @@ class ConnectionPoolManager {
       sslEnabled: connInfo.sslEnabled
     });
 
-    this.pools.set(dataSourceId, pool);
-    return pool;
+    const pools = { raw, promise: raw.promise() };
+    this.pools.set(dataSourceId, pools);
+    return pools;
+  }
+
+  async getPool(dataSourceId: string) {
+    return (await this.getConnectionPools(dataSourceId)).promise;
+  }
+
+  async getRawPool(dataSourceId: string) {
+    return (await this.getConnectionPools(dataSourceId)).raw;
   }
 
   async closePool(dataSourceId: string) {
     const pool = this.pools.get(dataSourceId);
     if (pool) {
-      await pool.end();
+      await pool.promise.end();
       this.pools.delete(dataSourceId);
     }
   }
 
   async clearAll() {
     for (const [id, pool] of this.pools.entries()) {
-      await pool.end();
+      await pool.promise.end();
     }
     this.pools.clear();
   }
@@ -59,19 +72,47 @@ class ConnectionPoolManager {
 
 export const dbPoolManager = new ConnectionPoolManager();
 
+interface RecordColumn {
+  name: string;
+  displayName: string;
+  type: string;
+  isPrimaryKey?: boolean;
+}
+
+interface PreparedRecords {
+  dataSourceId: string;
+  sql: string;
+  countSql?: string;
+  values: unknown[];
+  columns: RecordColumn[];
+}
+
+async function getPagedRecords(query: PreparedRecords | null, params: QueryParams) {
+  if (!query) return { data: [], totalCount: 0, columns: [] };
+
+  const page = Math.max(1, Number(params.page || 1));
+  const limit = Math.max(1, Number(params.limit || 10));
+  const offset = (page - 1) * limit;
+  const pool = await dbPoolManager.getPool(query.dataSourceId);
+
+  let totalCount = 1;
+  if (query.countSql) {
+    const [counts] = await pool.query<Array<RowDataPacket & { total: number }>>(query.countSql, query.values);
+    totalCount = Number(counts[0]?.total ?? 0);
+  }
+  const [data] = await pool.query<RowDataPacket[]>(`${query.sql} LIMIT ? OFFSET ?`, [...query.values, limit, offset]);
+  return { data, totalCount, columns: query.columns };
+}
+
 /**
  * Fetch records dynamically from a customer database table, applying search, sort, and pagination.
  * It queries details from SchemaModel and SchemaField to validate columns and prevent SQL injection.
  */
-export async function getTableRecords(
+export async function prepareTableRecords(
   dashboardId: string,
   tableName: string,
   params: QueryParams
-) {
-  const page = Math.max(1, Number(params.page || 1));
-  const limit = Math.max(1, Number(params.limit || 10));
-  const offset = (page - 1) * limit;
-
+): Promise<PreparedRecords | null> {
   const search = params.search || '';
   const sortBy = params.sortBy;
   const sortOrder = params.sortOrder === 'DESC' ? 'DESC' : 'ASC';
@@ -105,7 +146,7 @@ export async function getTableRecords(
 
   const allowedColumns = schemaModel.fields.map(f => f.name);
   if (allowedColumns.length === 0) {
-    return { data: [], totalCount: 0, columns: [] };
+    return null;
   }
 
   // 2. Validate sortBy parameter to prevent SQL Injection
@@ -117,12 +158,9 @@ export async function getTableRecords(
     orderByClause = `ORDER BY \`${sortBy}\` ${sortOrder}`;
   }
 
-  // Get active connection pool
-  const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
-
   // 3. Construct search query safely using parameterized criteria
   let whereClause = '';
-  const queryParams: any[] = [];
+  const queryParams: unknown[] = [];
 
   if (search) {
     // Search across all visible text/string fields in the model
@@ -146,9 +184,6 @@ export async function getTableRecords(
 
   // 4. Retrieve total count
   const countSql = `SELECT COUNT(*) as total FROM \`${tableName}\` ${whereClause}`;
-  const [countResult] = await pool.query(countSql, queryParams);
-  const totalCount = (countResult as any)[0]?.total || 0;
-
   // 5. Query records
   // We use backticks to wrap table and column names to ensure safe identifier parsing
   const selectColumns = allowedColumns.map(col => `\`${col}\``).join(', ');
@@ -157,16 +192,13 @@ export async function getTableRecords(
     FROM \`${tableName}\` 
     ${whereClause} 
     ${orderByClause} 
-    LIMIT ? OFFSET ?
   `;
 
-  // Append limits to params
-  const finalParams = [...queryParams, limit, offset];
-  const [recordsResult] = await pool.query(recordsSql, finalParams);
-
   return {
-    data: recordsResult as any[],
-    totalCount,
+    dataSourceId: dashboard.dataSourceId,
+    sql: recordsSql,
+    countSql,
+    values: queryParams,
     columns: schemaModel.fields.map(f => ({
       name: f.name,
       displayName: f.displayName,
@@ -174,6 +206,10 @@ export async function getTableRecords(
       isPrimaryKey: f.isPrimaryKey
     }))
   };
+}
+
+export async function getTableRecords(dashboardId: string, tableName: string, params: QueryParams) {
+  return getPagedRecords(await prepareTableRecords(dashboardId, tableName, params), params);
 }
 
 interface ReportColumn {
@@ -201,22 +237,17 @@ interface ReportFilter {
  * Executes a dynamically compiled multi-table JOIN SQL statement based on Report metadata.
  * Performs rigorous table and column validation against visible schema definitions to prevent SQL injection.
  */
-export async function getReportRecords(
-  report: {
-    dashboardId: string;
-    baseTable: string;
-    columnsJson: string;
-    joinsJson: string;
-    filtersJson: string;
-    defaultSortColumn?: string | null;
-    defaultSortOrder?: string | null;
-  },
-  params: QueryParams
-) {
-  const page = Math.max(1, Number(params.page || 1));
-  const limit = Math.max(1, Number(params.limit || 10));
-  const offset = (page - 1) * limit;
+interface StructuredReport {
+  dashboardId: string;
+  baseTable: string;
+  columnsJson: string;
+  joinsJson: string;
+  filtersJson: string;
+  defaultSortColumn?: string | null;
+  defaultSortOrder?: string | null;
+}
 
+export async function prepareReportRecords(report: StructuredReport, params: QueryParams): Promise<PreparedRecords | null> {
   const search = params.search || '';
   const sortBy = params.sortBy;
   const sortOrder = params.sortOrder === 'DESC' ? 'DESC' : 'ASC';
@@ -256,7 +287,7 @@ export async function getReportRecords(
   const filters: ReportFilter[] = JSON.parse(report.filtersJson || '[]');
 
   if (selectedColumns.length === 0) {
-    return { data: [], totalCount: 0, columns: [] };
+    return null;
   }
 
   // 2. Validate selected columns and construct SELECT clause
@@ -300,9 +331,12 @@ export async function getReportRecords(
     sqlFrom += ` ${joinType} \`${join.relatedTable}\` ON \`${report.baseTable}\`.\`${join.fromColumn}\` = \`${join.relatedTable}\`.\`${join.toColumn}\``;
   }
 
+  const { dataSourceId } = dashboard;
+  await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), report.baseTable, selectedColumns, joins);
+
   // 4. Build WHERE conditions (Default filters + Search)
   const whereConditions: string[] = [];
-  const queryParams: any[] = [];
+  const queryParams: unknown[] = [];
 
   // Add default report filters
   for (const filter of filters) {
@@ -391,18 +425,9 @@ export async function getReportRecords(
     }
   }
 
-  // Get active connection pool
-  const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
-
-  // 7. Retrieve total count
-  let countSql = '';
-  if (hasAggregation) {
-    countSql = `SELECT COUNT(*) as total FROM (SELECT 1 ${sqlFrom} ${whereClause} ${groupByClause}) AS subquery`;
-  } else {
-    countSql = `SELECT COUNT(*) as total ${sqlFrom} ${whereClause}`;
-  }
-  const [countResult] = await pool.query(countSql, queryParams);
-  const totalCount = (countResult as any)[0]?.total || 0;
+  const countSql = groupByClause
+    ? `SELECT COUNT(*) as total FROM (SELECT 1 ${sqlFrom} ${whereClause} ${groupByClause}) AS subquery`
+    : hasAggregation ? undefined : `SELECT COUNT(*) as total ${sqlFrom} ${whereClause}`;
 
   // 8. Query records
   const selectClause = selectParts.join(', ');
@@ -412,11 +437,7 @@ export async function getReportRecords(
     ${whereClause} 
     ${groupByClause}
     ${orderByClause} 
-    LIMIT ? OFFSET ?
   `;
-
-  const finalParams = [...queryParams, limit, offset];
-  const [recordsResult] = await pool.query(recordsSql, finalParams);
 
   // Prepare UI columns meta
   const uiColumns = selectedColumns.map(col => {
@@ -438,10 +459,16 @@ export async function getReportRecords(
   });
 
   return {
-    data: recordsResult as any[],
-    totalCount,
+    dataSourceId,
+    sql: recordsSql,
+    countSql,
+    values: queryParams,
     columns: uiColumns
   };
+}
+
+export async function getReportRecords(report: StructuredReport, params: QueryParams) {
+  return getPagedRecords(await prepareReportRecords(report, params), params);
 }
 
 function formatDisplayName(name: string): string {

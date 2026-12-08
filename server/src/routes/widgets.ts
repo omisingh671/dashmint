@@ -1,8 +1,9 @@
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import { authenticateToken, requireDashboardAccess, AuthenticatedRequest } from '../middleware/auth.js';
-import { executeWidgetQuery, getSlicerDistinctValues } from '../services/biQuery.js';
+import { executeWidgetQuery, getSlicerDistinctValues, prepareWidgetCsv } from '../services/biQuery.js';
 import { createAuditLog } from '../services/audit.js';
+import { sendCsv } from '../services/csv.js';
 
 const router = Router();
 
@@ -200,45 +201,20 @@ router.post('/export', requireDashboardAccess('export'), async (req: Authenticat
   }
 
   try {
-    const result = await executeWidgetQuery(parsed.data.dashboardId, parsed.data.queryConfig, {
-      ...(parsed.data.runtime || {}),
-      page: 1,
-      limit: 50000,
-      includeTotal: false
-    });
-
-    const { data, columns } = result;
-    if (columns.length === 0) {
+    const query = await prepareWidgetCsv(parsed.data.dashboardId, parsed.data.queryConfig, parsed.data.runtime);
+    if (!query.columns.length) {
       return res.status(400).json({ error: 'No columns available to export' });
     }
 
-    const csvHeaders = columns.map(c => `"${c.displayName.replace(/"/g, '""')}"`).join(',');
-    const csvRows = data.map(row =>
-      columns
-        .map(col => {
-          const val = row[col.key];
-          if (val === null || val === undefined) return '""';
-          if (val instanceof Date) return `"${val.toISOString()}"`;
-          return `"${String(val).replace(/"/g, '""')}"`;
-        })
-        .join(',')
-    );
-
-    const csvContent = [csvHeaders, ...csvRows].join('\n');
     const safeTitle = (parsed.data.title || parsed.data.queryConfig.baseTable)
       .toLowerCase()
       .replace(/[^a-z0-9]/g, '_');
-
-    await createAuditLog(
+    await sendCsv(res, query, `${safeTitle}_export.csv`, rowCount => createAuditLog(
       req.user!.id,
       'EXPORT_CSV',
-      `User ${req.user!.email} exported ${data.length} records from widget '${parsed.data.title || safeTitle}' in dashboard ${parsed.data.dashboardId}`,
+      `User ${req.user!.email} exported ${rowCount} records from widget '${parsed.data.title || safeTitle}' in dashboard ${parsed.data.dashboardId}`,
       req.ip
-    );
-
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}_export.csv"`);
-    return res.send(csvContent);
+    ));
   } catch (error: any) {
     console.error('Widget export error:', error);
     return res.status(400).json({ error: error.message || 'Failed to export widget data' });

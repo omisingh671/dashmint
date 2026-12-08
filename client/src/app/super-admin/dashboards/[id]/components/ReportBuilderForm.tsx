@@ -10,6 +10,7 @@ interface ReportBuilderFormProps {
   models: SchemaModelMeta[];
   isEditing: boolean;
   isSubmitting: boolean;
+  submitError: string;
   reportName: string;
   setReportName: (val: string) => void;
   reportDescription: string;
@@ -49,6 +50,7 @@ export default function ReportBuilderForm({
   models,
   isEditing,
   isSubmitting,
+  submitError,
   reportName,
   setReportName,
   reportDescription,
@@ -768,15 +770,20 @@ export default function ReportBuilderForm({
           </div>
 
           <div className="pt-5 border-t border-card-border flex flex-col gap-3">
-            <button
-              type="submit"
-              form="report-form"
-              disabled={isSubmitting || !reportName || !reportBaseTable || reportSelectedColumns.length === 0}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-5 py-3 text-sm font-bold text-white shadow-md transition-all cursor-pointer disabled:opacity-50"
-            >
-              <Save className="h-4.5 w-4.5" />
-              {isEditing ? 'Update Report Configuration' : 'Create Report Configuration'}
-            </button>
+            <div>
+              <div aria-live="polite">
+                {submitError && <p className="mb-3 rounded-lg bg-red-50 p-3 text-xs text-red-800">{submitError}</p>}
+              </div>
+              <button
+                type="submit"
+                form="report-form"
+                disabled={isSubmitting || !reportName || !reportBaseTable || reportSelectedColumns.length === 0}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-5 py-3 text-sm font-bold text-white shadow-md transition-all cursor-pointer disabled:opacity-50"
+              >
+                <Save className="h-4.5 w-4.5" />
+                {isEditing ? 'Update Report Configuration' : 'Create Report Configuration'}
+              </button>
+            </div>
 
             <button
               type="button"

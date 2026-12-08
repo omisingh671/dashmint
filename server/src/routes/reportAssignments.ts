@@ -54,10 +54,7 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> 
     }
 
     // Verify report exists
-    const report = await prisma.report.findUnique({
-      where: { id: reportId },
-      include: { dashboard: true }
-    });
+    const report = await prisma.report.findUnique({ where: { id: reportId } });
     if (!report) {
       return res.status(400).json({ error: 'Report not found' });
     }
@@ -83,35 +80,14 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> 
       }
     });
 
-    // Ensure the ADMIN also has read access to the parent dashboard so the report is reachable in /admin
-    let autoGrantedDashboard = false;
-    const existingDashAccess = await prisma.dashboardAssignment.findUnique({
-      where: {
-        userId_dashboardId: {
-          userId,
-          dashboardId: report.dashboardId
-        }
-      }
-    });
-    if (!existingDashAccess) {
-      await prisma.dashboardAssignment.create({
-        data: {
-          userId,
-          dashboardId: report.dashboardId,
-          permissionsJson: JSON.stringify({ read: true, export: false })
-        }
-      });
-      autoGrantedDashboard = true;
-    }
-
     await createAuditLog(
       req.user!.id,
       'ASSIGN_REPORT',
-      `Super admin assigned report ${assignment.report.name} to ${assignment.user.email} (canExport: ${assignment.canExport}${autoGrantedDashboard ? ', auto-granted dashboard read access' : ''})`,
+      `Super admin assigned report ${assignment.report.name} to ${assignment.user.email} (canExport: ${assignment.canExport})`,
       req.ip
     );
 
-    return res.json({ ...assignment, autoGrantedDashboard });
+    return res.json({ ...assignment, autoGrantedDashboard: false });
   } catch (error) {
     console.error('Assign report error:', error);
     return res.status(500).json({ error: 'Internal server error' });

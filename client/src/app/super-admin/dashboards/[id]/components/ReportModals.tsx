@@ -40,7 +40,7 @@ export function ReportAssignmentsModal({
         <div>
           <h3 className="text-base font-bold text-text-main">Delegate report assignments</h3>
           <p className="text-xs text-text-muted mt-0.5">
-            Assign custom report &ldquo;{report.name}&rdquo; access and permissions to administrators. Assigned admins automatically receive read access to this dashboard if missing.
+            Admins open &ldquo;{report.name}&rdquo; from Assigned reports. Manage dashboard access separately in Admin Users.
           </p>
         </div>
 

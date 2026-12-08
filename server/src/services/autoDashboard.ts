@@ -131,6 +131,7 @@ function pickRankedMetrics(model: ModelNode): FieldNode[] {
     f =>
       f.semanticRole === 'metric' &&
       !isBooleanField(f) &&
+      !/^(?:unitprice|unitcost|priceperunit|costperunit)$/.test(f.name.toLowerCase().replace(/_/g, '')) &&
       !nonSumNames.some(kw => {
         const ln = f.name.toLowerCase();
         return ln === kw || ln.endsWith('_' + kw) || f.name.endsWith(kw[0].toUpperCase() + kw.slice(1));
@@ -141,7 +142,7 @@ function pickRankedMetrics(model: ModelNode): FieldNode[] {
       const ln = f.name.toLowerCase();
       let s = 0;
       if (f.displayFormat === 'currency') s += 10;
-      if (['finalamount', 'final_amount', 'grandtotal', 'grand_total', 'totalamount', 'total_amount', 'netamount', 'paidamount', 'revenue', 'totalminor'].some(k => ln.includes(k))) {
+      if (['finalamount', 'final_amount', 'grandtotal', 'grand_total', 'totalamount', 'total_amount', 'netamount', 'paidamount', 'paid_amount', 'line_total', 'linetotal', 'revenue', 'totalminor'].some(k => ln.includes(k))) {
         s += 10;
       } else if (['amount', 'price', 'fee', 'income', 'fare', 'balance'].some(k => ln.includes(k))) {
         s += 6;
@@ -384,6 +385,12 @@ function buildWidgetsForFactPage(
   const resolvedDims = resolveDimensions(factModel, modelsByName, relations);
 
   const primaryFormat = primaryMetric?.displayFormat === 'currency' ? 'currency' : 'number';
+  const primaryField = primaryMetric?.name.toLowerCase().replace(/_/g, '');
+  const sumsRecordedPayments = primaryField === 'paidamount'
+    && factModel.fields.some(field => /status/i.test(field.name));
+  const primaryLabel = sumsRecordedPayments
+    ? 'Recorded Payment Amount'
+    : primaryField === 'linetotal' ? 'Line Amount' : primaryMetric?.displayName;
 
   // Slicers
   const slicers: Array<{ id: string; type: 'dateRange' | 'dropdown'; table: string; field: string; label: string; defaultPreset?: string }> = [];
@@ -427,12 +434,11 @@ function buildWidgetsForFactPage(
   });
 
   if (primaryMetric) {
-    const sumTitle = primaryMetric.displayName.toLowerCase().startsWith('total ')
-      ? primaryMetric.displayName
-      : `Total ${primaryMetric.displayName}`;
+    const label = primaryLabel ?? primaryMetric.displayName;
+    const sumTitle = label.toLowerCase().startsWith('total ') ? label : `Total ${label}`;
     widgets.push({
       title: sumTitle,
-      subtitle: `${factModel.displayName} sum`,
+      subtitle: sumsRecordedPayments ? 'Sum of paid amount across all payment statuses unless filtered' : `${factModel.displayName} sum`,
       type: 'kpi',
       layout: { colSpan: 3, height: 'sm', order: order++ },
       queryConfig: {
@@ -443,7 +449,7 @@ function buildWidgetsForFactPage(
             table: factModel.name,
             field: primaryMetric.name,
             function: 'SUM',
-            label: primaryMetric.displayName,
+            label,
             format: primaryFormat
           }
         ],
@@ -453,7 +459,7 @@ function buildWidgetsForFactPage(
     });
 
     widgets.push({
-      title: `Avg ${primaryMetric.displayName}`,
+      title: `Avg ${label}`,
       subtitle: `Per ${factModel.displayName} average`,
       type: 'kpi',
       layout: { colSpan: 3, height: 'sm', order: order++ },
@@ -465,7 +471,7 @@ function buildWidgetsForFactPage(
             table: factModel.name,
             field: primaryMetric.name,
             function: 'AVG',
-            label: `Avg ${primaryMetric.displayName}`,
+            label: `Avg ${label}`,
             format: primaryFormat
           }
         ],
@@ -542,7 +548,7 @@ function buildWidgetsForFactPage(
         table: factModel.name,
         field: primaryMetric.name,
         function: 'SUM' as const,
-        label: primaryMetric.displayName,
+        label: primaryLabel ?? primaryMetric.displayName,
         format: primaryFormat
       }
     : {

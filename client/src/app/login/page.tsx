@@ -2,10 +2,12 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 
 export default function LoginPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -18,6 +20,7 @@ export default function LoginPage() {
 
     try {
       const response = await api.post('/auth/login', { email, password });
+      queryClient.clear();
       const user = response.data.user;
 
       if (user.globalRole === 'SUPER_ADMIN') {

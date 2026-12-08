@@ -2,14 +2,39 @@ import { Router, Response } from 'express';
 import prisma from '../lib/prisma.js';
 import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
-import { GlobalRole } from '@prisma/client';
-import { getReportRecords } from '../services/query.js';
-import { executeCustomSqlReport } from '../services/customSql.js';
+import { GlobalRole, Prisma } from '@prisma/client';
+import { getReportRecords, prepareReportRecords } from '../services/query.js';
+import { executeCustomSqlReport, prepareCustomSqlReport } from '../services/customSql.js';
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
+import { sendCsv } from '../services/csv.js';
+import { ReportGrainError } from '../services/reportGrain.js';
 
 const router = Router();
 
 router.use(authenticateToken);
+
+function reportViewerFields(userId: string) {
+  return {
+    id: true,
+    dashboardId: true,
+    name: true,
+    description: true,
+    assignments: {
+      where: { userId },
+      select: { userId: true, canExport: true }
+    }
+  } satisfies Prisma.ReportSelect;
+}
+
+function reportJson(value: unknown, fallback = '[]') {
+  return value === undefined ? fallback : typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+async function validateJoinedReport(report: Parameters<typeof prepareReportRecords>[0], customSql: string | null) {
+  if (!customSql && JSON.parse(report.joinsJson || '[]').length > 0) {
+    await prepareReportRecords(report, {});
+  }
+}
 
 // GET /api/reports - Lists reports
 // SUPER_ADMIN gets all reports (optionally filtered by dashboardId)
@@ -19,18 +44,20 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> =
   const isSuper = req.user!.globalRole === GlobalRole.SUPER_ADMIN;
 
   try {
-    const whereClause: any = {};
+    const whereClause: Prisma.ReportWhereInput = {};
     
     if (dashboardId) {
       whereClause.dashboardId = dashboardId as string;
     }
 
     if (!isSuper) {
-      whereClause.assignments = {
-        some: {
-          userId: req.user!.id
-        }
-      };
+      const userId = req.user!.id;
+      const reports = await prisma.report.findMany({
+        where: { ...whereClause, assignments: { some: { userId } } },
+        select: reportViewerFields(userId),
+        orderBy: { createdAt: 'desc' }
+      });
+      return res.json(reports);
     }
 
     const reports = await prisma.report.findMany({
@@ -224,6 +251,20 @@ router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
   const isSuper = req.user!.globalRole === GlobalRole.SUPER_ADMIN;
 
   try {
+    if (!isSuper) {
+      const report = await prisma.report.findUnique({
+        where: { id },
+        select: reportViewerFields(req.user!.id)
+      });
+      if (!report) {
+        return res.status(404).json({ error: 'Report not found' });
+      }
+      if (report.assignments.length === 0) {
+        return res.status(403).json({ error: 'Forbidden: You do not have access to this report' });
+      }
+      return res.json(report);
+    }
+
     const report = await prisma.report.findUnique({
       where: { id },
       include: {
@@ -242,14 +283,6 @@ router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
 
     if (!report) {
       return res.status(404).json({ error: 'Report not found' });
-    }
-
-    // RBAC check
-    if (!isSuper) {
-      const assigned = report.assignments.some(a => a.userId === req.user!.id);
-      if (!assigned) {
-        return res.status(403).json({ error: 'Forbidden: You do not have access to this report' });
-      }
     }
 
     return res.json(report);
@@ -300,19 +333,23 @@ router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Authen
     }
 
     const effectiveBaseTable = validatedSql ? (baseTable || 'custom_sql') : baseTable;
+    const definition = {
+      dashboardId,
+      baseTable: effectiveBaseTable,
+      columnsJson: reportJson(columnsJson ?? undefined),
+      joinsJson: reportJson(joinsJson ?? undefined),
+      filtersJson: reportJson(filtersJson ?? undefined),
+      defaultSortColumn,
+      defaultSortOrder
+    };
+    await validateJoinedReport(definition, validatedSql);
 
     const report = await prisma.report.create({
       data: {
-        dashboardId,
+        ...definition,
         name,
         description,
-        baseTable: effectiveBaseTable,
-        customSql: validatedSql,
-        columnsJson: typeof columnsJson === 'string' ? columnsJson : JSON.stringify(columnsJson || []),
-        joinsJson: typeof joinsJson === 'string' ? joinsJson : JSON.stringify(joinsJson || []),
-        filtersJson: typeof filtersJson === 'string' ? filtersJson : JSON.stringify(filtersJson || []),
-        defaultSortColumn,
-        defaultSortOrder
+        customSql: validatedSql
       }
     });
 
@@ -325,6 +362,7 @@ router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Authen
 
     return res.status(201).json(report);
   } catch (error: any) {
+    if (error instanceof ReportGrainError) return res.status(422).json({ error: error.message });
     console.error('Create report error:', error);
     return res.status(error.message?.includes('Only') || error.message?.includes('Unsafe') ? 400 : 500).json({
       error: error.message || 'Internal server error'
@@ -350,18 +388,23 @@ router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Auth
         : null;
     }
 
+    const definition = {
+      baseTable: baseTable !== undefined ? baseTable : report.baseTable,
+      columnsJson: reportJson(columnsJson, report.columnsJson),
+      joinsJson: reportJson(joinsJson, report.joinsJson),
+      filtersJson: reportJson(filtersJson, report.filtersJson),
+      defaultSortColumn: defaultSortColumn !== undefined ? defaultSortColumn : report.defaultSortColumn,
+      defaultSortOrder: defaultSortOrder !== undefined ? defaultSortOrder : report.defaultSortOrder
+    };
+    await validateJoinedReport({ ...definition, dashboardId: report.dashboardId }, nextSql);
+
     const updatedReport = await prisma.report.update({
       where: { id },
       data: {
+        ...definition,
         name: name !== undefined ? name : report.name,
         description: description !== undefined ? description : report.description,
-        baseTable: baseTable !== undefined ? baseTable : report.baseTable,
-        customSql: nextSql,
-        columnsJson: columnsJson !== undefined ? (typeof columnsJson === 'string' ? columnsJson : JSON.stringify(columnsJson)) : report.columnsJson,
-        joinsJson: joinsJson !== undefined ? (typeof joinsJson === 'string' ? joinsJson : JSON.stringify(joinsJson)) : report.joinsJson,
-        filtersJson: filtersJson !== undefined ? (typeof filtersJson === 'string' ? filtersJson : JSON.stringify(filtersJson)) : report.filtersJson,
-        defaultSortColumn: defaultSortColumn !== undefined ? defaultSortColumn : report.defaultSortColumn,
-        defaultSortOrder: defaultSortOrder !== undefined ? defaultSortOrder : report.defaultSortOrder
+        customSql: nextSql
       }
     });
 
@@ -374,6 +417,7 @@ router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Auth
 
     return res.json(updatedReport);
   } catch (error) {
+    if (error instanceof ReportGrainError) return res.status(422).json({ error: error.message });
     console.error('Update report error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -445,6 +489,7 @@ router.get('/:id/query', async (req: AuthenticatedRequest, res: Response): Promi
 
     return res.json(results);
   } catch (error: any) {
+    if (error instanceof ReportGrainError) return res.status(422).json({ error: error.message });
     console.error('Report query execution error:', error);
     return res.status(500).json({ error: error.message || 'Failed to execute report query' });
   }
@@ -479,54 +524,26 @@ router.get('/:id/export', async (req: AuthenticatedRequest, res: Response): Prom
       }
     }
 
-    // Fetch up to 50000 records for CSV export
     const exportOpts = {
-      page: 1,
-      limit: 50000,
       search: search as string,
       sortBy: sortBy as string,
       sortOrder: sortOrder as 'ASC' | 'DESC'
     };
-
-    const results = report.customSql
-      ? await executeCustomSqlReport(report.dashboardId, report.customSql, exportOpts)
-      : await getReportRecords(report, exportOpts);
-
-    const { data, columns } = results;
-
-    if (columns.length === 0) {
+    const query = report.customSql
+      ? await prepareCustomSqlReport(report.dashboardId, report.customSql, exportOpts)
+      : await prepareReportRecords(report, exportOpts);
+    if (!query?.columns.length) {
       return res.status(400).json({ error: 'No columns available to export' });
     }
-
-    // Generate CSV text
-    const csvHeaders = columns.map(col => `"${col.displayName.replace(/"/g, '""')}"`).join(',');
-    
-    const csvRows = data.map(row => {
-      return columns.map(col => {
-        const value = row[col.name];
-        if (value === null || value === undefined) {
-          return '""';
-        }
-        if (value instanceof Date) {
-          return `"${value.toISOString()}"`;
-        }
-        return `"${String(value).replace(/"/g, '""')}"`;
-      }).join(',');
-    });
-
-    const csvContent = [csvHeaders, ...csvRows].join('\n');
-
-    await createAuditLog(
+    const filename = `${report.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}_export.csv`;
+    await sendCsv(res, query, filename, rowCount => createAuditLog(
       req.user!.id,
       'EXPORT_CSV',
-      `User ${req.user!.email} exported ${data.length} records from custom report '${report.name}'`,
+      `User ${req.user!.email} exported ${rowCount} records from custom report '${report.name}'`,
       req.ip
-    );
-
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="${report.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}_export.csv"`);
-    return res.send(csvContent);
+    ));
   } catch (error: any) {
+    if (error instanceof ReportGrainError) return res.status(422).json({ error: error.message });
     console.error('Report export error:', error);
     return res.status(500).json({ error: error.message || 'Failed to export report' });
   }

@@ -37,7 +37,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
   const [reportsSuccess, setReportsSuccess] = useState('');
   const [reportsError, setReportsError] = useState('');
   const [isCreatingReport, setIsCreatingReport] = useState(false);
-  const [builderMode, setBuilderMode] = useState<'sql' | 'visual'>('sql');
+  const [builderMode, setBuilderMode] = useState<'sql' | 'visual'>('visual');
   const [editingReport, setEditingReport] = useState<ReportRecord | null>(null);
   const [pinSource, setPinSource] = useState<PinSource | null>(null);
   const [reportName, setReportName] = useState('');
@@ -345,6 +345,8 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
 
   const handleReportSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setReportsError('');
+    setReportsSuccess('');
     if (!reportName || !reportBaseTable || reportSelectedColumns.length === 0) {
       setReportsError('Report Name, Base Table, and at least one Selected Column are required.');
       return;
@@ -435,11 +437,13 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
           <span className="font-semibold leading-relaxed">{reportsSuccess}</span>
         </div>
       )}
-      {reportsError && (
-        <div className="bg-red-50 border border-red-200 text-red-800 text-sm p-4 rounded-xl leading-relaxed">
-          {reportsError}
-        </div>
-      )}
+      <div aria-live="polite">
+        {reportsError && (!isCreatingReport || builderMode !== 'visual') && (
+          <p className="bg-red-50 border border-red-200 text-red-800 text-sm p-4 rounded-xl leading-relaxed">
+            {reportsError}
+          </p>
+        )}
+      </div>
 
       {isCreatingReport ? (
         <div className="space-y-4">
@@ -495,6 +499,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
               models={models}
               isEditing={!!editingReport}
               isSubmitting={createReportMutation.isPending || updateReportMutation.isPending}
+              submitError={reportsError}
               reportName={reportName}
               setReportName={setReportName}
               reportDescription={reportDescription}
@@ -559,7 +564,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 type="button"
                 onClick={() => {
                   setEditingReport(null);
-                  setBuilderMode('sql');
+                  setBuilderMode('visual');
                   setIsCreatingReport(true);
                 }}
                 className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md transition-all cursor-pointer"

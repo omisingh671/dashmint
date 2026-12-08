@@ -1,8 +1,8 @@
 import { Router, Response } from 'express';
 import { authenticateToken, requireDashboardAccess, AuthenticatedRequest } from '../middleware/auth.js';
-import { getTableRecords, dbPoolManager } from '../services/query.js';
+import { getTableRecords, prepareTableRecords } from '../services/query.js';
 import { createAuditLog } from '../services/audit.js';
-import prisma from '../lib/prisma.js';
+import { sendCsv } from '../services/csv.js';
 
 const router = Router();
 
@@ -36,56 +36,20 @@ router.get('/:dashboardId/:tableName/export', requireDashboardAccess('export'), 
   const { search, sortBy, sortOrder } = req.query;
 
   try {
-    // 1. Fetch records (we query with a large limit e.g. 50000 for exports)
-    const results = await getTableRecords(dashboardId, tableName, {
-      page: 1,
-      limit: 50000,
+    const query = await prepareTableRecords(dashboardId, tableName, {
       search: search as string,
       sortBy: sortBy as string,
       sortOrder: sortOrder as 'ASC' | 'DESC'
     });
-
-    const { data, columns } = results;
-
-    if (columns.length === 0) {
+    if (!query?.columns.length) {
       return res.status(400).json({ error: 'No columns available to export' });
     }
-
-    // 2. Generate CSV text manually
-    // Header line
-    const csvHeaders = columns.map(col => `"${col.displayName.replace(/"/g, '""')}"`).join(',');
-    
-    // Data lines
-    const csvRows = data.map(row => {
-      return columns.map(col => {
-        const value = row[col.name];
-        if (value === null || value === undefined) {
-          return '""';
-        }
-        
-        // Handle Date objects
-        if (value instanceof Date) {
-          return `"${value.toISOString()}"`;
-        }
-
-        return `"${String(value).replace(/"/g, '""')}"`;
-      }).join(',');
-    });
-
-    const csvContent = [csvHeaders, ...csvRows].join('\n');
-
-    // 3. Create Audit Log entry
-    await createAuditLog(
+    await sendCsv(res, query, `${tableName}_export.csv`, rowCount => createAuditLog(
       req.user!.id,
       'EXPORT_CSV',
-      `User ${req.user!.email} exported ${data.length} records from table '${tableName}' in dashboard ${dashboardId}`,
+      `User ${req.user!.email} exported ${rowCount} records from table '${tableName}' in dashboard ${dashboardId}`,
       req.ip
-    );
-
-    // 4. Send response headers & payload
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="${tableName}_export.csv"`);
-    return res.send(csvContent);
+    ));
   } catch (error: any) {
     console.error('CSV export error:', error);
     return res.status(500).json({ error: error.message || 'Failed to export table records' });

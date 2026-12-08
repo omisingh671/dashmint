@@ -1,4 +1,5 @@
-import mysql from 'mysql2/promise';
+import mysql from 'mysql2';
+import mysqlPromise from 'mysql2/promise';
 
 export interface CustomerMysqlConfig {
   host: string;
@@ -16,8 +17,8 @@ export interface CustomerMysqlConfig {
  */
 export async function createReadOnlyCustomerConnection(
   cfg: CustomerMysqlConfig
-): Promise<mysql.Connection> {
-  const connection = await mysql.createConnection({
+): Promise<mysqlPromise.Connection> {
+  const connection = await mysqlPromise.createConnection({
     host: cfg.host,
     port: cfg.port,
     user: cfg.user,
@@ -50,17 +51,7 @@ export function createReadOnlyCustomerPool(cfg: CustomerMysqlConfig): mysql.Pool
     ssl: cfg.sslEnabled ? { rejectUnauthorized: false } : undefined
   });
 
-  // mysql2/promise exposes the underlying callback Pool on `.pool`
-  const rawPool = (pool as unknown as {
-    pool?: {
-      on: (
-        ev: 'connection',
-        cb: (conn: { query: (sql: string) => void }) => void
-      ) => void;
-    };
-  }).pool;
-
-  rawPool?.on('connection', (rawConn) => {
+  pool.on('connection', (rawConn) => {
     rawConn.query('SET SESSION TRANSACTION READ ONLY');
   });
 
