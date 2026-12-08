@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { renderToStaticMarkup } from 'react-dom/server';
+import KpiCardWidget from '../src/components/bi/KpiCardWidget';
+import { formatBiValue, type DashboardWidgetModel, type WidgetQueryResult } from '../src/lib/biTypes';
+
+const widget: DashboardWidgetModel = {
+  id: 'sales',
+  pageId: 'sales-page',
+  type: 'kpi',
+  title: 'Sales',
+  queryConfigJson: '{}',
+  visualConfigJson: '{"format":"currency"}',
+  layoutJson: '{}'
+};
+
+test('a missing KPI is unavailable and an actual zero is displayed', () => {
+  function render(value: number | null) {
+    const result: WidgetQueryResult = {
+      data: [{ amount: value }],
+      columns: [{ key: 'amount', name: 'orders.amount', displayName: 'Sales', type: 'decimal', function: 'SUM', role: 'metric' }],
+      totalCount: 1
+    };
+    return renderToStaticMarkup(<KpiCardWidget widget={widget} result={result} isLoading={false} />);
+  }
+  assert.match(render(null), /Unavailable/);
+  assert.doesNotMatch(render(null), /\$0/);
+  assert.match(render(0), /\$0/);
+});
+
+test('a decimal string beyond the safe numeric range is displayed without precision loss', () => {
+  assert.equal(formatBiValue('9007199254740992.0300', 'currency'), '$9,007,199,254,740,992.03');
+  assert.equal(formatBiValue('9007199254740995', 'number'), '9,007,199,254,740,995');
+});

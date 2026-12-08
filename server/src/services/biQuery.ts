@@ -133,8 +133,25 @@ function isCalendarDateBound(val: unknown, fieldType: string): boolean {
   );
 }
 
+function validateCalendarDate(value: unknown) {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const normalized = new Date(`${value}T00:00:00.000Z`);
+    if (Number.isNaN(normalized.getTime()) || normalized.toISOString().slice(0, 10) !== value) {
+      throw new Error(`Invalid calendar date: ${value}`);
+    }
+  }
+}
+
 function jsonValue(value: unknown): unknown {
   return typeof value === 'bigint' ? value.toString() : value;
+}
+
+function widgetMetricValue(value: unknown): unknown {
+  if (typeof value !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(value)) return jsonValue(value);
+  const number = Number(value);
+  const normalized = value.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  // Retain the existing numeric result where JSON can represent the exact value.
+  return Math.abs(number) <= Number.MAX_SAFE_INTEGER && String(number) === normalized ? number : value;
 }
 
 function buildWhereParts(
@@ -184,6 +201,10 @@ function buildWhereParts(
         params.push(filter.value);
         break;
       case 'between':
+        if (/date|timestamp/i.test(fType)) {
+          validateCalendarDate(filter.value);
+          validateCalendarDate(filter.valueTo);
+        }
         if (filter.value != null && filter.value !== '') {
           conditions.push(`${colExpr} >= ?`);
           params.push(filter.value);
@@ -308,7 +329,7 @@ async function runWidgetQuery(
 
       const mapRow = (r: Record<string, unknown>) => ({
         [dimCfg.key]: lblName ? r[lblName] ?? 'N/A' : 'N/A',
-        [metCfg.key]: valName ? jsonValue(r[valName] ?? null) : null
+        [metCfg.key]: valName ? widgetMetricValue(r[valName] ?? null) : null
       });
       if (prepared) {
         return {
@@ -360,7 +381,7 @@ async function runWidgetQuery(
         ? config.valueField
         : sqlRes.columns.find(c => c.type === 'decimal')?.name || sqlRes.columns[0]?.name;
     const mapRow = (row: Record<string, unknown>) => ({
-      [metCfg.key]: valCol ? jsonValue(row[valCol] ?? null) : null
+      [metCfg.key]: valCol ? widgetMetricValue(row[valCol] ?? null) : null
     });
     if (prepared) {
       return {
@@ -703,7 +724,9 @@ async function runWidgetQuery(
   const mapRow = (row: Record<string, unknown>) => {
     const cleaned: Record<string, any> = {};
     for (const col of columnsMeta) {
-      cleaned[col.key] = jsonValue(row[col.key]);
+      cleaned[col.key] = col.role === 'metric' && col.function !== 'NONE'
+        ? widgetMetricValue(row[col.key])
+        : jsonValue(row[col.key]);
     }
     return cleaned;
   };
@@ -748,7 +771,9 @@ async function runWidgetQuery(
         (!dateTarget || (s.table === dateTarget.table && s.field === dateTarget.field))
     );
 
-    if (activeDateRange && joinedTables.has(activeDateRange.table)) {
+    if (activeDateRange && directFilters.includes(activeDateRange) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(String(activeDateRange.value)) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(String(activeDateRange.valueTo))) {
       const startMs = Date.parse(String(activeDateRange.value));
       const endMs = Date.parse(String(activeDateRange.valueTo));
       if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs >= startMs) {
@@ -766,8 +791,10 @@ async function runWidgetQuery(
         const prevSql = `SELECT ${selectParts[0]} ${sqlFrom} ${prevWhereSql}`;
         const [prevRows] = await pool.query(prevSql, prevAllParams);
         const rawPrev = (prevRows as any[])[0]?.[metrics[0].key];
-        const prevVal = rawPrev != null ? Number(rawPrev) : null;
-        const currVal = data[0]?.[metrics[0].key] != null ? Number(data[0][metrics[0].key]) : null;
+        const previous = widgetMetricValue(rawPrev);
+        const current = data[0]?.[metrics[0].key];
+        const prevVal = typeof previous === 'number' ? previous : null;
+        const currVal = typeof current === 'number' ? current : null;
 
         let deltaPercent: number | null = null;
         if (currVal !== null && prevVal !== null && prevVal !== 0) {

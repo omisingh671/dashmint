@@ -77,10 +77,17 @@ try {
   const invalid = await upload('this is not a Prisma schema');
   const afterInvalid = ok(await request('GET', `/data-sources/${imported.id}`));
   compare('ING-05', { status: invalid.status, tables: afterInvalid.models.length }, { status: 400, tables: 1 });
+  const truncated = await upload('model Valid {\n id Int @id\n}\nmodel Incomplete {\n id Int @id');
+  const afterTruncated = ok(await request('GET', `/data-sources/${imported.id}`));
+  compare('ING-06', [truncated.status, afterTruncated.models.map(model => model.name)], [400, ['sales_orders']]);
 
   const dashboard = ok(await request('POST', '/dashboards', { name: 'Audit analytics workspace', dataSourceId: source.id }), 201);
   const dashboardId = dashboard.id;
+  const legacyUpload = await request('POST', `/dashboards/${dashboardId}/upload-schema`, { schemaText: 'invalid schema' });
+  const afterLegacy = ok(await request('GET', `/data-sources/${source.id}`));
+  compare('ING-07', [legacyUpload.status, afterLegacy.models.length], [400, 12]);
   const widget = (queryConfig, runtime = {}) => request('POST', '/widgets/query', { dashboardId, queryConfig, runtime });
+  const widgetExport = (queryConfig, runtime = {}) => request('POST', '/widgets/export', { dashboardId, queryConfig, runtime });
   const runMetric = async (queryConfig, runtime) => ok(await widget(queryConfig, runtime)).data[0]?.value;
   const saveReport = (name, definition) => request('POST', '/reports', { dashboardId, name, ...definition });
   const executeSql = (sql, params = {}) => request('POST', '/reports/sql-preview', { dashboardId, sql, ...params });
@@ -96,11 +103,30 @@ try {
     ['250.04', '250.04', '"250.04"']);
   compare('CAL-02', numeric(await runMetric(sales, { slicers: [day] })), numeric(expected.sales_nov1));
   compare('CAL-03', numeric(await runMetric(sales, { crossFilters: [filter('sales_order_lines', 'sku', 'SKU-A')] })), numeric(expected.sales_sku_a));
-  compare('CAL-04', numeric(await runMetric({...sales, joins: [{ type: 'LEFT', fromColumn: 'id', relatedTable: 'sales_order_lines', toColumn: 'order_id' }] })),
-    numeric(expected.sales_all), 'A dashboard metric retains order grain when lines join');
-  compare('CAL-05', numeric(await runMetric({ baseTable: 'custom_sql', customSql: 'SELECT SUM(total_amount) AS total FROM sales_orders', metrics: [{ ...aggregate('custom_sql', 'total'), function: 'NONE' }] }, { slicers: [paid] })), numeric(expected.sales_paid));
-  compare('CAL-06', numeric(await runMetric(sales, { slicers: [filter('campaign_daily', 'channel', 'Search')] })), 'unsupported',
-    'Unrelated filters require an explicit applicability status');
+  const salesJoin = { type: 'LEFT', fromColumn: 'id', relatedTable: 'sales_order_lines', toColumn: 'order_id' };
+  const unsafeJoin = { ...sales, joins: [salesJoin] };
+  const unsafeRead = await widget(unsafeJoin);
+  const unsafeExport = await widgetExport(unsafeJoin);
+  compare('CAL-04', [unsafeRead.status, /can repeat rows/.test(unsafeRead.data.error ?? ''), unsafeExport.status],
+    [400, true, 400], 'A fan-out cannot be read or exported as an order-grain total');
+  const safeJoin = { ...unsafeJoin, metrics: [aggregate('sales_order_lines', 'quantity')] };
+  const [[safeJoinOracle]] = await db.query('SELECT SUM(quantity) AS total FROM sales_order_lines');
+  compare('CAL-20', numeric(await runMetric(safeJoin)), numeric(safeJoinOracle.total), 'The same join can sum at line grain');
+  const orderCustomerJoin = {
+    type: 'LEFT', fromTable: 'sales_orders', fromColumn: 'customer_id', relatedTable: 'customers', toColumn: 'id'
+  };
+  const multiHop = { ...safeJoin, joins: [salesJoin, orderCustomerJoin] };
+  compare('CAL-25', numeric(await runMetric(multiHop)), numeric(safeJoinOracle.total),
+    'The line-grain measure survives a hop through orders to unique customers');
+  const sqlKpi = { baseTable: 'custom_sql', customSql: 'SELECT SUM(total_amount) AS total FROM sales_orders', metrics: [aggregate('custom_sql', 'total', 'NONE')] };
+  const sqlFiltered = await widget(sqlKpi, { slicers: [paid] });
+  compare('CAL-05', [sqlFiltered.status, /cannot apply the active filters/.test(sqlFiltered.data.error ?? ''),
+    (await widgetExport(sqlKpi, { slicers: [paid] })).status, numeric(await runMetric(sqlKpi))],
+    [400, true, 400, numeric(expected.sales_all)]);
+  const unrelated = { slicers: [filter('campaign_daily', 'channel', 'Search')] };
+  const unrelatedResult = ok(await widget(sales, unrelated));
+  compare('CAL-06', [unrelatedResult.unappliedFilters, (await widgetExport(sales, unrelated)).status],
+    [['campaign_daily.channel'], 400], 'An unrelated filter is disclosed and cannot be silently omitted from CSV');
   const nullCount = { baseTable: 'sales_orders', metrics: [aggregate('sales_orders', 'total_amount', 'COUNT')] };
   compare('CAL-07', numeric(await runMetric(nullCount)), numeric(expected.sales_known_amounts));
   compare('CAL-08', numeric(await runMetric(sales)), numeric(expected.sales_all), 'Raw source semantics retain duplicate external references');
@@ -114,8 +140,14 @@ try {
   const finance = { baseTable: 'financial_entries', metrics: [aggregate('financial_entries', 'amount')],
     filters: [filter('financial_entries', 'currency_code', 'USD'), filter('financial_entries', 'state', 'POSTED')] };
   compare('CAL-12', numeric(await runMetric(finance)), numeric(expected.finance_posted_usd));
+  const financeCsv = ok(await widgetExport(finance));
+  compare('CAL-21', financeCsv.trim().split('\n').at(-1), `"${expected.finance_posted_usd}"`);
   const financeTable = ok(await request('GET', '/query/' + dashboardId + '/financial_entries?sortBy=id&sortOrder=DESC&limit=1'));
   compare('CAL-13', numeric(financeTable.data[0].id), numeric(expected.financial_large_id));
+  compare('CAL-22', await runMetric(sales, { slicers: [filter('sales_orders', 'status', 'UNMAPPED_STATUS')] }), null);
+  const sqlNull = { ...sqlKpi, customSql: "SELECT SUM(total_amount) AS total FROM sales_orders WHERE status = 'UNMAPPED_STATUS'" };
+  compare('CAL-23', await runMetric(sqlNull), null, 'A custom SQL KPI also preserves SQL NULL');
+  compare('CAL-24', (await widget(sales, { slicers: [filter('sales_orders', 'ordered_at', '2026-02-31', 'between', '2026-02-31')] })).status, 400);
   const [utc] = await db.query("SELECT DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%s') AS iso FROM financial_entries ORDER BY id DESC LIMIT 1");
   compare('CAL-14', financeTable.data[0].occurred_at, utc[0].iso + '.000Z', 'Fixture session explicitly loaded UTC instants');
   const inventory = { baseTable: 'inventory_snapshots', metrics: [aggregate('inventory_snapshots', 'units_on_hand')] };

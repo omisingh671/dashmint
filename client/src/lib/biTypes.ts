@@ -122,6 +122,7 @@ export interface WidgetQueryResult {
   columns: WidgetColumnMeta[];
   totalCount: number;
   error?: string;
+  unappliedFilters?: string[];
   comparison?: {
     previousValue: number | null;
     currentValue: number | null;
@@ -150,6 +151,17 @@ export function formatBiValue(
     if (!Number.isNaN(d.getTime())) {
       return d.toLocaleDateString();
     }
+  }
+
+  if (typeof val === 'string' && /^-?\d+(?:\.\d+)?$/.test(val)) {
+    const [integer, fractional = ''] = val.split('.');
+    const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const decimal = fractional.replace(/0+$/, '');
+    if (format === 'currency') {
+      return decimal ? `${currencySymbol}${grouped}.${decimal.padEnd(2, '0')}` : `${currencySymbol}${grouped}`;
+    }
+    if (format === 'number') return decimal ? `${grouped}.${decimal}` : grouped;
+    if (format === 'percent' && !Number.isSafeInteger(Number(integer))) return `${val}%`;
   }
 
   const num = typeof val === 'number' ? val : Number(val);

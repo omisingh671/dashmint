@@ -19,7 +19,10 @@ import reportsRouter from './routes/reports.js';
 import widgetsRouter from './routes/widgets.js';
 import pagesRouter from './routes/pages.js';
 import aiRouter from './routes/ai.js';
+import { getSecret } from './lib/secrets.js';
 
+getSecret('JWT_SECRET');
+getSecret('ENCRYPTION_KEY');
 const app = express();
 const PORT = process.env.PORT || 5000;
 

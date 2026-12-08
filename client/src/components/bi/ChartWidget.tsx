@@ -27,6 +27,13 @@ const PALETTE = [
   '#f97316'
 ];
 
+function chartNumber(value: unknown): number | null {
+  const number = typeof value === 'number' || (typeof value === 'string' && value.trim())
+    ? Number(value)
+    : NaN;
+  return Number.isFinite(number) ? number : null;
+}
+
 interface ChartWidgetProps {
   widget: DashboardWidgetModel;
   result?: WidgetQueryResult;
@@ -61,6 +68,9 @@ export default function ChartWidget({ widget, result, isLoading, height = 280, c
   const metricFormat = visual.format || metricCols[0]?.format || 'number';
 
   const isSourceOfCrossFilter = crossFilter?.sourceWidgetId === widget.id;
+  const rows = result?.data;
+  const hasMissingValues = Boolean(rows?.some(row => metricCols.some(metric => chartNumber(row[metric.key]) === null)));
+  const hasNumericValues = Boolean(rows?.some(row => metricCols.some(metric => chartNumber(row[metric.key]) !== null)));
 
   const option = useMemo<EChartsOption>(() => {
     const rows = result?.data || [];
@@ -72,28 +82,31 @@ export default function ChartWidget({ widget, result, isLoading, height = 280, c
 
     if (widget.type === 'donut') {
       const mKey = metricCols[0]?.key || queryConfig.metrics?.[0]?.key || '';
-      const pieData = rows.map((r, i) => {
+      const pieData = rows.flatMap((r, i) => {
         const name = categories[i];
-        const value = Number(r[mKey] ?? 0);
+        const value = chartNumber(r[mKey]);
+        if (value === null) return [];
         const isDimmed =
           isSourceOfCrossFilter && crossFilter?.value !== name;
-        return {
+        return [{
           name,
           value,
+          displayValue: formatBiValue(r[mKey], metricFormat, currencySymbol),
           itemStyle: {
             color: PALETTE[i % PALETTE.length],
             opacity: isDimmed ? 0.3 : 1
           }
-        };
+        }];
       });
 
       return {
         color: PALETTE,
         tooltip: {
           trigger: 'item',
+          renderMode: 'richText',
           formatter: (params: unknown) => {
-            const p = params as { name: string; value: number; percent: number };
-            return `<div style="font-weight:700;margin-bottom:2px;">${p.name}</div><div>${formatBiValue(p.value, metricFormat, currencySymbol)} (${p.percent}%)</div>`;
+            const p = params as { name: string; data: { displayValue: string }; percent: number };
+            return `${p.name}\n${p.data.displayValue} (${p.percent}%)`;
           }
         },
         legend:
@@ -124,12 +137,16 @@ export default function ChartWidget({ widget, result, isLoading, height = 280, c
     const series = metricCols.map((mCol, sIdx) => {
       const seriesColor = PALETTE[sIdx % PALETTE.length];
       const baseData = rows.map((r, idx) => {
-        const val = Number(r[mCol.key] ?? 0);
+        const val = chartNumber(r[mCol.key]) ?? '-';
         if (widget.type === 'bar' && isSourceOfCrossFilter && categories[idx] !== crossFilter?.value) {
           return { value: val, itemStyle: { opacity: 0.3 } };
         }
         return val;
       });
+      const tooltip = {
+        valueFormatter: (_value: unknown, index: number) =>
+          formatBiValue(rows[index]?.[mCol.key], visual.format || mCol.format || 'number', currencySymbol)
+      };
 
       if (widget.type === 'line' || widget.type === 'area') {
         return {
@@ -138,6 +155,7 @@ export default function ChartWidget({ widget, result, isLoading, height = 280, c
           smooth: true,
           symbolSize: 6,
           data: baseData,
+          tooltip,
           lineStyle: { width: 2.5, color: seriesColor },
           itemStyle: { color: seriesColor },
           areaStyle:
@@ -164,6 +182,7 @@ export default function ChartWidget({ widget, result, isLoading, height = 280, c
         type: 'bar' as const,
         barMaxWidth: 36,
         data: baseData,
+        tooltip,
         itemStyle: {
           color: seriesColor,
           borderRadius: isHorizontal ? [0, 6, 6, 0] : [6, 6, 0, 0]
@@ -231,6 +250,7 @@ export default function ChartWidget({ widget, result, isLoading, height = 280, c
     queryConfig.metrics,
     visual.showLegend,
     visual.orientation,
+    visual.format,
     metricFormat,
     currencySymbol,
     isSourceOfCrossFilter,
@@ -304,10 +324,17 @@ export default function ChartWidget({ widget, result, isLoading, height = 280, c
           <div className="text-center text-xs text-text-muted py-12 font-medium">
             No data matches the current filters.
           </div>
+        ) : !hasNumericValues ? (
+          <div className="py-12 text-center text-xs font-medium text-text-muted">
+            No numeric values available.
+          </div>
         ) : (
           <EChartBox option={option} height={height} onPointClick={handlePointClick} />
         )}
       </div>
+      {!isLoading && !result?.error && hasNumericValues && hasMissingValues && (
+        <p className="mt-2 text-xs text-text-muted">Some values are unavailable.</p>
+      )}
     </div>
   );
 }

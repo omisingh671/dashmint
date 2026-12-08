@@ -2,6 +2,7 @@ import { Response, NextFunction, Request } from 'express';
 import jwt from 'jsonwebtoken';
 import prisma from '../lib/prisma.js';
 import { GlobalRole } from '@prisma/client';
+import { getSecret } from '../lib/secrets.js';
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -11,8 +12,6 @@ export interface AuthenticatedRequest extends Request {
   };
 }
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dashmint-super-secret-key-2026';
-
 export async function authenticateToken(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const token = req.cookies?.access_token || req.headers.authorization?.split(' ')[1];
 
@@ -21,7 +20,7 @@ export async function authenticateToken(req: AuthenticatedRequest, res: Response
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as { userId: string; email: string };
+    const decoded = jwt.verify(token, getSecret('JWT_SECRET')) as { userId: string; email: string };
     
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId }

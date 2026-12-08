@@ -26,7 +26,7 @@ export async function createReadOnlyCustomerConnection(
     database: cfg.database,
     connectTimeout: cfg.connectTimeout,
     multipleStatements: false,
-    ssl: cfg.sslEnabled ? { rejectUnauthorized: false } : undefined
+    ssl: cfg.sslEnabled ? { rejectUnauthorized: true, verifyIdentity: true } : undefined
   });
 
   await connection.query('SET SESSION TRANSACTION READ ONLY');
@@ -49,7 +49,7 @@ export function createReadOnlyCustomerPool(cfg: CustomerMysqlConfig): mysql.Pool
     connectionLimit: 10,
     queueLimit: 0,
     multipleStatements: false,
-    ssl: cfg.sslEnabled ? { rejectUnauthorized: false } : undefined
+    ssl: cfg.sslEnabled ? { rejectUnauthorized: true, verifyIdentity: true } : undefined
   });
 
   pool.on('connection', (rawConn) => {

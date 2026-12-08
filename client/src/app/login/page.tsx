@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import api from '@/lib/api';
 
 export default function LoginPage() {
@@ -28,9 +29,10 @@ export default function LoginPage() {
       } else {
         router.push('/admin');
       }
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      setError(err.response?.data?.error || 'Invalid email or password. Please try again.');
+      const message = isAxiosError<{ error?: string }>(err) ? err.response?.data?.error : undefined;
+      setError(message || 'Invalid email or password. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -112,11 +114,13 @@ export default function LoginPage() {
             </div>
           </form>
 
-          <div className="mt-8 border-t border-card-border pt-5 text-center">
-            <span className="text-xs text-text-muted font-medium inline-block bg-slate-50 px-3 py-1.5 border border-card-border rounded-lg">
-              🔑 Demo credentials: <span className="text-indigo-600 font-semibold font-mono">super@dashmint.com</span> / <span className="text-indigo-600 font-semibold font-mono">adminpassword</span>
-            </span>
-          </div>
+          {process.env.NODE_ENV === 'development' && (
+            <div className="mt-8 border-t border-card-border pt-5 text-center">
+              <span className="text-xs text-text-muted font-medium inline-block bg-slate-50 px-3 py-1.5 border border-card-border rounded-lg">
+                🔑 Demo credentials: <span className="text-indigo-600 font-semibold font-mono">super@dashmint.com</span> / <span className="text-indigo-600 font-semibold font-mono">adminpassword</span>
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </div>

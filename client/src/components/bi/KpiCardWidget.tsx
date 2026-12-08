@@ -22,7 +22,7 @@ export default function KpiCardWidget({ widget, result, isLoading, currencySymbo
   const primaryMetricCol = result?.columns.find(c => c.role === 'metric') || result?.columns[0];
   const rawValue = primaryMetricCol ? result?.data?.[0]?.[primaryMetricCol.key] : null;
   const format = visual.format || primaryMetricCol?.format || 'number';
-  const formattedValue = formatBiValue(rawValue ?? 0, format, visual.currencySymbol || currencySymbol);
+  const formattedValue = rawValue == null ? 'Unavailable' : formatBiValue(rawValue, format, visual.currencySymbol || currencySymbol);
   const delta = result?.comparison?.deltaPercent ?? null;
 
   return (
@@ -46,7 +46,7 @@ export default function KpiCardWidget({ widget, result, isLoading, currencySymbo
       ) : result?.error ? (
         <div className="mt-4 flex items-center gap-1.5 text-xs text-rose-600 font-medium">
           <AlertCircle className="h-4 w-4 shrink-0" />
-          <span className="truncate">{result.error}</span>
+          <span>{result.error}</span>
         </div>
       ) : (
         <div className="mt-3 space-y-2">

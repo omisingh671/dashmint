@@ -199,7 +199,7 @@ export default function PowerBiCanvas({
     };
   }, [dashboardId, widgets, runtimeSlicers, runtimeCrossFilters, timeGrainOverrides]);
 
-  const { data: batchRes, isLoading, isFetching, refetch } = useQuery<{
+  const { data: batchRes, isLoading, isFetching, isPlaceholderData, isError, refetch } = useQuery<{
     results: Record<string, WidgetQueryResult>;
   }>({
     queryKey: [
@@ -292,7 +292,10 @@ export default function PowerBiCanvas({
     });
     const spanClass = COL_SPAN_CLASSES[layout.colSpan] || COL_SPAN_CLASSES[6];
     const chartHeight = HEIGHT_PX[layout.height || 'md'] || 280;
-    const result = resultsMap[w.id];
+    const result = isError
+      ? { data: [], columns: [], totalCount: 0, error: 'Could not refresh this widget. Try Refresh again.' }
+      : isPlaceholderData ? undefined : resultsMap[w.id];
+    const widgetLoading = isLoading || isPlaceholderData;
 
     return (
       <div key={w.id} className={`${spanClass} relative group`}>
@@ -365,21 +368,28 @@ export default function PowerBiCanvas({
           </div>
         )}
 
+        <div role="status">
+          {result?.unappliedFilters?.length ? (
+            <p className="mb-1.5 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              Filters not applied to {w.title}: {result.unappliedFilters.join(', ')}
+            </p>
+          ) : null}
+        </div>
         {w.type === 'kpi' ? (
-          <KpiCardWidget widget={w} result={result} isLoading={isLoading} currencySymbol={currencySymbol} />
+          <KpiCardWidget widget={w} result={result} isLoading={widgetLoading} currencySymbol={currencySymbol} />
         ) : w.type === 'table' ? (
           <TableWidget
             dashboardId={dashboardId}
             widget={w}
             result={result}
-            isLoading={isLoading}
+            isLoading={widgetLoading}
             canExport={canExport}
             currencySymbol={currencySymbol}
             runtimeSlicers={runtimeSlicers}
             runtimeCrossFilters={runtimeCrossFilters}
           />
         ) : (
-          <ChartWidget widget={w} result={result} isLoading={isLoading} height={chartHeight} currencySymbol={currencySymbol} />
+          <ChartWidget widget={w} result={result} isLoading={widgetLoading} height={chartHeight} currencySymbol={currencySymbol} />
         )}
       </div>
     );

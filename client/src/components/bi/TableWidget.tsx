@@ -117,7 +117,7 @@ export default function TableWidget({
           <button
             type="button"
             onClick={handleExport}
-            disabled={exporting || rows.length === 0}
+            disabled={exporting || rows.length === 0 || Boolean(result?.unappliedFilters?.length)}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-card-border text-[11px] font-bold text-text-main cursor-pointer disabled:opacity-40 shrink-0"
           >
             <Download className="h-3.5 w-3.5 text-indigo-600" />

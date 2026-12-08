@@ -4,15 +4,20 @@ import jwt from 'jsonwebtoken';
 import prisma from '../lib/prisma.js';
 import { authenticateToken, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
+import { getSecret } from '../lib/secrets.js';
 
 const router = Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'dashmint-super-secret-key-2026';
 
 router.post('/login', async (req, res): Promise<any> => {
   const { email, password } = req.body;
 
   if (!email || !password) {
     return res.status(400).json({ error: 'Email and password are required' });
+  }
+
+  if (process.env.NODE_ENV === 'production' && typeof email === 'string' &&
+    email.toLowerCase() === 'super@dashmint.com' && password === 'adminpassword') {
+    return res.status(401).json({ error: 'Invalid email or password' });
   }
 
   try {
@@ -31,7 +36,7 @@ router.post('/login', async (req, res): Promise<any> => {
 
     const token = jwt.sign(
       { userId: user.id, email: user.email },
-      JWT_SECRET,
+      getSecret('JWT_SECRET'),
       { expiresIn: '7d' }
     );
 

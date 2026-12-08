@@ -1,6 +1,6 @@
 # Dashmint audit and implementation tracker
 
-**Decision pending.** The audit started from local commit 405a395 on 8 December 2026. Work in this phase is audit documentation, synthetic fixtures, verification code and evidence. Implementation requires review and explicit approval. Keep this file as the handoff across sessions.
+The audit started from local commit 405a395 on 8 December 2026. The initial Phase 1 changes were approved after the audit review. This tracker preserves the original findings and the implementation status below.
 
 ## Evidence and deliverables
 
@@ -11,6 +11,7 @@
 - [Browser checks and screenshots](BROWSER.md)
 - [Exact expected/actual and timing samples](qa/evidence-2026-12-08.json)
 - [Source, authoring and assignment lifecycle results](qa/lifecycle-evidence-2026-12-08.json)
+- [Phase 1 implementation and validation](IMPLEMENTATION.md)
 
 **Status conventions.** Confirmed means exercised in the current audit unless explicitly labeled prior replay or source-confirmed. Source-confirmed is evidence of the code contract. Deployment-dependent risks stay open until the environment is verified. A documented coverage target stays untested until a run is attached.
 
@@ -65,3 +66,4 @@
 | Date | Baseline | Evidence | Decision |
 | --- | --- | --- | --- |
 | 2026-12-08 | 405a395 | 16 SQL oracles reconcile with the reference values. Across 42 API probes, 30 matched expectations and 12 differed. Both runners reproduced the recorded outcomes after lifecycle cleanup. Five existing report tests passed. Chrome found a separate NULL-to-zero display error and reconciled the 1M-row dashboard against SQL. | Review the register and approve Phase 1. Decide the time zone, currency, numeric return types, role boundaries and compatible behavior for legacy assets first. |
+| 2026-12-08 | d19630b plus working changes | Phase 1 fixed the reproduced join, filter, day boundary, precision, invalid import and missing-value cases. The expanded suite had 36 of 38 primary probes and 10 of 12 lifecycle probes match. Five existing report tests passed. | Deployment checks, currency semantics and the saved-widget authorization contract remain open. See the implementation page before release. |

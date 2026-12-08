@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { getSecret } from './secrets.js';
 
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // standard for GCM
@@ -7,7 +8,7 @@ const IV_LENGTH = 12; // standard for GCM
  * Derives a secure 32-byte key from the ENCRYPTION_KEY environment variable.
  */
 function getEncryptionKey(): Buffer {
-  const secret = process.env.ENCRYPTION_KEY || 'dashmint-dev-fallback-encryption-key-2026';
+  const secret = getSecret('ENCRYPTION_KEY');
   return crypto.scryptSync(secret, 'dashmint-salt-2026', 32);
 }
 

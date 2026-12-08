@@ -1,0 +1,24 @@
+# Initial Phase 1 implementation and validation
+
+8 December 2026. The [tracker](TRACKER.md) keeps the original findings and their priority. This page records the repair evidence and the remaining decisions.
+
+| Finding | Implemented behavior | Verification and remaining scope |
+| --- | --- | --- |
+| DM-01 · Join grain | Widget query and CSV use the existing report grain validation and physical MySQL keys. For a multi-hop query the check walks the join tree from each sensitive measure's table. | CAL-04 blocked the inflated parent total in JSON and CSV. CAL-20 and CAL-25 returned the independently summed line quantity for safe one-hop and multi-hop joins. |
+| DM-02 · Filter applicability | A SQL widget stops when a requested filter cannot be bound. A structured widget identifies unrelated runtime filters on its tile. For those filters export is unavailable, and the API also rejects the export. Values from prior requests are hidden while a changed filter is loading. | CAL-05 verified blocking in JSON and CSV, with unchanged unfiltered SQL totals. CAL-06 verified filter disclosure and CSV rejection. |
+| DM-03 · Calendar boundaries | Widget date-only range ends on DATETIME or TIMESTAMP are exclusive of the next midnight in the database session. Explicit timestamp endpoints retain their inclusive range semantics. Invalid calendar dates are reported. | CAL-02 returned 190.06 and CAL-24 rejected February 31. Source and display time-zone defaults, timestamp presentation and DST behavior remain open. |
+| DM-04 · Exact values | The driver preserves BIGINT values outside the JavaScript safe integer range. Widget DECIMAL values retain the existing numeric representation when they serialize to the same decimal and retain exact text otherwise. Exports preserve exact values. Chart axes use approximate coordinates and tooltips use the source values. Prior-period deltas are withheld when inputs cannot be represented safely. | CAL-12, CAL-13 and CAL-21 passed. Component tests verified the exact decimal and ID display. |
+| DM-05 and DM-06 · Schema imports | Both routes validate supported Prisma model declarations before altering metadata. Basic model and field mappings resolve physical names. Empty, malformed or truncated model input returns HTTP 400. | ING-04 to ING-07 passed. Full Prisma syntax, exotic physical identifiers and dependency-aware replacement are separate cases. |
+| DM-09 · Missing values | KPI displays Unavailable. Charts leave gaps or omit missing slices and label partial or unavailable data. A genuine zero remains numeric. | CAL-22, CAL-23, two component tests and a real Chrome walkthrough passed. |
+| DM-12 · Startup and TLS | Production boot requires provisioned JWT and encryption keys. Production blocks demo login credentials and seeding. When a customer connection has TLS enabled, the app verifies the certificate chain and server identity. | Production startup regression verified both absent keys and demo seeding. The normal Test Connection API rejected the untrusted certificate on the disposable MySQL instance. A CA-backed production-like connector and the actual deployment configuration remain to be verified. |
+| DM-13 and DM-19 · Open decisions | Viewer execution policy and currency aggregation remain open. | Restricting admin execution to saved widget IDs changes the current request contract. Mixed-currency totals need an agreed per-metric currency or grouping policy before release. |
+
+## Regression evidence
+
+- The [Phase 1 result](qa/phase-one-evidence-2026-12-08.json) records 36 matching and two failing primary probes, plus 10 matching and two failing lifecycle probes. The remaining failures are CAL-10 (aggregate table row count), LIF-03 (invalid persisted widget), EXT-04 (incompatible refresh) and EXT-06 (incompatible replacement). The original five report workflow tests passed.
+- Chrome on the isolated app showed **Unavailable** and **No numeric values available** for UNMAPPED_STATUS. PAID showed **$250.04**. In the generated overview, order SO-105 showed a real **$0**.
+- Before a production rollout, confirm the existing encryption key can decrypt saved source credentials. A deployment currently using a development fallback needs an approved key migration. TLS-enabled sources need a certificate valid for the configured hostname and a chain trusted by the Node process. Verify both in preproduction before changing deployment configuration.
+
+## Repeat targeted checks
+
+Run the [accuracy and lifecycle fixtures](qa/README.md) with disposable MySQL. From the repository root, build the server with `npm run build --workspace=server` and run `node --test server/test/production-startup.test.mjs`. From `client`, run `node --import tsx --test test/widget-values.test.tsx`. The audit runner's strict mode remains red while the documented failures are open.
