@@ -134,6 +134,13 @@ try {
   compare('CAL-09', { rows: grouped.data.length, total: grouped.totalCount }, { rows: 4, total: 4 });
   const countOfAggregate = ok(await widget(sales, { includeTotal: true }));
   compare('CAL-10', { rows: countOfAggregate.data.length, total: countOfAggregate.totalCount }, { rows: 1, total: 1 });
+  const noMatch = [filter('sales_orders', 'status', 'NO_MATCH')];
+  const emptyAggregate = ok(await widget(sales, { includeTotal: true, slicers: noMatch }));
+  const beyondAggregate = ok(await widget(sales, { includeTotal: true, slicers: noMatch, page: 2, limit: 1 }));
+  const emptyGroup = ok(await widget({ ...sales, dimensions: [dimension('sales_orders', 'status')] },
+    { includeTotal: true, slicers: noMatch }));
+  compare('CAL-26', [emptyAggregate.data[0]?.value, emptyAggregate.totalCount, beyondAggregate.data.length,
+    beyondAggregate.totalCount, emptyGroup.totalCount], [null, 1, 0, 1, 0]);
   const monthSeries = ok(await widget({ ...sales, dimensions: [dimension('sales_orders', 'ordered_at', 'period', 'month')] }));
   compare('CAL-11', monthSeries.data.filter(row => row.period != null).map(r => [r.period, numeric(r.value)]),
     [['2026-10', '100.01'], ['2026-11', '200.1']]);
@@ -171,7 +178,8 @@ try {
   const page = ok(await request('POST', '/pages', { dashboardId, name: 'Accuracy checks',
     slicers: [{ id: 'order_status', table: 'sales_orders', field: 'status', label: 'Order status', type: 'dropdown' }] }), 201);
   const createWidget = (type, title, queryConfig) => request('POST', `/pages/${page.id}/widgets`, { type, title, queryConfig });
-  const editable = ok(await createWidget('bar', 'Sales by status', { ...sales, dimensions: [dimension('sales_orders', 'status')] }), 201);
+  const editableConfig = { ...sales, dimensions: [dimension('sales_orders', 'status')] };
+  const editable = ok(await createWidget('bar', 'Sales by status', editableConfig), 201);
   ok(await createWidget('kpi', 'Sales exact', sales), 201);
   ok(await request('PUT', `/pages/widgets/${editable.id}`, { type: 'donut' }));
   const invalidSave = await createWidget('kpi', 'Invalid saved configuration', { baseTable: 'missing_table', metrics: [aggregate('missing_table', 'missing_field')] });
@@ -184,6 +192,17 @@ try {
   })) : null;
   compare('LIF-03', { accepted: Boolean(invalidWidget), unusable: Boolean(invalidBatch?.results[invalidWidget.id].error) },
     { accepted: false, unusable: false });
+  const rejectedEdit = await request('PUT', `/pages/widgets/${editable.id}`, {
+    title: 'Invalid replacement', queryConfigJson: '{'
+  });
+  const recoveredPage = ok(await request('GET', '/pages/dashboard/' + dashboardId)).find(p => p.id === page.id);
+  const retained = recoveredPage.widgets.find(w => w.id === editable.id);
+  compare('LIF-06', [rejectedEdit.status, retained.title, JSON.parse(retained.queryConfigJson).baseTable],
+    [400, 'Sales by status', 'sales_orders']);
+  const validEdit = await request('PUT', `/pages/widgets/${editable.id}`, {
+    queryConfigJson: JSON.stringify({ ...editableConfig, sortBy: 'status', sortOrder: 'ASC' })
+  });
+  compare('LIF-07', [validEdit.status, JSON.parse(ok(validEdit).queryConfigJson).sortOrder], [200, 'ASC']);
   const auditPage = ok(await request('GET', '/audit-logs?page=1&limit=5'));
   compare('LIF-04', Array.isArray(auditPage.data ?? auditPage.logs), true);
 

@@ -21,4 +21,19 @@
 
 ## Repeat targeted checks
 
-Run the [accuracy and lifecycle fixtures](qa/README.md) with disposable MySQL. From the repository root, build the server with `npm run build --workspace=server` and run `node --test server/test/production-startup.test.mjs`. From `client`, run `node --import tsx --test test/widget-values.test.tsx`. The audit runner's strict mode remains red while the documented failures are open.
+Run the [accuracy and lifecycle fixtures](qa/README.md) with disposable MySQL. From the repository root, build the server with `npm run build --workspace=server` and run `node --test server/test/production-startup.test.mjs`. From `client`, run `node --import tsx --test test/widget-values.test.tsx`.
+
+## Authoring and source recovery
+
+8 December 2026. [Strict regression evidence](qa/authoring-evidence-2026-12-08.json) records 41 matching primary checks and 14 matching lifecycle checks. The five existing report tests passed.
+
+| Finding | Implemented behavior | Verified |
+| --- | --- | --- |
+| DM-07 · Invalid widget saves | Create and edits that replace a query share the executor’s configuration schema and run query preparation before changing a saved widget. Authoring accepts the existing object and serialized JSON forms. | LIF-03 blocked an unknown table. LIF-06 rejected malformed JSON and retained the prior widget. LIF-07 accepted a valid update. |
+| DM-08 · Aggregate row count | Ungrouped aggregates represent one result row. Grouped totals count groups, and a non-aggregate query counts source rows. | CAL-09, CAL-10 and CAL-26 verified grouped counts, the one-row aggregate, an empty aggregate and a request beyond its last page. |
+| DM-11 · Schema refresh | A scan checks removals of previously available references against saved structured reports, widgets and page filters. A conflicting scan returns 409 with affected item names and fields. It preserves the metadata. If the physical source has already changed, the report read and export return `REPORT_SOURCE_UNAVAILABLE`. | EXT-04 confirmed the conflict, retained metadata, affected items and unavailable report and export. EXT-05 verified recovery after restoring the column and rescanning. |
+| DM-11 · Dashboard source replacement | The proposed source must have the visible tables and fields used by the dashboard’s saved structured assets. Saved SQL is prepared against the candidate without returning rows. A conflict preserves the existing link. | EXT-06 verified rejection with the original 25.00 report available. EXT-13 verified a compatible switch. EXT-14 verified preflight on a dashboard with a saved SQL report. |
+
+In Chrome, the assigned report showed **Report unavailable** while the source column was renamed. After the column was restored and the source rescanned, **Retry Query** returned **20.00** in the same report-only session.
+
+The new checks cover missing tables and fields. Same-name type changes, changing connection details in place, and impact analysis for custom SQL during schema refresh remain open. A replacement SQL probe establishes that the query can prepare on the candidate. Business equivalence across different sources still requires reconciliation. The saved-widget authorization and currency decisions remain open.

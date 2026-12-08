@@ -18,6 +18,7 @@ import {
   autoLinkHighConfidenceRelations
 } from '../services/relationDiscovery.js';
 import { dbPoolManager } from '../services/query.js';
+import { SourceCompatibilityError } from '../services/sourceCompatibility.js';
 
 const router = Router();
 
@@ -350,6 +351,9 @@ router.post('/:id/introspect', async (req: AuthenticatedRequest, res: Response):
       reviewNeeded: discovery.reviewNeeded
     });
   } catch (error: any) {
+    if (error instanceof SourceCompatibilityError) {
+      return res.status(409).json({ error: error.message, affected: error.affected });
+    }
     console.error('Data source introspection error:', error);
     return res.status(500).json({ error: `Introspection failed: ${error.message || error}` });
   }
@@ -389,6 +393,9 @@ router.post('/:id/upload-schema', async (req: AuthenticatedRequest, res: Respons
     });
   } catch (error: any) {
     if (error instanceof PrismaSchemaImportError) return res.status(400).json({ error: error.message });
+    if (error instanceof SourceCompatibilityError) {
+      return res.status(409).json({ error: error.message, affected: error.affected });
+    }
     console.error('Prisma upload error:', error);
     return res.status(500).json({ error: `Schema parsing failed: ${error.message || error}` });
   }

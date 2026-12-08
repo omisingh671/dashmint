@@ -742,12 +742,12 @@ async function runWidgetQuery(
   }
 
   const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
-  let totalCount = 0;
-  if (runtime.includeTotal) {
-    const countSql =
-      hasAggregation && groupByParts.length > 0
-        ? `SELECT COUNT(*) AS total FROM (SELECT 1 ${sqlFrom} ${whereClause} ${groupByClause}) AS sub`
-        : `SELECT COUNT(*) AS total ${sqlFrom} ${whereClause}`;
+  const isSingleAggregate = hasAggregation && groupByParts.length === 0;
+  let totalCount = isSingleAggregate ? 1 : 0;
+  if (runtime.includeTotal && !isSingleAggregate) {
+    const countSql = hasAggregation
+      ? `SELECT COUNT(*) AS total FROM (SELECT 1 ${sqlFrom} ${whereClause} ${groupByClause}) AS sub`
+      : `SELECT COUNT(*) AS total ${sqlFrom} ${whereClause}`;
     const [countRes] = await pool.query(countSql, params);
     totalCount = Number((countRes as any)[0]?.total || 0);
   }

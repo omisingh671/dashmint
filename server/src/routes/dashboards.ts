@@ -14,6 +14,7 @@ import { autoLinkHighConfidenceRelations } from '../services/relationDiscovery.j
 import { generateAutoDashboard } from '../services/autoDashboard.js';
 import { dbPoolManager } from '../services/query.js';
 import { encrypt } from '../lib/crypto.js';
+import { checkSourceReplacement, SourceCompatibilityError } from '../services/sourceCompatibility.js';
 
 const router = Router();
 
@@ -226,14 +227,15 @@ router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Auth
       }
     }
 
-    const updated = await prisma.dashboard.update({
-      where: { id },
-      data: {
-        name: name !== undefined ? name : existing.name,
-        description: description !== undefined ? description : existing.description,
-        dataSourceId: dataSourceId !== undefined ? dataSourceId : existing.dataSourceId
+    const updated = await prisma.$transaction(async tx => {
+      if (dataSourceId && dataSourceId !== existing.dataSourceId) {
+        await checkSourceReplacement(tx, id, dataSourceId);
       }
-    });
+      return tx.dashboard.update({
+        where: { id },
+        data: { name, description, dataSourceId }
+      });
+    }, { timeout: 60000 });
 
     await createAuditLog(
       req.user!.id,
@@ -244,6 +246,9 @@ router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Auth
 
     return res.json(updated);
   } catch (error) {
+    if (error instanceof SourceCompatibilityError) {
+      return res.status(409).json({ error: error.message, affected: error.affected });
+    }
     console.error('Update dashboard error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -381,6 +386,9 @@ router.post('/:id/introspect', requireGlobalRole([GlobalRole.SUPER_ADMIN]), asyn
       reviewNeeded: discovery.reviewNeeded
     });
   } catch (error: any) {
+    if (error instanceof SourceCompatibilityError) {
+      return res.status(409).json({ error: error.message, affected: error.affected });
+    }
     console.error('Database introspection error:', error);
     return res.status(500).json({ error: `Introspection failed: ${error.message || error}` });
   }
@@ -442,6 +450,9 @@ router.post('/:id/upload-schema', requireGlobalRole([GlobalRole.SUPER_ADMIN]), a
     });
   } catch (error: any) {
     if (error instanceof PrismaSchemaImportError) return res.status(400).json({ error: error.message });
+    if (error instanceof SourceCompatibilityError) {
+      return res.status(409).json({ error: error.message, affected: error.affected });
+    }
     console.error('Prisma schema upload parsing error:', error);
     return res.status(500).json({ error: `Schema parsing failed: ${error.message || error}` });
   }

@@ -1,0 +1,597 @@
+{
+  "date": "2026-12-08",
+  "baseline": "022e0bd plus working changes",
+  "database": {
+    "version": "8.4.7",
+    "timeZone": "+00:00"
+  },
+  "oraclesVerified": 16,
+  "primary": [
+    {
+      "id": "ING-01",
+      "status": "verified",
+      "expected": 12,
+      "actual": 12,
+      "detail": "Live MySQL connectivity and base table count"
+    },
+    {
+      "id": "ING-02",
+      "status": "verified",
+      "expected": 400,
+      "actual": 400
+    },
+    {
+      "id": "ING-03",
+      "status": "verified",
+      "expected": [
+        [
+          "ordered_at",
+          "datetime",
+          true
+        ],
+        [
+          "total_amount",
+          "decimal",
+          true
+        ]
+      ],
+      "actual": [
+        [
+          "ordered_at",
+          "datetime",
+          true
+        ],
+        [
+          "total_amount",
+          "decimal",
+          true
+        ]
+      ]
+    },
+    {
+      "id": "ING-04",
+      "status": "verified",
+      "expected": [
+        "sales_orders",
+        "ordered_at"
+      ],
+      "actual": [
+        "sales_orders",
+        "ordered_at"
+      ]
+    },
+    {
+      "id": "ING-05",
+      "status": "verified",
+      "expected": {
+        "status": 400,
+        "tables": 1
+      },
+      "actual": {
+        "status": 400,
+        "tables": 1
+      }
+    },
+    {
+      "id": "ING-06",
+      "status": "verified",
+      "expected": [
+        400,
+        [
+          "sales_orders"
+        ]
+      ],
+      "actual": [
+        400,
+        [
+          "sales_orders"
+        ]
+      ]
+    },
+    {
+      "id": "ING-07",
+      "status": "verified",
+      "expected": [
+        400,
+        12
+      ],
+      "actual": [
+        400,
+        12
+      ]
+    },
+    {
+      "id": "CAL-01",
+      "status": "verified",
+      "expected": [
+        "250.04",
+        "250.04",
+        "\"250.04\""
+      ],
+      "actual": [
+        "250.04",
+        "250.04",
+        "\"250.04\""
+      ]
+    },
+    {
+      "id": "CAL-02",
+      "status": "verified",
+      "expected": "190.06",
+      "actual": "190.06"
+    },
+    {
+      "id": "CAL-03",
+      "status": "verified",
+      "expected": "250.04",
+      "actual": "250.04"
+    },
+    {
+      "id": "CAL-04",
+      "status": "verified",
+      "expected": [
+        400,
+        true,
+        400
+      ],
+      "actual": [
+        400,
+        true,
+        400
+      ],
+      "detail": "A fan-out cannot be read or exported as an order-grain total"
+    },
+    {
+      "id": "CAL-20",
+      "status": "verified",
+      "expected": "9",
+      "actual": "9",
+      "detail": "The same join can sum at line grain"
+    },
+    {
+      "id": "CAL-25",
+      "status": "verified",
+      "expected": "9",
+      "actual": "9",
+      "detail": "The line-grain measure survives a hop through orders to unique customers"
+    },
+    {
+      "id": "CAL-05",
+      "status": "verified",
+      "expected": [
+        400,
+        true,
+        400,
+        "300.11"
+      ],
+      "actual": [
+        400,
+        true,
+        400,
+        "300.11"
+      ]
+    },
+    {
+      "id": "CAL-06",
+      "status": "verified",
+      "expected": [
+        [
+          "campaign_daily.channel"
+        ],
+        400
+      ],
+      "actual": [
+        [
+          "campaign_daily.channel"
+        ],
+        400
+      ],
+      "detail": "An unrelated filter is disclosed and cannot be silently omitted from CSV"
+    },
+    {
+      "id": "CAL-07",
+      "status": "verified",
+      "expected": "6",
+      "actual": "6"
+    },
+    {
+      "id": "CAL-08",
+      "status": "verified",
+      "expected": "300.11",
+      "actual": "300.11",
+      "detail": "Raw source semantics retain duplicate external references"
+    },
+    {
+      "id": "CAL-09",
+      "status": "verified",
+      "expected": {
+        "rows": 4,
+        "total": 4
+      },
+      "actual": {
+        "rows": 4,
+        "total": 4
+      }
+    },
+    {
+      "id": "CAL-10",
+      "status": "verified",
+      "expected": {
+        "rows": 1,
+        "total": 1
+      },
+      "actual": {
+        "rows": 1,
+        "total": 1
+      }
+    },
+    {
+      "id": "CAL-26",
+      "status": "verified",
+      "expected": [
+        null,
+        1,
+        0,
+        1,
+        0
+      ],
+      "actual": [
+        null,
+        1,
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "id": "CAL-11",
+      "status": "verified",
+      "expected": [
+        [
+          "2026-10",
+          "100.01"
+        ],
+        [
+          "2026-11",
+          "200.1"
+        ]
+      ],
+      "actual": [
+        [
+          "2026-10",
+          "100.01"
+        ],
+        [
+          "2026-11",
+          "200.1"
+        ]
+      ]
+    },
+    {
+      "id": "CAL-12",
+      "status": "verified",
+      "expected": "9007199254740992.03",
+      "actual": "9007199254740992.03"
+    },
+    {
+      "id": "CAL-21",
+      "status": "verified",
+      "expected": "\"9007199254740992.0300\"",
+      "actual": "\"9007199254740992.0300\""
+    },
+    {
+      "id": "CAL-13",
+      "status": "verified",
+      "expected": "9007199254740995",
+      "actual": "9007199254740995"
+    },
+    {
+      "id": "CAL-22",
+      "status": "verified",
+      "expected": null,
+      "actual": null
+    },
+    {
+      "id": "CAL-23",
+      "status": "verified",
+      "expected": null,
+      "actual": null,
+      "detail": "A custom SQL KPI also preserves SQL NULL"
+    },
+    {
+      "id": "CAL-24",
+      "status": "verified",
+      "expected": 400,
+      "actual": 400
+    },
+    {
+      "id": "CAL-14",
+      "status": "verified",
+      "expected": "2026-11-01T07:00:00Z",
+      "actual": "2026-11-01T07:00:00Z",
+      "detail": "Fixture session explicitly loaded UTC instants"
+    },
+    {
+      "id": "CAL-15",
+      "status": "verified",
+      "expected": "130",
+      "actual": "130"
+    },
+    {
+      "id": "CAL-16",
+      "status": "verified",
+      "expected": "2",
+      "actual": "2"
+    },
+    {
+      "id": "CAL-17",
+      "status": "verified",
+      "expected": [
+        "0.20909091",
+        null
+      ],
+      "actual": [
+        "0.20909091",
+        null
+      ]
+    },
+    {
+      "id": "CAL-18",
+      "status": "verified",
+      "expected": "50",
+      "actual": "50"
+    },
+    {
+      "id": "CAL-19",
+      "status": "verified",
+      "expected": [
+        true,
+        true,
+        true
+      ],
+      "actual": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "LIF-01",
+      "status": "verified",
+      "expected": true,
+      "actual": true,
+      "detail": "3 pages and 23 widgets created"
+    },
+    {
+      "id": "LIF-02",
+      "status": "verified",
+      "expected": [
+        "status",
+        "donut"
+      ],
+      "actual": [
+        "status",
+        "donut"
+      ]
+    },
+    {
+      "id": "LIF-03",
+      "status": "verified",
+      "expected": {
+        "accepted": false,
+        "unusable": false
+      },
+      "actual": {
+        "accepted": false,
+        "unusable": false
+      }
+    },
+    {
+      "id": "LIF-06",
+      "status": "verified",
+      "expected": [
+        400,
+        "Sales by status",
+        "sales_orders"
+      ],
+      "actual": [
+        400,
+        "Sales by status",
+        "sales_orders"
+      ]
+    },
+    {
+      "id": "LIF-07",
+      "status": "verified",
+      "expected": [
+        200,
+        "ASC"
+      ],
+      "actual": [
+        200,
+        "ASC"
+      ]
+    },
+    {
+      "id": "LIF-04",
+      "status": "verified",
+      "expected": true,
+      "actual": true
+    },
+    {
+      "id": "LIF-05",
+      "status": "verified",
+      "expected": [
+        1,
+        0,
+        403
+      ],
+      "actual": [
+        1,
+        0,
+        403
+      ]
+    },
+    {
+      "id": "PER-01",
+      "status": "verified",
+      "expected": 100000,
+      "actual": 100000
+    }
+  ],
+  "lifecycle": [
+    {
+      "id": "EXT-01",
+      "status": "verified",
+      "expected": "20.00",
+      "actual": "20.00"
+    },
+    {
+      "id": "EXT-02",
+      "status": "verified",
+      "expected": "25.00",
+      "actual": "25.00"
+    },
+    {
+      "id": "EXT-03",
+      "status": "verified",
+      "expected": [
+        false,
+        2
+      ],
+      "actual": [
+        false,
+        2
+      ]
+    },
+    {
+      "id": "EXT-04",
+      "status": "verified",
+      "expected": [
+        409,
+        409,
+        "REPORT_SOURCE_UNAVAILABLE",
+        409,
+        true,
+        true
+      ],
+      "actual": [
+        409,
+        409,
+        "REPORT_SOURCE_UNAVAILABLE",
+        409,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "EXT-05",
+      "status": "verified",
+      "expected": "25.00",
+      "actual": "25.00"
+    },
+    {
+      "id": "EXT-06",
+      "status": "verified",
+      "expected": [
+        409,
+        "25.00",
+        true
+      ],
+      "actual": [
+        409,
+        "25.00",
+        true
+      ]
+    },
+    {
+      "id": "EXT-13",
+      "status": "verified",
+      "expected": [
+        200,
+        true,
+        "25.00"
+      ],
+      "actual": [
+        200,
+        true,
+        "25.00"
+      ]
+    },
+    {
+      "id": "EXT-14",
+      "status": "verified",
+      "expected": [
+        409,
+        "report",
+        "25.00"
+      ],
+      "actual": [
+        409,
+        "report",
+        "25.00"
+      ]
+    },
+    {
+      "id": "EXT-07",
+      "status": "verified",
+      "expected": [
+        true,
+        400,
+        false
+      ],
+      "actual": [
+        true,
+        400,
+        false
+      ]
+    },
+    {
+      "id": "EXT-08",
+      "status": "verified",
+      "expected": true,
+      "actual": true
+    },
+    {
+      "id": "EXT-09",
+      "status": "verified",
+      "expected": [
+        "Reordered page",
+        1
+      ],
+      "actual": [
+        "Reordered page",
+        1
+      ]
+    },
+    {
+      "id": "EXT-10",
+      "status": "verified",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "id": "EXT-11",
+      "status": "verified",
+      "expected": [
+        200,
+        403
+      ],
+      "actual": [
+        200,
+        403
+      ]
+    },
+    {
+      "id": "EXT-12",
+      "status": "verified",
+      "expected": 404,
+      "actual": 404
+    }
+  ],
+  "reportRegressionTestsPassed": 5,
+  "browser": [
+    "Assigned report showed Report unavailable after physical column rename, with a Retry Query action.",
+    "After column restoration and rescan, Retry Query showed 20.00 in the same admin session."
+  ]
+}

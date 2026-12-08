@@ -11,6 +11,11 @@ export interface CustomerMysqlConfig {
   connectTimeout?: number;
 }
 
+export function isMissingMySqlObject(error: unknown): boolean {
+  return error instanceof Error && 'code' in error &&
+    (error.code === 'ER_BAD_FIELD_ERROR' || error.code === 'ER_NO_SUCH_TABLE' || error.code === 'ER_VIEW_INVALID');
+}
+
 /**
  * Creates a standalone read-only MySQL connection with `multipleStatements: false`
  * and `SET SESSION TRANSACTION READ ONLY` enforced at the session level.

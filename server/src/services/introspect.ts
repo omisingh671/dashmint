@@ -1,6 +1,7 @@
 import prisma from '../lib/prisma.js';
 import { decrypt } from '../lib/crypto.js';
 import { createReadOnlyCustomerConnection } from '../lib/customerMysql.js';
+import { checkSourceRefresh } from './sourceCompatibility.js';
 
 export type SemanticRole = 'id' | 'date' | 'metric' | 'dimension' | 'text';
 export type DisplayFormat = 'default' | 'number' | 'currency' | 'percent' | 'date';
@@ -381,6 +382,7 @@ export async function syncDataSourceSchema(dataSourceId: string, parsedModels: P
         where: { dataSourceId },
         include: { fields: true }
       });
+      await checkSourceRefresh(tx, dataSourceId, existingModels, parsedModels);
 
       const parsedModelNames = new Set(parsedModels.map(m => m.name));
       const staleModelIds = existingModels

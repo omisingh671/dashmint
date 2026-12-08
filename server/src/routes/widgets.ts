@@ -4,75 +4,11 @@ import { authenticateToken, requireDashboardAccess, AuthenticatedRequest } from 
 import { executeWidgetQuery, getSlicerDistinctValues, prepareWidgetCsv } from '../services/biQuery.js';
 import { createAuditLog } from '../services/audit.js';
 import { sendCsv } from '../services/csv.js';
+import { widgetFilterSchema, widgetQueryConfigSchema } from '../lib/widgetConfig.js';
 
 const router = Router();
 
 router.use(authenticateToken);
-
-const filterSchema = z.object({
-  table: z.string().min(1),
-  field: z.string().min(1),
-  operator: z.enum([
-    'equals',
-    'notEquals',
-    'contains',
-    'greaterThan',
-    'lessThan',
-    'between',
-    'in',
-    'isNull',
-    'isNotNull'
-  ]),
-  value: z.any().optional(),
-  valueTo: z.any().optional(),
-  sourceWidgetId: z.string().optional()
-});
-
-const queryConfigSchema = z.object({
-  baseTable: z.string().min(1),
-  customSql: z.string().optional(),
-  valueField: z.string().optional(),
-  labelField: z.string().optional(),
-  joins: z
-    .array(
-      z.object({
-        type: z.enum(['LEFT', 'INNER']).default('LEFT'),
-        fromTable: z.string().optional(),
-        fromColumn: z.string().min(1),
-        relatedTable: z.string().min(1),
-        toColumn: z.string().min(1)
-      })
-    )
-    .optional(),
-  dimensions: z
-    .array(
-      z.object({
-        key: z.string().min(1),
-        table: z.string().min(1),
-        field: z.string().min(1),
-        label: z.string().optional(),
-        timeGrain: z.enum(['none', 'day', 'week', 'month', 'quarter', 'year']).optional()
-      })
-    )
-    .optional(),
-  metrics: z
-    .array(
-      z.object({
-        key: z.string().min(1),
-        table: z.string().min(1),
-        field: z.string().min(1),
-        label: z.string().optional(),
-        function: z.enum(['SUM', 'COUNT', 'COUNT_DISTINCT', 'AVG', 'MIN', 'MAX', 'NONE']),
-        format: z.string().optional()
-      })
-    )
-    .optional(),
-  filters: z.array(filterSchema).optional(),
-  sortBy: z.string().optional(),
-  sortOrder: z.enum(['ASC', 'DESC']).optional(),
-  limit: z.number().int().min(1).max(50000).optional(),
-  dateField: z.object({ table: z.string().min(1), field: z.string().min(1) }).optional()
-});
 
 const runtimeSchema = z
   .object({
@@ -81,8 +17,8 @@ const runtimeSchema = z
     search: z.string().optional(),
     sortBy: z.string().optional(),
     sortOrder: z.enum(['ASC', 'DESC']).optional(),
-    slicers: z.array(filterSchema).optional(),
-    crossFilters: z.array(filterSchema).optional(),
+    slicers: z.array(widgetFilterSchema).optional(),
+    crossFilters: z.array(widgetFilterSchema).optional(),
     includeTotal: z.boolean().optional(),
     includeComparison: z.boolean().optional()
   })
@@ -92,7 +28,7 @@ const runtimeSchema = z
 router.post('/query', requireDashboardAccess('read'), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const schema = z.object({
     dashboardId: z.string().min(1),
-    queryConfig: queryConfigSchema,
+    queryConfig: widgetQueryConfigSchema,
     runtime: runtimeSchema
   });
 
@@ -121,7 +57,7 @@ router.post('/query-batch', requireDashboardAccess('read'), async (req: Authenti
     widgets: z.array(
       z.object({
         id: z.string().min(1),
-        queryConfig: queryConfigSchema,
+        queryConfig: widgetQueryConfigSchema,
         runtime: runtimeSchema
       })
     ),
@@ -191,7 +127,7 @@ router.post('/export', requireDashboardAccess('export'), async (req: Authenticat
   const schema = z.object({
     dashboardId: z.string().min(1),
     title: z.string().optional(),
-    queryConfig: queryConfigSchema,
+    queryConfig: widgetQueryConfigSchema,
     runtime: runtimeSchema
   });
 

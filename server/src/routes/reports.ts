@@ -3,13 +3,18 @@ import prisma from '../lib/prisma.js';
 import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
 import { GlobalRole, Prisma } from '@prisma/client';
-import { getReportRecords, prepareReportRecords } from '../services/query.js';
+import { getReportRecords, prepareReportRecords, ReportSourceUnavailable } from '../services/query.js';
+import { isMissingMySqlObject } from '../lib/customerMysql.js';
 import { executeCustomSqlReport, prepareCustomSqlReport } from '../services/customSql.js';
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
 import { sendCsv } from '../services/csv.js';
 import { ReportGrainError } from '../services/reportGrain.js';
 
 const router = Router();
+const unusableSourceResponse = {
+  code: 'REPORT_SOURCE_UNAVAILABLE',
+  error: 'This report references a table or field that is unavailable. Ask a super admin to review the connected source and report fields.'
+};
 
 router.use(authenticateToken);
 
@@ -490,6 +495,9 @@ router.get('/:id/query', async (req: AuthenticatedRequest, res: Response): Promi
     return res.json(results);
   } catch (error: any) {
     if (error instanceof ReportGrainError) return res.status(422).json({ error: error.message });
+    if (error instanceof ReportSourceUnavailable || isMissingMySqlObject(error)) {
+      return res.status(409).json(unusableSourceResponse);
+    }
     console.error('Report query execution error:', error);
     return res.status(500).json({ error: error.message || 'Failed to execute report query' });
   }
@@ -544,6 +552,9 @@ router.get('/:id/export', async (req: AuthenticatedRequest, res: Response): Prom
     ));
   } catch (error: any) {
     if (error instanceof ReportGrainError) return res.status(422).json({ error: error.message });
+    if (error instanceof ReportSourceUnavailable || isMissingMySqlObject(error)) {
+      return res.status(409).json(unusableSourceResponse);
+    }
     console.error('Report export error:', error);
     return res.status(500).json({ error: error.message || 'Failed to export report' });
   }

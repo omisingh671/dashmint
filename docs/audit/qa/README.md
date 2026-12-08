@@ -14,7 +14,7 @@ Use a fresh, private MySQL 8 instance bound to loopback. The audit creates and m
 $env:DASHMINT_AUDIT_API = 'http://127.0.0.1:15084'
 $env:DASHMINT_AUDIT_MYSQL_PORT = '13389'
 node docs/audit/qa/run.mjs
-# Release-gate mode after approval and fixes
+# Fail the run on any mismatch
 node docs/audit/qa/run.mjs --strict
 ```
 
@@ -24,7 +24,7 @@ Run the initial quantitative audit before the lifecycle suite so the table count
 
 ```powershell
 node docs/audit/qa/lifecycle.mjs
-# Enable strict mode when the recovery contract and acceptance assertions are agreed
+# Fail the run on any mismatch
 node docs/audit/qa/lifecycle.mjs --strict
 ```
 
@@ -32,6 +32,7 @@ node docs/audit/qa/lifecycle.mjs --strict
 
 - [Recorded result](evidence-2026-12-08.json) contains the evidence from the baseline with temporary object IDs omitted. [Process evidence](process-evidence-2026-12-08.json) captures the separate deep-page and search sample. [Browser observations](../BROWSER.md) record the role walkthrough.
 - [Lifecycle evidence](lifecycle-evidence-2026-12-08.json) captures source refresh and replacement, visibility, relation changes, page/widget persistence and grant revocation.
+- [Authoring and recovery evidence](authoring-evidence-2026-12-08.json) records the passing strict run. The prior audit JSON files retain the original expected and actual results.
 - The fixture intentionally has an exact zero, a missing amount, a repeated external order reference, two customers with the same person label, multiple child lines, payment/finance statuses, exact decimals, adjacent large IDs, fractional date boundaries and quoted multiline operations notes.
 - [Existing report integration tests](../../../server/test/report-workflows.test.mjs) use the bundled ecommerce fixture separately. Load the bundled fixture and grant the same disposable reader access before running that suite. See its package script and environment settings.
 - Add a new literal expectation and independent SQL or Python calculation for each new analytical feature. Use the [coverage matrix](../ACCURACY.md) to track failures and scope separately from fixture startup or deployment blockers.

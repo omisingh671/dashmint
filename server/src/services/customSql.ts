@@ -2,6 +2,12 @@ import prisma from '../lib/prisma.js';
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
 import { dbPoolManager } from './query.js';
 
+export async function verifyCustomSqlSource(dataSourceId: string, rawSql: string) {
+  const safeSql = assertSafeReadOnlySelectSql(rawSql);
+  const pool = await dbPoolManager.getPool(dataSourceId);
+  await pool.query({ sql: `SELECT * FROM (${safeSql}) AS __dm_probe LIMIT 0`, timeout: 10000 });
+}
+
 export interface CustomSqlColumn {
   name: string;
   displayName: string;

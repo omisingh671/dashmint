@@ -16,7 +16,10 @@ async function call(method, path, body, cookie = superCookie) {
     headers: { ...(cookie ? { cookie } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined
   });
-  return { status: response.status, data: await response.json(), cookie: response.headers.getSetCookie()[0]?.split(';')[0] };
+  const data = response.headers.get('content-type')?.includes('application/json')
+    ? await response.json()
+    : await response.text();
+  return { status: response.status, data, cookie: response.headers.getSetCookie()[0]?.split(';')[0] };
 }
 function ok(response, status = 200) {
   assert.equal(response.status, status, JSON.stringify(response.data).slice(0, 500));
@@ -64,11 +67,28 @@ try {
   const read = ok(await call('GET', `/query/${dashboard.id}/${table}?sortBy=id`));
   verify('EXT-03', [read.columns.some(column => column.name === 'status'), read.data.length], [false, 2]);
 
+  const dependentPage = ok(await call('POST', '/pages', {
+    dashboardId: dashboard.id, name: 'Dependent page',
+    slicers: [{ id: 'amount', table, field: 'amount', type: 'dropdown', label: 'Amount' }]
+  }), 201);
+  const dependentWidget = ok(await call('POST', '/pages/' + dependentPage.id + '/widgets', {
+    title: 'Dependent total', type: 'kpi',
+    queryConfig: { baseTable: table, metrics: [{ key: 'total', table, field: 'amount', function: 'SUM' }] }
+  }), 201);
   await db.query(`ALTER TABLE ${escaped} RENAME COLUMN amount TO replacement_amount`);
   try {
     const scan = await call('POST', `/data-sources/${source.id}/introspect`, {});
     const reportAfter = await query();
-    verify('EXT-04', [scan.status, reportAfter.status], [409, 200]);
+    const reportExport = await call('GET', `/reports/${report.id}/export`);
+    const afterScan = ok(await call('GET', '/data-sources/' + source.id)).models.find(model => model.name === table);
+    const affected = scan.data.affected || [];
+    verify('EXT-04', [
+      scan.status, reportAfter.status, reportAfter.data.code, reportExport.status,
+      afterScan.fields.some(field => field.name === 'amount'),
+      [dependentPage.id, dependentWidget.id, report.id].every(id =>
+        affected.some(item => item.id === id && item.missing?.includes(table + '.amount'))
+      )
+    ], [409, 409, 'REPORT_SOURCE_UNAVAILABLE', 409, true, true]);
   } finally {
     await db.query(`ALTER TABLE ${escaped} RENAME COLUMN replacement_amount TO amount`);
     ok(await call('POST', `/data-sources/${source.id}/introspect`, {}));
@@ -76,8 +96,25 @@ try {
   verify('EXT-05', ok(await query()).data[0][table + '.amount'], '25.00');
   const replacement = await newSource('sample_ecommerce_db');
   const switched = await call('PUT', path, { dataSourceId: replacement.id });
-  verify('EXT-06', [switched.status, (await query()).status], [409, 200]);
+  verify('EXT-06', [switched.status, ok(await query()).data[0][table + '.amount'],
+    ok(await call('GET', path)).dataSourceId === source.id],
+    [409, '25.00', true]);
+  const compatible = await newSource('dashmint_audit_customer');
+  const moved = await call('PUT', path, { dataSourceId: compatible.id });
+  verify('EXT-13', [moved.status, moved.data.dataSourceId === compatible.id, ok(await query()).data[0][table + '.amount']],
+    [200, true, '25.00']);
   ok(await call('PUT', path, { dataSourceId: source.id, name: 'Lifecycle verified ' + suffix }));
+
+  const sqlDashboard = ok(await call('POST', '/dashboards', { name: 'SQL lifecycle ' + suffix, dataSourceId: source.id }), 201);
+  const sqlPath = '/dashboards/' + sqlDashboard.id;
+  const sqlReport = ok(await call('POST', '/reports', {
+    dashboardId: sqlDashboard.id, name: 'Source SQL',
+    customSql: `SELECT SUM(amount) AS total FROM ${escaped}`
+  }), 201);
+  const sqlSwitch = await call('PUT', sqlPath, { dataSourceId: replacement.id });
+  const currentSql = ok(await call('GET', `/reports/${sqlReport.id}/query`));
+  verify('EXT-14', [sqlSwitch.status, sqlSwitch.data.affected?.[0]?.kind, currentSql.data[0].total], [409, 'report', '25.00']);
+  ok(await call('DELETE', sqlPath));
 
   const relationPath = '/relations/' + dashboard.id;
   const edge = { fromTable: table, fromColumn: 'id', toTable: 'customers', toColumn: 'id' };
@@ -117,6 +154,7 @@ try {
   ok(await call('DELETE', '/reports/' + report.id));
   ok(await call('DELETE', path));
   ok(await call('DELETE', '/data-sources/' + replacement.id));
+  ok(await call('DELETE', '/data-sources/' + compatible.id));
   ok(await call('DELETE', '/data-sources/' + source.id));
   verify('EXT-12', (await call('GET', path)).status, 404);
 } finally {

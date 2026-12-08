@@ -10,19 +10,34 @@ import {
 } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
+import { widgetQueryConfigSchema } from '../lib/widgetConfig.js';
+import { prepareWidgetCsv } from '../services/biQuery.js';
 
-function validateWidgetCustomSqlIfPresent(queryConfigText: string): string {
+class WidgetConfigurationError extends Error {}
+
+async function validateWidgetConfig(dashboardId: string, input: unknown): Promise<string> {
   try {
-    const parsed = JSON.parse(queryConfigText) as { customSql?: unknown };
-    if (typeof parsed?.customSql === 'string' && parsed.customSql.trim()) {
-      parsed.customSql = assertSafeReadOnlySelectSql(parsed.customSql);
-      return JSON.stringify(parsed);
+    const config: unknown = typeof input === 'string' ? JSON.parse(input) : input;
+    const parsed = widgetQueryConfigSchema.safeParse(config);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw new WidgetConfigurationError(`${issue.path.join('.') || 'Query configuration'}: ${issue.message}`);
     }
-  } catch (err: any) {
-    if (err instanceof SyntaxError) return queryConfigText;
-    throw err;
+    const { data } = parsed;
+    if (data.customSql?.trim()) {
+      data.customSql = assertSafeReadOnlySelectSql(data.customSql);
+    } else if (!data.dimensions?.length && !data.metrics?.length) {
+      throw new WidgetConfigurationError('Select at least one field or measure for this widget.');
+    }
+    const query = await prepareWidgetCsv(dashboardId, data);
+    if (!query.columns.length) {
+      throw new WidgetConfigurationError('The query must return at least one column.');
+    }
+    return JSON.stringify({ ...(config as Record<string, unknown>), ...(data.customSql ? { customSql: data.customSql } : {}) });
+  } catch (error) {
+    if (error instanceof WidgetConfigurationError) throw error;
+    throw new WidgetConfigurationError(error instanceof Error ? error.message : 'The widget query could not be validated.');
   }
-  return queryConfigText;
 }
 
 const router = Router();
@@ -200,10 +215,7 @@ router.post(
       const widgetCount = await prisma.dashboardWidget.count({ where: { pageId } });
       const defaultLayout = { colSpan: parsed.data.type === 'kpi' ? 3 : 6, height: 'md', order: widgetCount };
 
-      const rawQueryConfigText = parsed.data.queryConfigJson
-        ? parsed.data.queryConfigJson
-        : JSON.stringify(parsed.data.queryConfig || {});
-      const safeQueryConfigText = validateWidgetCustomSqlIfPresent(rawQueryConfigText);
+      const safeQueryConfigText = await validateWidgetConfig(page.dashboardId, parsed.data.queryConfigJson ?? parsed.data.queryConfig);
 
       const widget = await prisma.dashboardWidget.create({
         data: {
@@ -223,6 +235,7 @@ router.post(
 
       return res.status(201).json(widget);
     } catch (error) {
+      if (error instanceof WidgetConfigurationError) return res.status(400).json({ error: error.message });
       console.error('Create widget error:', error);
       return res.status(500).json({ error: 'Internal server error' });
     }
@@ -239,7 +252,10 @@ router.put(
       req.body;
 
     try {
-      const existing = await prisma.dashboardWidget.findUnique({ where: { id: widgetId } });
+      const existing = await prisma.dashboardWidget.findUnique({
+        where: { id: widgetId },
+        include: { page: { select: { dashboardId: true } } }
+      });
       if (!existing) {
         return res.status(404).json({ error: 'Widget not found' });
       }
@@ -250,9 +266,9 @@ router.put(
 
       const nextQueryConfigText =
         queryConfigJson !== undefined
-          ? validateWidgetCustomSqlIfPresent(toJsonText(queryConfigJson, '{}'))
+          ? await validateWidgetConfig(existing.page.dashboardId, queryConfigJson)
           : queryConfig !== undefined
-            ? validateWidgetCustomSqlIfPresent(JSON.stringify(queryConfig))
+            ? await validateWidgetConfig(existing.page.dashboardId, queryConfig)
             : existing.queryConfigJson;
 
       const updated = await prisma.dashboardWidget.update({
@@ -279,6 +295,7 @@ router.put(
 
       return res.json(updated);
     } catch (error) {
+      if (error instanceof WidgetConfigurationError) return res.status(400).json({ error: error.message });
       console.error('Update widget error:', error);
       return res.status(500).json({ error: 'Internal server error' });
     }

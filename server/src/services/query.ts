@@ -247,6 +247,8 @@ interface StructuredReport {
   defaultSortOrder?: string | null;
 }
 
+export class ReportSourceUnavailable extends Error {}
+
 export async function prepareReportRecords(report: StructuredReport, params: QueryParams): Promise<PreparedRecords | null> {
   const search = params.search || '';
   const sortBy = params.sortBy;
@@ -258,7 +260,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   });
 
   if (!dashboard?.dataSourceId) {
-    throw new Error(`No data source linked to dashboard '${report.dashboardId}'`);
+    throw new ReportSourceUnavailable(`No data source linked to dashboard '${report.dashboardId}'`);
   }
 
   // 1. Fetch all visible columns from platform DB to prevent SQL Injection
@@ -295,7 +297,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   for (const col of selectedColumns) {
     const key = `${col.table}.${col.field}`;
     if (!validFieldKeys.has(key)) {
-      throw new Error(`Unauthorized or invalid column selection: ${key}`);
+      throw new ReportSourceUnavailable(`Unauthorized or invalid column selection: ${key}`);
     }
 
     if (col.function && col.function !== 'NONE') {
@@ -312,19 +314,19 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
 
   // 3. Build FROM and JOIN clauses
   if (!validTables.has(report.baseTable)) {
-    throw new Error(`Invalid base table: ${report.baseTable}`);
+    throw new ReportSourceUnavailable(`Invalid base table: ${report.baseTable}`);
   }
 
   let sqlFrom = `FROM \`${report.baseTable}\``;
   for (const join of joins) {
     if (!validTables.has(join.relatedTable)) {
-      throw new Error(`Invalid join table: ${join.relatedTable}`);
+      throw new ReportSourceUnavailable(`Invalid join table: ${join.relatedTable}`);
     }
     // Validate join fields exist in visible fields
     const baseFieldKey = `${report.baseTable}.${join.fromColumn}`;
     const joinFieldKey = `${join.relatedTable}.${join.toColumn}`;
     if (!validFieldKeys.has(baseFieldKey) || !validFieldKeys.has(joinFieldKey)) {
-      throw new Error(`Invalid join condition: ${baseFieldKey} = ${joinFieldKey}`);
+      throw new ReportSourceUnavailable(`Invalid join condition: ${baseFieldKey} = ${joinFieldKey}`);
     }
 
     const joinType = join.type === 'INNER' ? 'INNER JOIN' : 'LEFT JOIN';
@@ -342,7 +344,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   for (const filter of filters) {
     const key = `${filter.table}.${filter.field}`;
     if (!validFieldKeys.has(key)) {
-      throw new Error(`Invalid filter column: ${key}`);
+      throw new ReportSourceUnavailable(`Invalid filter column: ${key}`);
     }
 
     const colExpr = `\`${filter.table}\`.\`${filter.field}\``;
@@ -414,6 +416,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
 
   if (activeSortBy) {
     if (!validFieldKeys.has(activeSortBy)) {
+      if (!sortBy) throw new ReportSourceUnavailable(`The saved sort column is unavailable: ${activeSortBy}`);
       throw new Error(`Invalid sort column: ${activeSortBy}`);
     }
     const isProjected = selectedColumns.some(col => `${col.table}.${col.field}` === activeSortBy);
