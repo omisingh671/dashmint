@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "check:tailwind": "node scripts/check-tailwind-canonical.mjs",
+    "prebuild": "node scripts/check-tailwind-canonical.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint"
