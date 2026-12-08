@@ -19,6 +19,7 @@ interface TableWidgetProps {
   result?: WidgetQueryResult;
   isLoading: boolean;
   canExport: boolean;
+  currencySymbol?: string;
   runtimeSlicers: WidgetFilter[];
   runtimeCrossFilters: WidgetFilter[];
 }
@@ -29,6 +30,7 @@ export default function TableWidget({
   result,
   isLoading,
   canExport,
+  currencySymbol = '$',
   runtimeSlicers,
   runtimeCrossFilters
 }: TableWidgetProps) {
@@ -166,7 +168,7 @@ export default function TableWidget({
                   {columns.map((col) => {
                     const raw = row[col.key];
                     const fmt = col.format || (col.type.toLowerCase().includes('date') ? 'date' : 'default');
-                    const display = formatBiValue(raw, fmt, visual.currencySymbol || '$');
+                    const display = formatBiValue(raw, fmt, visual.currencySymbol || currencySymbol);
                     return (
                       <td
                         key={col.key}

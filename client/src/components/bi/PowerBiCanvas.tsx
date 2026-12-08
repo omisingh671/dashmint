@@ -32,6 +32,7 @@ import KpiCardWidget from './KpiCardWidget';
 import ChartWidget from './ChartWidget';
 import TableWidget from './TableWidget';
 import SlicerBar from './SlicerBar';
+import AiPromptBar from './AiPromptBar';
 import WidgetEditorDrawer from './WidgetEditorDrawer';
 import PageSlicerModal from './PageSlicerModal';
 import ConfirmationModal from '@/components/ConfirmationModal';
@@ -62,6 +63,7 @@ interface PowerBiCanvasProps {
   dashboardId: string;
   dashboardName: string;
   databaseName?: string;
+  currencySymbol?: string;
   pages: DashboardPageModel[];
   models: SchemaModelMeta[];
   relations: TableRelationMeta[];
@@ -74,6 +76,7 @@ export default function PowerBiCanvas({
   dashboardId,
   dashboardName,
   databaseName,
+  currencySymbol = '$',
   pages,
   models,
   relations,
@@ -363,7 +366,7 @@ export default function PowerBiCanvas({
         )}
 
         {w.type === 'kpi' ? (
-          <KpiCardWidget widget={w} result={result} isLoading={isLoading} />
+          <KpiCardWidget widget={w} result={result} isLoading={isLoading} currencySymbol={currencySymbol} />
         ) : w.type === 'table' ? (
           <TableWidget
             dashboardId={dashboardId}
@@ -371,11 +374,12 @@ export default function PowerBiCanvas({
             result={result}
             isLoading={isLoading}
             canExport={canExport}
+            currencySymbol={currencySymbol}
             runtimeSlicers={runtimeSlicers}
             runtimeCrossFilters={runtimeCrossFilters}
           />
         ) : (
-          <ChartWidget widget={w} result={result} isLoading={isLoading} height={chartHeight} />
+          <ChartWidget widget={w} result={result} isLoading={isLoading} height={chartHeight} currencySymbol={currencySymbol} />
         )}
       </div>
     );
@@ -384,7 +388,7 @@ export default function PowerBiCanvas({
   return (
     <div className="flex-1 flex flex-col min-h-0 w-full">
       {/* Top Canvas Header */}
-      <div className="px-6 lg:px-10 pt-7 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="px-4 sm:px-6 lg:px-10 pt-5 sm:pt-7 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-indigo-600 mb-1">
             <BarChart3 className="h-3.5 w-3.5" />
@@ -425,7 +429,7 @@ export default function PowerBiCanvas({
 
       {/* Super Admin Edit Toolbar */}
       {editMode && isSuperAdmin && activePage && (
-        <div className="mx-6 lg:mx-10 mb-4 px-4 py-3 rounded-2xl bg-indigo-50/80 border border-indigo-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="mx-4 sm:mx-6 lg:mx-10 mb-4 px-4 py-3 rounded-2xl bg-indigo-50/80 border border-indigo-200 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs font-bold text-indigo-950">
             Edit Mode Active — Resize cards, reorder, tweak metrics in plain English, or adjust filters.
           </div>
@@ -471,7 +475,19 @@ export default function PowerBiCanvas({
       )}
 
       {/* Main Page Workspace */}
-      <div className="px-6 lg:px-10 pb-8 flex-1 space-y-5">
+      <div className="px-4 sm:px-6 lg:px-10 pb-8 flex-1 space-y-4 sm:space-y-5">
+        <AiPromptBar
+          dashboardId={dashboardId}
+          activePageId={activePage?.id}
+          widgetCount={widgets.length}
+          currencySymbol={currencySymbol}
+          canExport={canExport}
+          isSuperAdmin={isSuperAdmin}
+          runtimeSlicers={runtimeSlicers}
+          runtimeCrossFilters={runtimeCrossFilters}
+          onPinned={invalidateCanvas}
+        />
+
         <SlicerBar dashboardId={dashboardId} slicers={slicers} />
 
         {widgets.length > 0 ? (
@@ -501,7 +517,7 @@ export default function PowerBiCanvas({
 
       {/* Power BI-style Page Tabs Bar */}
       {pages.length > 0 && (
-        <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur-sm border-t border-card-border px-6 lg:px-10 py-2.5 flex items-center gap-2 overflow-x-auto">
+        <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur-sm border-t border-card-border px-4 sm:px-6 lg:px-10 py-2.5 flex items-center gap-2 overflow-x-auto">
           <span className="text-[10px] font-extrabold uppercase tracking-widest text-text-muted pr-2 shrink-0">
             Pages
           </span>
@@ -566,6 +582,7 @@ export default function PowerBiCanvas({
           pageId={activePage.id}
           models={models}
           relations={relations}
+          currencySymbol={currencySymbol}
           editingWidget={editingWidget}
           defaultOrder={widgets.length}
           onSaved={invalidateCanvas}

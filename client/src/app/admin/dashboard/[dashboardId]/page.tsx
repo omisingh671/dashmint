@@ -30,6 +30,7 @@ interface DashboardDetailResponse {
   connection?: { database?: string } | null;
   dataSource?: {
     database?: string;
+    currencySymbol?: string;
     relations?: TableRelationMeta[];
   } | null;
   models?: SchemaModelMeta[];
@@ -99,6 +100,7 @@ export default function DashboardPortalHome() {
         dashboardId={dashboardId}
         dashboardName={dashboard?.name || 'Dashboard'}
         databaseName={dbName}
+        currencySymbol={dashboard?.dataSource?.currencySymbol || '$'}
         pages={pages}
         models={visibleModels}
         relations={relations}
@@ -130,8 +132,8 @@ export default function DashboardPortalHome() {
   }
 
   return (
-    <div className="flex-1 w-full px-6 lg:px-12 py-10 space-y-8 select-none">
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-tr from-slate-900 via-indigo-950 to-indigo-900 p-8 md:p-10 shadow-xl border border-indigo-900/40 text-white">
+    <div className="flex-1 w-full px-4 sm:px-6 lg:px-12 py-6 sm:py-10 space-y-6 sm:space-y-8 select-none">
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-tr from-slate-900 via-indigo-950 to-indigo-900 p-6 sm:p-8 md:p-10 shadow-xl border border-indigo-900/40 text-white">
         <div className="absolute top-[-50%] right-[-10%] w-[350px] h-[350px] rounded-full bg-indigo-500/10 blur-[100px] pointer-events-none" />
         <div className="absolute bottom-[-20%] left-[10%] w-[200px] h-[200px] rounded-full bg-indigo-600/15 blur-[80px] pointer-events-none" />
 

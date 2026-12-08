@@ -18,6 +18,7 @@ import relationsRouter from './routes/relations.js';
 import reportsRouter from './routes/reports.js';
 import widgetsRouter from './routes/widgets.js';
 import pagesRouter from './routes/pages.js';
+import aiRouter from './routes/ai.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -45,6 +46,7 @@ app.use('/api/relations', relationsRouter);
 app.use('/api/reports', reportsRouter);
 app.use('/api/widgets', widgetsRouter);
 app.use('/api/pages', pagesRouter);
+app.use('/api/ai', aiRouter);
 app.use('/api/assignments/reports', reportAssignmentsRouter);
 app.use('/api/assignments', assignmentsRouter);
 app.use('/api/audit-logs', auditRouter);

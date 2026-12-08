@@ -32,7 +32,8 @@ const connectionSchema = z.object({
   password: z.string().optional().default(''),
   database: z.string().min(1),
   sslEnabled: z.boolean().optional().default(false),
-  domainHint: z.string().optional().default('auto')
+  domainHint: z.string().optional().default('auto'),
+  currencySymbol: z.string().min(1).max(6).optional().default('₹')
 });
 
 // POST /api/data-sources/test - Test MySQL connectivity
@@ -85,6 +86,7 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> =
         database: true,
         sslEnabled: true,
         domainHint: true,
+        currencySymbol: true,
         lastSyncedAt: true,
         createdAt: true,
         updatedAt: true,
@@ -132,6 +134,7 @@ router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
         database: true,
         sslEnabled: true,
         domainHint: true,
+        currencySymbol: true,
         lastSyncedAt: true,
         createdAt: true,
         updatedAt: true,
@@ -187,7 +190,8 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> 
         password: data.password ? encrypt(data.password) : '',
         database: data.database,
         sslEnabled: data.sslEnabled,
-        domainHint: data.domainHint || 'auto'
+        domainHint: data.domainHint || 'auto',
+        currencySymbol: data.currencySymbol || '₹'
       },
       select: {
         id: true,
@@ -199,6 +203,7 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> 
         database: true,
         sslEnabled: true,
         domainHint: true,
+        currencySymbol: true,
         lastSyncedAt: true,
         createdAt: true,
         updatedAt: true
@@ -222,7 +227,7 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> 
 // PUT /api/data-sources/:id - Update data source settings
 router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
-  const { name, description, host, port, username, password, database, sslEnabled, domainHint } = req.body;
+  const { name, description, host, port, username, password, database, sslEnabled, domainHint, currencySymbol } = req.body;
 
   try {
     const existing = await prisma.dataSource.findUnique({ where: { id } });
@@ -243,7 +248,8 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
         password: password !== undefined && password !== '' ? encrypt(password) : existing.password,
         database: database !== undefined ? database : existing.database,
         sslEnabled: sslEnabled !== undefined ? !!sslEnabled : existing.sslEnabled,
-        domainHint: domainHint !== undefined ? domainHint : existing.domainHint
+        domainHint: domainHint !== undefined ? domainHint : existing.domainHint,
+        currencySymbol: currencySymbol !== undefined ? currencySymbol : existing.currencySymbol
       },
       select: {
         id: true,
@@ -255,6 +261,7 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
         database: true,
         sslEnabled: true,
         domainHint: true,
+        currencySymbol: true,
         lastSyncedAt: true,
         createdAt: true,
         updatedAt: true

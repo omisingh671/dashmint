@@ -35,6 +35,62 @@ export interface PresetCategory {
 }
 
 export const REPORT_PRESETS: Record<string, PresetCategory> = {
+  hotel: {
+    label: "Hotel & Hospitality Management Pack",
+    presets: [
+      {
+        id: "hotel_bookings_guests",
+        name: "Bookings & Guest Reservations",
+        description: "Reservation log joined with guest names, room details, and booking status.",
+        baseTable: "bookings",
+        joins: [
+          { type: "LEFT", relatedTable: "users", fromColumn: "userId", toColumn: "id" },
+          { type: "LEFT", relatedTable: "properties", fromColumn: "propertyId", toColumn: "id" }
+        ],
+        columns: [
+          { table: "bookings", field: "id", alias: "Booking ID", function: "NONE" },
+          { table: "bookings", field: "status", alias: "Status", function: "NONE" },
+          { table: "bookings", field: "totalAmount", alias: "Total Amount", function: "NONE" },
+          { table: "users", field: "name", alias: "Guest Name", function: "NONE" },
+          { table: "properties", field: "name", alias: "Property", function: "NONE" }
+        ],
+        filters: []
+      },
+      {
+        id: "hotel_revenue_by_property",
+        name: "Revenue by Property & Room Type",
+        description: "Total booking revenue grouped by property or room category.",
+        baseTable: "booking_items",
+        joins: [
+          { type: "LEFT", relatedTable: "bookings", fromColumn: "bookingId", toColumn: "id" }
+        ],
+        columns: [
+          { table: "booking_items", field: "productName", alias: "Room Type", function: "NONE" },
+          { table: "booking_items", field: "finalAmount", alias: "Total Revenue", function: "SUM" },
+          { table: "booking_items", field: "id", alias: "Room Nights / Items", function: "COUNT" }
+        ],
+        filters: []
+      },
+      {
+        id: "hotel_pending_balances",
+        name: "Pending Balances & Billing Follow-Up",
+        description: "Billing documents and invoices with outstanding balances due.",
+        baseTable: "billing_documents",
+        joins: [
+          { type: "LEFT", relatedTable: "properties", fromColumn: "propertyId", toColumn: "id" }
+        ],
+        columns: [
+          { table: "billing_documents", field: "documentNumber", alias: "Invoice #", function: "NONE" },
+          { table: "billing_documents", field: "type", alias: "Document Type", function: "NONE" },
+          { table: "billing_documents", field: "balance", alias: "Balance Due", function: "NONE" },
+          { table: "properties", field: "name", alias: "Property", function: "NONE" }
+        ],
+        filters: [
+          { table: "billing_documents", field: "balance", operator: "greaterThan", value: "0" }
+        ]
+      }
+    ]
+  },
   rental: {
     label: "Rental Business Pack",
     presets: [

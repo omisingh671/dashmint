@@ -14,14 +14,15 @@ interface KpiCardWidgetProps {
   widget: DashboardWidgetModel;
   result?: WidgetQueryResult;
   isLoading: boolean;
+  currencySymbol?: string;
 }
 
-export default function KpiCardWidget({ widget, result, isLoading }: KpiCardWidgetProps) {
+export default function KpiCardWidget({ widget, result, isLoading, currencySymbol = '$' }: KpiCardWidgetProps) {
   const visual = safeParseJson<WidgetVisualConfig>(widget.visualConfigJson, {});
   const primaryMetricCol = result?.columns.find(c => c.role === 'metric') || result?.columns[0];
   const rawValue = primaryMetricCol ? result?.data?.[0]?.[primaryMetricCol.key] : null;
   const format = visual.format || primaryMetricCol?.format || 'number';
-  const formattedValue = formatBiValue(rawValue ?? 0, format, visual.currencySymbol || '$');
+  const formattedValue = formatBiValue(rawValue ?? 0, format, visual.currencySymbol || currencySymbol);
   const delta = result?.comparison?.deltaPercent ?? null;
 
   return (

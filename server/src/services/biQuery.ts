@@ -240,18 +240,23 @@ export async function executeWidgetQuery(
     throw new Error(`No data source linked to dashboard '${dashboardId}'`);
   }
 
-  const visibleFields = await prisma.schemaField.findMany({
-    where: {
-      schemaModel: {
-        dataSourceId: dashboard.dataSourceId,
+  const [visibleFields, relations] = await Promise.all([
+    prisma.schemaField.findMany({
+      where: {
+        schemaModel: {
+          dataSourceId: dashboard.dataSourceId,
+          isVisible: true
+        },
         isVisible: true
       },
-      isVisible: true
-    },
-    include: {
-      schemaModel: true
-    }
-  });
+      include: {
+        schemaModel: true
+      }
+    }),
+    prisma.tableRelation.findMany({
+      where: { dataSourceId: dashboard.dataSourceId }
+    })
+  ]);
 
   const validTables = new Set(visibleFields.map(f => f.schemaModel.name));
   const validFieldKeys = new Set(visibleFields.map(f => `${f.schemaModel.name}.${f.name}`));
@@ -380,17 +385,82 @@ export async function executeWidgetQuery(
     });
   }
 
-  // 3. Build WHERE clause (static filters + runtime slicers + cross-filters + search)
-  const applySlicerList = (list: WidgetFilter[] = []) =>
-    list.filter(f => joinedTables.has(f.table));
+  // 3. Build WHERE clause (static filters + relation-propagated runtime slicers + cross-filters + search)
+  const findOutgoingJoinPath = (targetTable: string) => {
+    if (joinedTables.has(targetTable)) return [];
+    const queue: Array<{ table: string; path: typeof relations }> = [];
+    const visited = new Set<string>(joinedTables);
+    for (const startTable of joinedTables) {
+      queue.push({ table: startTable, path: [] });
+    }
 
-  const allFilters = [
-    ...(config.filters || []),
-    ...applySlicerList(runtime.slicers),
-    ...applySlicerList(runtime.crossFilters)
-  ];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      if (curr.path.length >= 3) continue;
+      for (const rel of relations) {
+        if (rel.fromTable !== curr.table) continue;
+        if (!validTables.has(rel.toTable)) continue;
+        if (!validFieldKeys.has(`${rel.fromTable}.${rel.fromColumn}`) || !validFieldKeys.has(`${rel.toTable}.${rel.toColumn}`)) {
+          continue;
+        }
+        const nextPath = [...curr.path, rel];
+        if (rel.toTable === targetTable) return nextPath;
+        if (!visited.has(rel.toTable)) {
+          visited.add(rel.toTable);
+          queue.push({ table: rel.toTable, path: nextPath });
+        }
+      }
+    }
+    return null;
+  };
 
-  const { conditions, params } = buildWhereParts(allFilters, validFieldKeys, fieldTypeMap);
+  const directFilters: WidgetFilter[] = [...(config.filters || [])];
+  const existsConditions: string[] = [];
+  const existsParams: any[] = [];
+
+  for (const f of [...(runtime.slicers || []), ...(runtime.crossFilters || [])]) {
+    if (!validFieldKeys.has(`${f.table}.${f.field}`)) continue;
+
+    if (joinedTables.has(f.table)) {
+      directFilters.push(f);
+      continue;
+    }
+
+    // Try N:1 outgoing join path (preserves cardinality of baseTable)
+    const joinPath = findOutgoingJoinPath(f.table);
+    if (joinPath && joinPath.length > 0) {
+      for (const rel of joinPath) {
+        if (!joinedTables.has(rel.toTable)) {
+          sqlFrom += ` LEFT JOIN \`${rel.toTable}\` ON \`${rel.fromTable}\`.\`${rel.fromColumn}\` = \`${rel.toTable}\`.\`${rel.toColumn}\``;
+          joinedTables.add(rel.toTable);
+        }
+      }
+      directFilters.push(f);
+      continue;
+    }
+
+    // Fallback: 1-hop reverse FK filter using EXISTS (prevents SUM/COUNT row duplication)
+    const reverseRel = relations.find(
+      r =>
+        r.fromTable === f.table &&
+        joinedTables.has(r.toTable) &&
+        validFieldKeys.has(`${r.fromTable}.${r.fromColumn}`) &&
+        validFieldKeys.has(`${r.toTable}.${r.toColumn}`)
+    );
+    if (reverseRel) {
+      const subWhere = buildWhereParts([f], validFieldKeys, fieldTypeMap);
+      if (subWhere.conditions.length > 0) {
+        existsConditions.push(
+          `EXISTS (SELECT 1 FROM \`${reverseRel.fromTable}\` WHERE \`${reverseRel.fromTable}\`.\`${reverseRel.fromColumn}\` = \`${reverseRel.toTable}\`.\`${reverseRel.toColumn}\` AND ${subWhere.conditions.join(' AND ')})`
+        );
+        existsParams.push(...subWhere.params);
+      }
+    }
+  }
+
+  const { conditions: builtConditions, params: builtParams } = buildWhereParts(directFilters, validFieldKeys, fieldTypeMap);
+  const conditions = [...builtConditions, ...existsConditions];
+  const params = [...builtParams, ...existsParams];
 
   if (runtime.search && runtime.search.trim()) {
     const searchStr = `%${runtime.search.trim()}%`;
@@ -506,13 +576,15 @@ export async function executeWidgetQuery(
         const prevEnd = new Date(startMs - 86400000).toISOString().slice(0, 10);
         const prevStart = new Date(startMs - spanMs).toISOString().slice(0, 10);
 
-        const prevFilters = allFilters.map(f =>
+        const prevFilters = directFilters.map(f =>
           f === activeDateRange ? { ...f, value: prevStart, valueTo: prevEnd } : f
         );
         const prevWhere = buildWhereParts(prevFilters, validFieldKeys, fieldTypeMap);
-        const prevWhereSql = prevWhere.conditions.length > 0 ? `WHERE ${prevWhere.conditions.join(' AND ')}` : '';
+        const prevConds = [...prevWhere.conditions, ...existsConditions];
+        const prevAllParams = [...prevWhere.params, ...existsParams];
+        const prevWhereSql = prevConds.length > 0 ? `WHERE ${prevConds.join(' AND ')}` : '';
         const prevSql = `SELECT ${selectParts[0]} ${sqlFrom} ${prevWhereSql}`;
-        const [prevRows] = await pool.query(prevSql, prevWhere.params);
+        const [prevRows] = await pool.query(prevSql, prevAllParams);
         const rawPrev = (prevRows as any[])[0]?.[metrics[0].key];
         const prevVal = rawPrev != null ? Number(rawPrev) : null;
         const currVal = data[0]?.[metrics[0].key] != null ? Number(data[0][metrics[0].key]) : null;

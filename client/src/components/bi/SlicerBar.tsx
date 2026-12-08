@@ -98,15 +98,15 @@ export default function SlicerBar({ dashboardId, slicers }: SlicerBarProps) {
         </div>
 
         {dateSlicer && (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-xl border border-card-border">
-              <Calendar className="h-3.5 w-3.5 text-indigo-600 ml-2 mr-0.5" />
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
+            <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-card-border max-w-full">
+              <Calendar className="h-3.5 w-3.5 text-indigo-600 ml-1.5 mr-0.5 shrink-0" />
               {DATE_PRESETS.map((p) => (
                 <button
                   key={p.value}
                   type="button"
                   onClick={() => setDatePreset(p.value)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all whitespace-nowrap ${
                     dateRange.preset === p.value
                       ? 'bg-white text-indigo-600 shadow-xs'
                       : 'text-text-muted hover:text-text-main'

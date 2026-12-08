@@ -164,6 +164,7 @@ router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
             database: true,
             sslEnabled: true,
             domainHint: true,
+            currencySymbol: true,
             lastSyncedAt: true,
             models: {
               include: {

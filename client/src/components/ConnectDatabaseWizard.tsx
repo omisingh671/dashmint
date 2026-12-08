@@ -25,12 +25,29 @@ interface ConnectDatabaseWizardProps {
 
 const DOMAIN_OPTIONS = [
   { value: 'auto', label: 'Auto-Detect Industry' },
-  { value: 'hotel', label: 'Hotel / Hospitality Management' },
-  { value: 'edtech', label: 'EdTech / Learning Platform' },
-  { value: 'ecommerce', label: 'E-Commerce / Retail' },
-  { value: 'rental', label: 'Property & Rental' },
-  { value: 'crm', label: 'CRM / Sales Pipeline' },
-  { value: 'healthcare', label: 'Healthcare / Clinic' },
+  { value: 'ecommerce', label: 'E-Commerce & D2C Retail' },
+  { value: 'saas', label: 'SaaS & Subscription Software' },
+  { value: 'crm', label: 'CRM & B2B Sales Pipeline' },
+  { value: 'hotel', label: 'Hotel & Hospitality Management' },
+  { value: 'rental', label: 'Property & Short-Term Rental' },
+  { value: 'realestate', label: 'Real Estate & Construction' },
+  { value: 'healthcare', label: 'Healthcare, Clinic & Pharma' },
+  { value: 'edtech', label: 'EdTech, LMS & Education' },
+  { value: 'logistics', label: 'Logistics, Fleet & Supply Chain' },
+  { value: 'hr', label: 'HR, Payroll & Workforce' },
+  { value: 'finance', label: 'Finance, Accounting & Banking' },
+  { value: 'fintech', label: 'FinTech & Payments' },
+  { value: 'insurance', label: 'Insurance & Claims' },
+  { value: 'manufacturing', label: 'Manufacturing & Inventory (ERP)' },
+  { value: 'restaurant', label: 'Restaurant, Food & POS' },
+  { value: 'travel', label: 'Travel, Events & Ticketing' },
+  { value: 'marketplace', label: 'Two-Sided Marketplace' },
+  { value: 'telecom', label: 'Telecom & Utilities' },
+  { value: 'media', label: 'Media, Content & Subscriptions' },
+  { value: 'automotive', label: 'Automotive & Dealership' },
+  { value: 'legal', label: 'Legal, Compliance & Operations' },
+  { value: 'support', label: 'Customer Support & Helpdesk' },
+  { value: 'nonprofit', label: 'Nonprofit, NGO & Donations' },
   { value: 'other', label: 'Other / Custom System' }
 ];
 
@@ -42,6 +59,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
 
   const [name, setName] = useState('');
   const [domainHint, setDomainHint] = useState('auto');
+  const [currencySymbol, setCurrencySymbol] = useState('₹');
   const [host, setHost] = useState('127.0.0.1');
   const [port, setPort] = useState('3306');
   const [username, setUsername] = useState('root');
@@ -69,6 +87,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
     setStep(1);
     setName('');
     setDomainHint('auto');
+    setCurrencySymbol('₹');
     setHost('127.0.0.1');
     setPort('3306');
     setUsername('root');
@@ -120,7 +139,8 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
         password,
         database,
         sslEnabled,
-        domainHint
+        domainHint,
+        currencySymbol
       });
       const ds = dsRes.data;
       const introRes = await api.post<{
@@ -376,7 +396,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
                 />
               </div>
 
-              <div className="sm:col-span-2">
+              <div>
                 <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-1.5">
                   Database Name *
                 </label>
@@ -391,6 +411,22 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
                   placeholder="e.g. hotel_pms_db"
                   className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-3.5 text-sm text-text-main"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-1.5">
+                  Currency Symbol
+                </label>
+                <select
+                  value={currencySymbol}
+                  onChange={(e) => setCurrencySymbol(e.target.value)}
+                  className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-3.5 text-sm text-text-main"
+                >
+                  <option value="₹">₹ INR</option>
+                  <option value="$">$ USD</option>
+                  <option value="€">€ EUR</option>
+                  <option value="£">£ GBP</option>
+                </select>
               </div>
 
               <div className="sm:col-span-2 flex items-center justify-between pt-1">
@@ -453,9 +489,14 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
 
               {reviewSuggestions.length > 0 ? (
                 <div className="space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-bold text-text-main">
-                    <Sparkles className="h-4 w-4 text-indigo-600" />
-                    Possible Table Links Found (check any that look right):
+                  <div className="flex items-start gap-2 text-xs font-bold text-text-main">
+                    <Sparkles className="h-4 w-4 text-indigo-600 shrink-0 mt-0.5" />
+                    <div>
+                      <div>Optional: Check any extra links below that are genuinely related</div>
+                      <p className="text-[11px] font-medium text-text-muted mt-0.5">
+                        Strong links are already saved under Auto-Linked. Leave unrelated ID coincidences unchecked.
+                      </p>
+                    </div>
                   </div>
                   <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
                     {reviewSuggestions.map((sug, idx) => {

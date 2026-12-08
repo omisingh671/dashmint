@@ -377,13 +377,23 @@ export async function discoverDataSourceRelations(dataSourceId: string): Promise
     }
   }
 
+  // Suppress noisy medium-confidence guesses on any source column that already has a high-confidence match
+  const highFromCols = new Set(
+    suggestions
+      .filter(s => s.confidence === 'high')
+      .map(s => `${s.fromTable.toLowerCase()}.${s.fromColumn.toLowerCase()}`)
+  );
+  const cleanedSuggestions = suggestions.filter(
+    s => s.confidence === 'high' || !highFromCols.has(`${s.fromTable.toLowerCase()}.${s.fromColumn.toLowerCase()}`)
+  );
+
   // Sort: high confidence first, then highest overlapRatio
-  suggestions.sort((a, b) => {
+  cleanedSuggestions.sort((a, b) => {
     if (a.confidence !== b.confidence) return a.confidence === 'high' ? -1 : 1;
     return (b.overlapRatio ?? 0) - (a.overlapRatio ?? 0);
   });
 
-  return { mode, suggestions };
+  return { mode, suggestions: cleanedSuggestions };
 }
 
 /**

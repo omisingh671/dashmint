@@ -60,6 +60,15 @@ export default function DataSourceDetailPage() {
     setDraftModels(updater(base));
   };
 
+  const updateCurrencyMutation = useMutation({
+    mutationFn: (currencySymbol: string) => api.put(`/data-sources/${dataSourceId}`, { currencySymbol }),
+    onSuccess: () => {
+      refetch();
+      queryClient.invalidateQueries({ queryKey: ['data-sources'] });
+      setBannerMsg('Default currency symbol updated.');
+    }
+  });
+
   const introspectMutation = useMutation({
     mutationFn: () =>
       api.post<{ tableCount: number; autoLinkedCount: number }>(`/data-sources/${dataSourceId}/introspect`),
@@ -178,15 +187,29 @@ export default function DataSourceDetailPage() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => introspectMutation.mutate()}
-          disabled={introspectMutation.isPending}
-          className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm cursor-pointer disabled:opacity-50"
-        >
-          <RefreshCw className={`h-4 w-4 ${introspectMutation.isPending ? 'animate-spin' : ''}`} />
-          {introspectMutation.isPending ? 'Scanning...' : 'Re-Scan Live DB'}
-        </button>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <select
+            value={ds?.currencySymbol || '$'}
+            onChange={(e) => updateCurrencyMutation.mutate(e.target.value)}
+            aria-label="Currency symbol"
+            className="rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-bold text-text-main cursor-pointer"
+          >
+            <option value="$">$ USD</option>
+            <option value="₹">₹ INR</option>
+            <option value="€">€ EUR</option>
+            <option value="£">£ GBP</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => introspectMutation.mutate()}
+            disabled={introspectMutation.isPending}
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${introspectMutation.isPending ? 'animate-spin' : ''}`} />
+            {introspectMutation.isPending ? 'Scanning...' : 'Re-Scan Live DB'}
+          </button>
+        </div>
       </div>
 
       {bannerMsg && (

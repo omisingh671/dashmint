@@ -32,9 +32,10 @@ interface ChartWidgetProps {
   result?: WidgetQueryResult;
   isLoading: boolean;
   height?: number;
+  currencySymbol?: string;
 }
 
-export default function ChartWidget({ widget, result, isLoading, height = 280 }: ChartWidgetProps) {
+export default function ChartWidget({ widget, result, isLoading, height = 280, currencySymbol: defaultCurrency = '$' }: ChartWidgetProps) {
   const queryConfig = safeParseJson<WidgetQueryConfig>(widget.queryConfigJson, { baseTable: '' });
   const visual = safeParseJson<WidgetVisualConfig>(widget.visualConfigJson, {});
   const crossFilter = useBiFilterStore((s) => s.crossFilter);
@@ -56,7 +57,7 @@ export default function ChartWidget({ widget, result, isLoading, height = 280 }:
   const activeTimeGrain: TimeGrain =
     timeGrainOverrides[widget.id] || primaryDimConfig?.timeGrain || 'month';
 
-  const currencySymbol = visual.currencySymbol || '$';
+  const currencySymbol = visual.currencySymbol || defaultCurrency;
   const metricFormat = visual.format || metricCols[0]?.format || 'number';
 
   const isSourceOfCrossFilter = crossFilter?.sourceWidgetId === widget.id;

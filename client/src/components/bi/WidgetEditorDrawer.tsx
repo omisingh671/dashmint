@@ -36,6 +36,7 @@ interface WidgetEditorDrawerProps {
   pageId: string;
   models: SchemaModelMeta[];
   relations: TableRelationMeta[];
+  currencySymbol?: string;
   editingWidget: DashboardWidgetModel | null;
   defaultOrder: number;
   onSaved: () => void;
@@ -132,6 +133,7 @@ export default function WidgetEditorDrawer({
   pageId,
   models,
   relations,
+  currencySymbol = '$',
   editingWidget,
   defaultOrder,
   onSaved
@@ -399,7 +401,7 @@ export default function WidgetEditorDrawer({
         queryConfig,
         visualConfig: {
           format,
-          currencySymbol: '$',
+          currencySymbol,
           showLegend: true,
           orientation: type === 'bar' && colSpan <= 6 ? 'horizontal' : 'vertical',
           allowTimeGrainToggle: isSelectedDimDate
@@ -691,7 +693,7 @@ export default function WidgetEditorDrawer({
                 className="w-full rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-medium"
               >
                 <option value="default">Auto</option>
-                <option value="currency">Currency ($)</option>
+                <option value="currency">Currency ({currencySymbol})</option>
                 <option value="number">Number</option>
                 <option value="percent">Percent (%)</option>
               </select>

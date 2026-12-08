@@ -27,6 +27,7 @@ import {
   X
 } from 'lucide-react';
 import ConnectDatabaseWizard from '@/components/ConnectDatabaseWizard';
+import CardSliderSection from '@/components/CardSliderSection';
 
 export default function SuperAdminMainHub() {
   const router = useRouter();
@@ -208,163 +209,133 @@ export default function SuperAdminMainHub() {
         })}
       </div>
 
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-black text-text-main tracking-tight">Connected Databases</h2>
-            <p className="text-xs text-text-muted font-medium">
-              Each connected database can power one or multiple dashboards without re-entering credentials.
+      <CardSliderSection
+        title="Connected Databases"
+        subtitle="Each connected database can power one or multiple dashboards without re-entering credentials."
+        viewAllHref="/super-admin/data-sources"
+        viewAllLabel="Manage All DBs"
+        items={dataSources || []}
+        getKey={(ds) => ds.id}
+        emptyState={
+          <div className="bg-white border border-dashed border-card-border rounded-2xl p-10 text-center space-y-3">
+            <Server className="h-8 w-8 text-indigo-500 mx-auto" />
+            <p className="text-sm font-bold text-text-main">No databases connected yet</p>
+            <p className="text-xs text-text-muted max-w-md mx-auto">
+              Click &ldquo;Connect New Database&rdquo; to hook up your Hotel, EdTech, E-Commerce, or custom MySQL database.
             </p>
           </div>
-          <Link
-            href="/super-admin/data-sources"
-            className="text-xs font-bold text-indigo-600 hover:text-indigo-500 flex items-center gap-1"
-          >
-            Manage All DBs <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {dataSources && dataSources.length > 0 ? (
-            dataSources.map((ds) => (
-              <div
-                key={ds.id}
-                className="bg-white border border-card-border rounded-2xl p-5 shadow-sm hover:border-indigo-200 transition-all flex flex-col justify-between gap-4"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-100 shrink-0">
-                        <Server className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-black text-text-main truncate">{ds.name}</h3>
-                        <p className="text-[11px] font-mono text-text-muted truncate">
-                          {ds.host}:{ds.port} / <span className="text-emerald-700 font-bold">{ds.database}</span>
-                        </p>
-                      </div>
-                    </div>
-                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-card-border shrink-0">
-                      {ds.domainHint || 'auto'}
-                    </span>
+        }
+        renderCard={(ds) => (
+          <div className="h-full bg-white border border-card-border rounded-2xl p-5 shadow-sm hover:border-indigo-200 transition-all flex flex-col justify-between gap-4">
+            <div className="space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-100 shrink-0">
+                    <Server className="h-5 w-5" />
                   </div>
-
-                  <div className="grid grid-cols-3 gap-2 text-center bg-slate-50 rounded-xl p-2.5 border border-card-border text-xs">
-                    <div>
-                      <div className="font-black text-text-main">{ds._count?.models ?? 0}</div>
-                      <div className="text-[10px] text-text-muted font-semibold">Tables</div>
-                    </div>
-                    <div className="border-x border-card-border">
-                      <div className="font-black text-text-main">{ds._count?.relations ?? 0}</div>
-                      <div className="text-[10px] text-text-muted font-semibold">Links</div>
-                    </div>
-                    <div>
-                      <div className="font-black text-indigo-600">{ds._count?.dashboards ?? 0}</div>
-                      <div className="text-[10px] text-text-muted font-semibold">Dashboards</div>
-                    </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-black text-text-main truncate">{ds.name}</h3>
+                    <p className="text-[11px] font-mono text-text-muted truncate">
+                      {ds.host}:{ds.port} / <span className="text-emerald-700 font-bold">{ds.database}</span>
+                    </p>
                   </div>
                 </div>
-
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-card-border">
-                  <button
-                    type="button"
-                    onClick={() => openQuickDashModal(ds.id)}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-700 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 transition-colors cursor-pointer"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    New Dashboard
-                  </button>
-
-                  <Link
-                    href={`/super-admin/data-sources/${ds.id}`}
-                    className="inline-flex items-center gap-1 text-xs font-bold text-text-muted hover:text-text-main px-3 py-1.5 rounded-lg border border-card-border hover:bg-slate-50 transition-colors"
-                  >
-                    Inspect DB
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
-                </div>
+                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-card-border shrink-0">
+                  {ds.domainHint || 'auto'}
+                </span>
               </div>
-            ))
-          ) : (
-            <div className="col-span-full bg-white border border-dashed border-card-border rounded-2xl p-10 text-center space-y-3">
-              <Server className="h-8 w-8 text-indigo-500 mx-auto" />
-              <p className="text-sm font-bold text-text-main">No databases connected yet</p>
-              <p className="text-xs text-text-muted max-w-md mx-auto">
-                Click &ldquo;Connect New Database&rdquo; to hook up your Hotel, EdTech, E-Commerce, or custom MySQL database.
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
 
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-black text-text-main tracking-tight">Working Dashboards</h2>
-            <p className="text-xs text-text-muted font-medium">
-              Open a live dashboard portal or configure schema visibility, relations, and reports.
-            </p>
-          </div>
-          <Link
-            href="/super-admin/dashboards"
-            className="text-xs font-bold text-indigo-600 hover:text-indigo-500 flex items-center gap-1"
-          >
-            View All <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {dashboards && dashboards.length > 0 ? (
-            dashboards.map((dash) => (
-              <div
-                key={dash.id}
-                className="bg-white border border-card-border rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4 hover:border-slate-300 transition-all"
-              >
+              <div className="grid grid-cols-3 gap-2 text-center bg-slate-50 rounded-xl p-2.5 border border-card-border text-xs">
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-xl border border-indigo-100 shrink-0">
-                        <Layers className="h-4.5 w-4.5" />
-                      </div>
-                      <h3 className="text-sm font-black text-text-main truncate">{dash.name}</h3>
-                    </div>
-                  </div>
-                  <p className="text-xs text-text-muted line-clamp-2 mb-3">
-                    {dash.description || 'Dynamic dashboard portal'}
-                  </p>
-                  <div className="text-[11px] font-mono bg-slate-50 border border-card-border rounded-xl px-3 py-2 flex items-center justify-between">
-                    <span className="text-text-muted">Source DB:</span>
-                    <span className="font-bold text-text-main truncate max-w-[180px]">
-                      {dash.dataSource?.database || dash.connection?.database || 'Not linked'}
-                    </span>
-                  </div>
+                  <div className="font-black text-text-main">{ds._count?.models ?? 0}</div>
+                  <div className="text-[10px] text-text-muted font-semibold">Tables</div>
                 </div>
-
-                <div className="flex items-center justify-between gap-2 pt-3 border-t border-card-border">
-                  <Link
-                    href={`/admin/dashboard/${dash.id}`}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-text-main hover:text-indigo-600 px-3 py-2 rounded-xl border border-card-border hover:bg-slate-50 transition-all"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Open Portal
-                  </Link>
-                  <Link
-                    href={`/super-admin/dashboards/${dash.id}`}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 rounded-xl shadow-sm transition-all"
-                  >
-                    Configure
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
+                <div className="border-x border-card-border">
+                  <div className="font-black text-text-main">{ds._count?.relations ?? 0}</div>
+                  <div className="text-[10px] text-text-muted font-semibold">Links</div>
+                </div>
+                <div>
+                  <div className="font-black text-indigo-600">{ds._count?.dashboards ?? 0}</div>
+                  <div className="text-[10px] text-text-muted font-semibold">Dashboards</div>
                 </div>
               </div>
-            ))
-          ) : (
-            <div className="col-span-full bg-white border border-dashed border-card-border rounded-2xl p-10 text-center text-xs text-text-muted font-medium">
-              No dashboards created yet.
             </div>
-          )}
-        </div>
-      </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-card-border">
+              <button
+                type="button"
+                onClick={() => openQuickDashModal(ds.id)}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-700 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 transition-colors cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                New Dashboard
+              </button>
+
+              <Link
+                href={`/super-admin/data-sources/${ds.id}`}
+                className="inline-flex items-center gap-1 text-xs font-bold text-text-muted hover:text-text-main px-3 py-1.5 rounded-lg border border-card-border hover:bg-slate-50 transition-colors"
+              >
+                Inspect DB
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          </div>
+        )}
+      />
+
+      <CardSliderSection
+        title="Working Dashboards"
+        subtitle="Open a live dashboard portal or configure schema visibility, relations, and reports."
+        viewAllHref="/super-admin/dashboards"
+        viewAllLabel="View All"
+        items={dashboards || []}
+        getKey={(dash) => dash.id}
+        emptyState={
+          <div className="bg-white border border-dashed border-card-border rounded-2xl p-10 text-center text-xs text-text-muted font-medium">
+            No dashboards created yet.
+          </div>
+        }
+        renderCard={(dash) => (
+          <div className="h-full bg-white border border-card-border rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4 hover:border-slate-300 transition-all">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-xl border border-indigo-100 shrink-0">
+                    <Layers className="h-4.5 w-4.5" />
+                  </div>
+                  <h3 className="text-sm font-black text-text-main truncate">{dash.name}</h3>
+                </div>
+              </div>
+              <p className="text-xs text-text-muted line-clamp-2 mb-3">
+                {dash.description || 'Dynamic dashboard portal'}
+              </p>
+              <div className="text-[11px] font-mono bg-slate-50 border border-card-border rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-text-muted shrink-0">Source DB:</span>
+                <span className="font-bold text-text-main truncate">
+                  {dash.dataSource?.database || dash.connection?.database || 'Not linked'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-3 border-t border-card-border">
+              <Link
+                href={`/admin/dashboard/${dash.id}`}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-text-main hover:text-indigo-600 px-3 py-2 rounded-xl border border-card-border hover:bg-slate-50 transition-all"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open Portal
+              </Link>
+              <Link
+                href={`/super-admin/dashboards/${dash.id}`}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 rounded-xl shadow-sm transition-all"
+              >
+                Configure
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          </div>
+        )}
+      />
 
       <div className="bg-white border border-card-border rounded-2xl shadow-sm overflow-hidden">
         <div className="p-5 border-b border-card-border flex flex-col sm:flex-row sm:items-center justify-between gap-4">

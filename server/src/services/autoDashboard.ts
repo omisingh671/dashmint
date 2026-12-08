@@ -173,7 +173,50 @@ function pickHumanLabelField(model: ModelNode): FieldNode | null {
   return candidates.find(f => ['varchar', 'char', 'string'].some(t => f.type.toLowerCase().includes(t))) || null;
 }
 
-function scoreFactTable(model: ModelNode, relations: RelationEdge[]): number {
+const DOMAIN_CONFIG: Record<
+  string,
+  {
+    overviewTitle: string;
+    factBoost: string[];
+    preferredEntities: string[];
+  }
+> = {
+  hotel: {
+    overviewTitle: 'Hospitality Overview',
+    factBoost: ['booking', 'booking_items', 'reservation', 'payment', 'billing_documents'],
+    preferredEntities: ['properties', 'rooms', 'room_products', 'guests', 'users']
+  },
+  edtech: {
+    overviewTitle: 'Learning & Enrollment Overview',
+    factBoost: ['enrollment', 'enrolment', 'certificate', 'batch', 'submission', 'payment'],
+    preferredEntities: ['courses', 'batches', 'students', 'users']
+  },
+  ecommerce: {
+    overviewTitle: 'Store Sales Overview',
+    factBoost: ['order', 'order_items', 'payment', 'invoice'],
+    preferredEntities: ['products', 'categories', 'customers', 'users']
+  },
+  general: {
+    overviewTitle: 'Executive Overview',
+    factBoost: [],
+    preferredEntities: ['users', 'customers', 'products', 'categories']
+  }
+};
+
+function inferDomain(domainHint: string | null | undefined, models: ModelNode[]): string {
+  const hint = (domainHint || 'auto').toLowerCase();
+  if (hint !== 'auto' && DOMAIN_CONFIG[hint]) return hint;
+
+  const names = models.map(m => m.name.toLowerCase());
+  const hasAny = (kws: string[]) => names.some(n => kws.some(k => n.includes(k)));
+
+  if (hasAny(['room', 'tariff', 'checkin', 'check_in', 'property', 'properties', 'guest'])) return 'hotel';
+  if (hasAny(['course', 'student', 'enrollment', 'enrolment', 'certificate', 'batch', 'lesson'])) return 'edtech';
+  if (hasAny(['order', 'cart', 'sku', 'inventory', 'shipping'])) return 'ecommerce';
+  return 'general';
+}
+
+function scoreFactTable(model: ModelNode, relations: RelationEdge[], domain: string): number {
   const ln = model.name.toLowerCase();
   let score = 0;
 
@@ -188,6 +231,9 @@ function scoreFactTable(model: ModelNode, relations: RelationEdge[]): number {
   score += Math.min(outgoingCount, 4) * 2;
 
   if (FACT_TABLE_KEYWORDS.some(kw => ln.includes(kw))) score += 5;
+  const domainBoost = DOMAIN_CONFIG[domain]?.factBoost || [];
+  if (domainBoost.some(kw => ln.includes(kw))) score += 6;
+
   if (SECONDARY_NOISE_PATTERNS.some(pat => ln.includes(pat))) score -= 10;
 
   return score;
@@ -324,7 +370,8 @@ function buildWidgetsForFactPage(
   factModel: ModelNode,
   modelsByName: Map<string, ModelNode>,
   relations: RelationEdge[],
-  lookupEntity: ModelNode | null
+  lookupEntity: ModelNode | null,
+  currencySymbol = '$'
 ): {
   slicers: Array<{ id: string; type: 'dateRange' | 'dropdown'; table: string; field: string; label: string; defaultPreset?: string }>;
   widgets: GeneratedWidgetInput[];
@@ -402,7 +449,7 @@ function buildWidgetsForFactPage(
         ],
         ...(dateField ? { dateField: { table: factModel.name, field: dateField.name } } : {})
       },
-      visualConfig: { format: primaryFormat, currencySymbol: '$' }
+      visualConfig: { format: primaryFormat, currencySymbol }
     });
 
     widgets.push({
@@ -424,7 +471,7 @@ function buildWidgetsForFactPage(
         ],
         ...(dateField ? { dateField: { table: factModel.name, field: dateField.name } } : {})
       },
-      visualConfig: { format: primaryFormat, currencySymbol: '$' }
+      visualConfig: { format: primaryFormat, currencySymbol }
     });
   } else if (secondaryMetric) {
     widgets.push({
@@ -529,7 +576,7 @@ function buildWidgetsForFactPage(
         ],
         metrics: [chartMetric]
       },
-      visualConfig: { format: chartMetric.format, currencySymbol: '$', allowTimeGrainToggle: true }
+      visualConfig: { format: chartMetric.format, currencySymbol, allowTimeGrainToggle: true }
     });
   }
 
@@ -553,7 +600,7 @@ function buildWidgetsForFactPage(
         metrics: [chartMetric],
         limit: 8
       },
-      visualConfig: { format: chartMetric.format, currencySymbol: '$', showLegend: true }
+      visualConfig: { format: chartMetric.format, currencySymbol, showLegend: true }
     });
   }
 
@@ -578,7 +625,7 @@ function buildWidgetsForFactPage(
         metrics: [chartMetric],
         limit: 10
       },
-      visualConfig: { format: chartMetric.format, currencySymbol: '$', orientation: 'horizontal' }
+      visualConfig: { format: chartMetric.format, currencySymbol, orientation: 'horizontal' }
     });
   }
 
@@ -634,7 +681,7 @@ function buildWidgetsForFactPage(
       sortOrder: 'DESC',
       limit: 20
     },
-    visualConfig: { currencySymbol: '$' }
+    visualConfig: { currencySymbol }
   });
 
   return { slicers, widgets };
@@ -680,25 +727,34 @@ export async function generateAutoDashboard(
 
   const relations = dashboard.dataSource.relations as RelationEdge[];
   const modelsByName = new Map(models.map(m => [m.name, m]));
+  const domain = inferDomain(dashboard.dataSource.domainHint, models);
+  const domainCfg = DOMAIN_CONFIG[domain] || DOMAIN_CONFIG.general;
+  const currencySymbol = dashboard.dataSource.currencySymbol || '$';
 
-  // Rank tables by activity/fact richness
+  // Rank tables by domain-aware activity/fact richness
   const rankedModels = [...models].sort(
-    (a, b) => scoreFactTable(b, relations) - scoreFactTable(a, relations)
+    (a, b) => scoreFactTable(b, relations, domain) - scoreFactTable(a, relations, domain)
   );
 
   const primaryFact = rankedModels[0];
   const secondaryFacts = rankedModels
     .slice(1)
-    .filter(m => scoreFactTable(m, relations) >= 5 && !SECONDARY_NOISE_PATTERNS.some(p => m.name.toLowerCase().includes(p)))
+    .filter(m => scoreFactTable(m, relations, domain) >= 5 && !SECONDARY_NOISE_PATTERNS.some(p => m.name.toLowerCase().includes(p)))
     .slice(0, 2);
 
   const lookupCandidate =
+    models.find(
+      m =>
+        m.name !== primaryFact.name &&
+        domainCfg.preferredEntities.some(pe => m.name.toLowerCase().includes(pe))
+    ) ||
     rankedModels.find(
       m =>
         m.name !== primaryFact.name &&
         !secondaryFacts.some(sf => sf.name === m.name) &&
         !SECONDARY_NOISE_PATTERNS.some(p => m.name.toLowerCase().includes(p))
-    ) || null;
+    ) ||
+    null;
 
   const pageSpecs: Array<{
     name: string;
@@ -706,14 +762,26 @@ export async function generateAutoDashboard(
     widgets: GeneratedWidgetInput[];
   }> = [];
 
-  const overviewSpec = buildWidgetsForFactPage(primaryFact, modelsByName, relations, lookupCandidate);
+  const overviewSpec = buildWidgetsForFactPage(
+    primaryFact,
+    modelsByName,
+    relations,
+    lookupCandidate,
+    currencySymbol
+  );
   pageSpecs.push({
-    name: 'Executive Overview',
+    name: domainCfg.overviewTitle,
     ...overviewSpec
   });
 
   for (const secFact of secondaryFacts) {
-    const secSpec = buildWidgetsForFactPage(secFact, modelsByName, relations, primaryFact);
+    const secSpec = buildWidgetsForFactPage(
+      secFact,
+      modelsByName,
+      relations,
+      primaryFact,
+      currencySymbol
+    );
     pageSpecs.push({
       name: secFact.displayName,
       ...secSpec

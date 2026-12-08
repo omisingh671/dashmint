@@ -90,6 +90,7 @@ export interface DataSourceSummary {
   database: string;
   sslEnabled: boolean;
   domainHint?: string | null;
+  currencySymbol?: string;
   lastSyncedAt?: string | null;
   dashboards?: DashboardSummary[];
   _count?: {
