@@ -75,7 +75,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               </Link>
             )}
 
-            <div className="hidden md:block text-right max-w-[190px]">
+            <div className="hidden md:block text-right max-w-47.5">
               <p className="text-[11px] font-extrabold text-text-muted uppercase tracking-wider">Console User</p>
               <p className="text-xs font-bold text-text-main mt-0.5 truncate" title={user?.email}>{user?.email}</p>
             </div>

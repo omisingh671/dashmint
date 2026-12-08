@@ -112,7 +112,7 @@ export default function ReportBuilderForm({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3 pl-2.5">
-                <div className="max-w-sm flex-1 min-w-[200px]">
+                <div className="max-w-sm flex-1 min-w-50">
                   <select
                     value={selectedPresetId}
                     onChange={(e) => onLoadPreset(e.target.value)}
@@ -327,7 +327,7 @@ export default function ReportBuilderForm({
                           </select>
                         </div>
 
-                        <div className="flex-1 min-w-[150px]">
+                        <div className="flex-1 min-w-37.5">
                           <label className="block text-[10px] font-bold text-text-muted uppercase tracking-wider mb-1.5">Join Table</label>
                           <select
                             required
@@ -349,7 +349,7 @@ export default function ReportBuilderForm({
                           </select>
                         </div>
 
-                        <div className="flex-1 min-w-[150px]">
+                        <div className="flex-1 min-w-37.5">
                           <label className="block text-[10px] font-bold text-text-muted uppercase tracking-wider mb-1.5">Source Column</label>
                           <select
                             required
@@ -373,7 +373,7 @@ export default function ReportBuilderForm({
                           </select>
                         </div>
 
-                        <div className="flex-1 min-w-[150px]">
+                        <div className="flex-1 min-w-37.5">
                           <label className="block text-[10px] font-bold text-text-muted uppercase tracking-wider mb-1.5">Target Column</label>
                           <select
                             required
@@ -613,7 +613,7 @@ export default function ReportBuilderForm({
                 <div className="grid grid-cols-1 gap-3">
                   {reportFilters.map((filter, idx) => (
                     <div key={idx} className="p-3.5 bg-slate-50 border border-card-border rounded-xl flex flex-wrap gap-4 items-center">
-                      <div className="flex-1 min-w-[180px]">
+                      <div className="flex-1 min-w-45">
                         <select
                           required
                           value={filter.table && filter.field ? `${filter.table}.${filter.field}` : ''}
@@ -657,7 +657,7 @@ export default function ReportBuilderForm({
                         </select>
                       </div>
 
-                      <div className="flex-1 min-w-[150px]">
+                      <div className="flex-1 min-w-37.5">
                         <input
                           type="text"
                           required
@@ -696,7 +696,7 @@ export default function ReportBuilderForm({
                 <p className="text-xs text-text-muted mt-0.5">Define the default sorting criteria when loaded by admins.</p>
               </div>
               <div className="flex flex-wrap gap-4 items-center bg-slate-50 border border-card-border p-4.5 rounded-2xl">
-                <div className="flex-1 min-w-[200px]">
+                <div className="flex-1 min-w-50">
                   <label className="block text-[10px] font-bold text-text-muted uppercase tracking-wider mb-1.5">Sort By Column</label>
                   <select
                     value={reportDefaultSortColumn}
@@ -741,7 +741,7 @@ export default function ReportBuilderForm({
           <div className="divide-y divide-card-border text-xs font-semibold text-text-main space-y-3">
             <div className="flex justify-between pt-1">
               <span className="text-text-muted">Report Name</span>
-              <span className="truncate max-w-[180px] font-bold text-right" title={reportName || 'Untitled Report'}>
+              <span className="truncate max-w-45 font-bold text-right" title={reportName || 'Untitled Report'}>
                 {reportName || 'Untitled Report'}
               </span>
             </div>

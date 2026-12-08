@@ -36,7 +36,7 @@ export default function TableCellValue({
     return (
       <span
         title={isLong ? value : undefined}
-        className="inline-block max-w-[180px] truncate align-middle font-mono text-[10px] bg-indigo-55 border border-indigo-200 text-indigo-700 font-bold px-2 py-0.5 rounded-lg shadow-xs"
+        className="inline-block max-w-45 truncate align-middle font-mono text-[10px] bg-indigo-55 border border-indigo-200 text-indigo-700 font-bold px-2 py-0.5 rounded-lg shadow-xs"
       >
         {value}
       </span>
@@ -53,7 +53,7 @@ export default function TableCellValue({
         type="button"
         onClick={() => setModalOpen(true)}
         title={`${value}\n\nClick to read full text`}
-        className="group inline-flex items-center gap-1.5 max-w-[240px] sm:max-w-[280px] text-left align-middle cursor-pointer rounded-md hover:bg-indigo-50/70 px-1.5 py-0.5 -mx-1.5 transition-colors"
+        className="group inline-flex items-center gap-1.5 max-w-60 sm:max-w-70 text-left align-middle cursor-pointer rounded-md hover:bg-indigo-50/70 px-1.5 py-0.5 -mx-1.5 transition-colors"
       >
         <span className="truncate block">{value}</span>
         <Maximize2 className="h-3 w-3 text-slate-400 group-hover:text-indigo-600 shrink-0 opacity-70 group-hover:opacity-100" />

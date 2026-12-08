@@ -131,7 +131,7 @@ export default function ReportViewer() {
 
   return (
     <div className="p-6 lg:p-10 space-y-6 flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full relative">
-      <div className="absolute top-[10%] right-[10%] w-[300px] h-[300px] rounded-full bg-indigo-500/5 blur-[90px] pointer-events-none"></div>
+      <div className="absolute top-[10%] right-[10%] w-75 h-75 rounded-full bg-indigo-500/5 blur-[90px] pointer-events-none"></div>
 
       {/* Title and Actions bar */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 select-none relative z-10">

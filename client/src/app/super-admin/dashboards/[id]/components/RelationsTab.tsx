@@ -352,7 +352,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto min-h-[250px] pr-2">
+            <div className="flex-1 overflow-y-auto min-h-62.5 pr-2">
               {loadingSuggestions ? (
                 <div className="flex flex-col items-center justify-center py-16 gap-3 text-text-muted">
                   <div className="h-7 w-7 animate-spin rounded-full border-3 border-indigo-500 border-t-transparent"></div>

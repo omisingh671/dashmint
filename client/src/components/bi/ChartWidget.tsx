@@ -292,7 +292,7 @@ export default function ChartWidget({ widget, result, isLoading, height = 280, c
 
       <div className="flex-1 min-h-0 flex items-center justify-center">
         {isLoading ? (
-          <div className="w-full h-full min-h-[220px] flex items-center justify-center">
+          <div className="w-full h-full min-h-55 flex items-center justify-center">
             <div className="h-7 w-7 animate-spin rounded-full border-3 border-indigo-500 border-t-transparent" />
           </div>
         ) : result?.error ? (

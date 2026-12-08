@@ -116,7 +116,7 @@ export default function DashboardConfig() {
                   type="text"
                   value={renameDraft}
                   onChange={(e) => setRenameDraft(e.target.value)}
-                  className="rounded-xl border border-indigo-300 bg-white px-3 py-1.5 text-lg font-bold text-text-main min-w-[240px]"
+                  className="rounded-xl border border-indigo-300 bg-white px-3 py-1.5 text-lg font-bold text-text-main min-w-60"
                   autoFocus
                 />
                 <button

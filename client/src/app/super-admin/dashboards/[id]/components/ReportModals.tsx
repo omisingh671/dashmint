@@ -163,7 +163,7 @@ export function ReportPreviewModal({
           </button>
         </div>
 
-        <div className="flex-1 overflow-auto bg-slate-50 border border-card-border rounded-2xl p-4.5 min-h-[250px] flex flex-col justify-center relative">
+        <div className="flex-1 overflow-auto bg-slate-50 border border-card-border rounded-2xl p-4.5 min-h-62.5 flex flex-col justify-center relative">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-12 gap-3 text-text-muted">
               <div className="h-7 w-7 animate-spin rounded-full border-3 border-indigo-500 border-t-transparent" />
@@ -341,7 +341,7 @@ export function ReportSuggestionsModal({
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto min-h-[250px] pr-2">
+        <div className="flex-1 overflow-y-auto min-h-62.5 pr-2">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-16 gap-3 text-text-muted">
               <div className="h-7 w-7 animate-spin rounded-full border-3 border-indigo-500 border-t-transparent" />

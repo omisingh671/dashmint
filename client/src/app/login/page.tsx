@@ -36,11 +36,11 @@ export default function LoginPage() {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 lg:px-8 bg-bg-main relative overflow-hidden">
       {/* Background Orbs */}
-      <div className="absolute top-[20%] left-[10%] w-[350px] h-[350px] rounded-full bg-indigo-500/5 blur-[100px] pointer-events-none"></div>
-      <div className="absolute bottom-[20%] right-[10%] w-[350px] h-[350px] rounded-full bg-indigo-550/5 blur-[100px] pointer-events-none"></div>
+      <div className="absolute top-[20%] left-[10%] w-87.5 h-87.5 rounded-full bg-indigo-500/5 blur-[100px] pointer-events-none"></div>
+      <div className="absolute bottom-[20%] right-[10%] w-87.5 h-87.5 rounded-full bg-indigo-550/5 blur-[100px] pointer-events-none"></div>
 
       <div className="sm:mx-auto sm:w-full sm:max-w-sm z-10 text-center">
-        <div className="inline-flex h-12 w-12 bg-gradient-to-tr from-indigo-600 to-indigo-400 rounded-2xl items-center justify-center font-black text-xl text-white shadow-lg shadow-indigo-600/20 mb-4">D</div>
+        <div className="inline-flex h-12 w-12 bg-linear-to-tr from-indigo-600 to-indigo-400 rounded-2xl items-center justify-center font-black text-xl text-white shadow-lg shadow-indigo-600/20 mb-4">D</div>
         <h1 className="text-center text-4xl font-black tracking-tight text-text-main sm:text-5xl">
           Dash<span className="text-indigo-600">Mint</span>
         </h1>
@@ -51,7 +51,7 @@ export default function LoginPage() {
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md z-10 w-full">
         <div className="bg-card-bg border border-card-border p-8 rounded-2xl shadow-2xl relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-indigo-550 to-indigo-400"></div>
+          <div className="absolute top-0 left-0 right-0 h-1 bg-linear-to-r from-indigo-550 to-indigo-400"></div>
           <h2 className="text-2xl font-bold text-text-main mb-6">Welcome Back</h2>
           
           {error && (

@@ -39,14 +39,14 @@ export default function LandingPage() {
   return (
     <div className="flex flex-1 flex-col bg-bg-main overflow-hidden relative">
       {/* Dynamic Background Gradients */}
-      <div className="absolute top-[-25%] left-[-15%] w-[700px] h-[700px] rounded-full bg-indigo-500/5 blur-[160px] pointer-events-none"></div>
-      <div className="absolute bottom-[-15%] right-[-10%] w-[600px] h-[600px] rounded-full bg-indigo-550/5 blur-[140px] pointer-events-none"></div>
-      <div className="absolute top-[30%] right-[25%] w-[400px] h-[400px] rounded-full bg-emerald-500/5 blur-[120px] pointer-events-none"></div>
+      <div className="absolute top-[-25%] left-[-15%] w-175 h-175 rounded-full bg-indigo-500/5 blur-[160px] pointer-events-none"></div>
+      <div className="absolute bottom-[-15%] right-[-10%] w-150 h-150 rounded-full bg-indigo-550/5 blur-[140px] pointer-events-none"></div>
+      <div className="absolute top-[30%] right-[25%] w-100 h-100 rounded-full bg-emerald-500/5 blur-[120px] pointer-events-none"></div>
 
       {/* Navigation Header */}
       <header className="px-6 lg:px-16 h-20 flex items-center justify-between border-b border-card-border backdrop-blur-md bg-card-bg/60 z-10">
         <div className="text-2xl font-black text-text-main tracking-tight flex items-center gap-1.5">
-          <div className="h-6.5 w-6.5 bg-gradient-to-tr from-indigo-600 to-indigo-400 rounded-lg flex items-center justify-center font-black text-xs text-white shadow-md shadow-indigo-500/20">D</div>
+          <div className="h-6.5 w-6.5 bg-linear-to-tr from-indigo-600 to-indigo-400 rounded-lg flex items-center justify-center font-black text-xs text-white shadow-md shadow-indigo-500/20">D</div>
           <span>Dash<span className="text-indigo-600 font-extrabold">Mint</span></span>
         </div>
         <div>

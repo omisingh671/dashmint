@@ -164,7 +164,7 @@ export default function SuperAdminLayout({ children }: { children: React.ReactNo
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto overflow-x-hidden relative min-h-0">
-          <div className="absolute top-[-10%] right-[10%] w-[300px] h-[300px] rounded-full bg-indigo-500/5 blur-[100px] pointer-events-none"></div>
+          <div className="absolute top-[-10%] right-[10%] w-75 h-75 rounded-full bg-indigo-500/5 blur-[100px] pointer-events-none"></div>
           <div className="relative z-10">
             {children}
           </div>

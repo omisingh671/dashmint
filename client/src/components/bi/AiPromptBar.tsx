@@ -163,7 +163,7 @@ export default function AiPromptBar({
   return (
     <div className="space-y-3">
       {/* Compact AI Prompt Bar */}
-      <div className="bg-white border border-indigo-200/80 rounded-2xl p-3.5 shadow-xs bg-gradient-to-r from-indigo-50/50 via-white to-violet-50/40">
+      <div className="bg-white border border-indigo-200/80 rounded-2xl p-3.5 shadow-xs bg-linear-to-r from-indigo-50/50 via-white to-violet-50/40">
         <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row sm:items-center gap-2.5">
           <div className="flex items-center gap-2 shrink-0">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-indigo-600 text-white text-[11px] font-bold tracking-wide shadow-xs">
