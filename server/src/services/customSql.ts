@@ -1,0 +1,154 @@
+import prisma from '../lib/prisma.js';
+import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
+import { dbPoolManager } from './query.js';
+
+export interface CustomSqlColumn {
+  name: string;
+  displayName: string;
+  type: string;
+}
+
+export interface CustomSqlQueryParams {
+  page?: number;
+  limit?: number;
+  search?: string;
+  sortBy?: string;
+  sortOrder?: 'ASC' | 'DESC';
+  includeTotal?: boolean;
+}
+
+function fieldTypeToSimpleType(fieldType?: number): string {
+  // mysql2 Types constants: DECIMAL=0, TINY=1, SHORT=2, LONG=3, FLOAT=4, DOUBLE=5,
+  // TIMESTAMP=7, LONGLONG=8, INT24=9, DATE=10, TIME=11, DATETIME=12, YEAR=13, NEWDECIMAL=246
+  if (fieldType === undefined) return 'varchar';
+  if ([0, 1, 2, 3, 4, 5, 8, 9, 246].includes(fieldType)) return 'decimal';
+  if ([7, 10, 11, 12, 13].includes(fieldType)) return 'datetime';
+  return 'varchar';
+}
+
+function toDisplayLabel(name: string): string {
+  return name
+    .replace(/_/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .map(w => (w ? w.charAt(0).toUpperCase() + w.slice(1) : ''))
+    .join(' ')
+    .trim();
+}
+
+/**
+ * Safely runs a Super Admin custom SELECT query against the dashboard's connected MySQL DataSource
+ * using a READ ONLY connection pool, derived-table pagination, and strict SQL guardrails.
+ */
+export async function executeCustomSqlReport(
+  dashboardId: string,
+  rawSql: string,
+  params: CustomSqlQueryParams = {}
+): Promise<{
+  data: Record<string, unknown>[];
+  columns: CustomSqlColumn[];
+  totalCount: number;
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}> {
+  const safeSql = assertSafeReadOnlySelectSql(rawSql);
+
+  const dashboard = await prisma.dashboard.findUnique({
+    where: { id: dashboardId },
+    select: { dataSourceId: true }
+  });
+
+  if (!dashboard?.dataSourceId) {
+    throw new Error('No connected database found for this dashboard.');
+  }
+
+  const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
+  const page = Math.max(1, Number(params.page || 1));
+  const limit = Math.min(50000, Math.max(1, Number(params.limit || 25)));
+  const offset = (page - 1) * limit;
+  const search = (params.search || '').trim();
+  const includeTotal = params.includeTotal !== false;
+
+  // Probe 1 row first (or run directly) to discover exact result columns reliably
+  const [probeRows, probeFields] = await pool.query({
+    sql: `SELECT * FROM (${safeSql}) AS __dm_probe LIMIT 1`,
+    timeout: 10000
+  });
+
+  const fieldPackets = (Array.isArray(probeFields) ? probeFields : []) as Array<{
+    name?: string;
+    columnType?: number;
+    type?: number;
+  }>;
+
+  const columns: CustomSqlColumn[] = fieldPackets
+    .filter(f => f && f.name)
+    .map(f => ({
+      name: String(f.name),
+      displayName: toDisplayLabel(String(f.name)),
+      type: fieldTypeToSimpleType(f.columnType ?? f.type)
+    }));
+
+  // Fallback column inference from probe row keys if driver omitted field metadata
+  if (columns.length === 0 && Array.isArray(probeRows) && probeRows.length > 0) {
+    for (const key of Object.keys(probeRows[0] as Record<string, unknown>)) {
+      columns.push({ name: key, displayName: toDisplayLabel(key), type: 'varchar' });
+    }
+  }
+
+  const colNames = new Set(columns.map(c => c.name));
+  const queryValues: unknown[] = [];
+  let whereSql = '';
+
+  if (search && columns.length > 0) {
+    const searchConds = columns.map(c => {
+      queryValues.push(`%${search}%`);
+      return `CAST(\`__dm_sub\`.\`${c.name.replace(/`/g, '')}\` AS CHAR) LIKE ?`;
+    });
+    whereSql = `WHERE (${searchConds.join(' OR ')})`;
+  }
+
+  let orderSql = '';
+  if (params.sortBy && colNames.has(params.sortBy)) {
+    const dir = params.sortOrder === 'DESC' ? 'DESC' : 'ASC';
+    orderSql = `ORDER BY \`__dm_sub\`.\`${params.sortBy.replace(/`/g, '')}\` ${dir}`;
+  }
+
+  let totalCount = 0;
+  if (includeTotal) {
+    const [cntRows] = await pool.query({
+      sql: `SELECT COUNT(*) AS total FROM (${safeSql}) AS __dm_sub ${whereSql}`,
+      values: queryValues,
+      timeout: 10000
+    });
+    totalCount = Number((cntRows as Array<{ total?: number }>)[0]?.total || 0);
+  }
+
+  const [rows] = await pool.query({
+    sql: `SELECT * FROM (${safeSql}) AS __dm_sub ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
+    values: [...queryValues, limit, offset],
+    timeout: 10000
+  });
+
+  const data = (Array.isArray(rows) ? rows : []) as Record<string, unknown>[];
+  if (!includeTotal) {
+    totalCount = data.length;
+  }
+
+  return {
+    data,
+    columns,
+    totalCount,
+    pagination: {
+      page,
+      limit,
+      total: totalCount,
+      totalPages: Math.max(1, Math.ceil(totalCount / limit))
+    }
+  };
+}

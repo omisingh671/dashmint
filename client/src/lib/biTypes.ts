@@ -50,6 +50,9 @@ export interface WidgetFilter {
 
 export interface WidgetQueryConfig {
   baseTable: string;
+  customSql?: string;
+  valueField?: string;
+  labelField?: string;
   joins?: WidgetJoin[];
   dimensions?: WidgetDimension[];
   metrics?: WidgetMetric[];

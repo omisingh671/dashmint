@@ -146,7 +146,8 @@ model Report {
   dashboard         Dashboard          @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
   name              String
   description       String?
-  baseTable         String             // e.g., "orders"
+  baseTable         String             // e.g., "orders" or "custom_sql"
+  customSql         String?            @db.Text // Optional Super Admin read-only SELECT query
   columnsJson       String             @db.Text // JSON: Array<{ table: string, field: string, alias: string }>
   joinsJson         String             @db.Text // JSON: Array<{ type: 'LEFT'|'INNER', relatedTable: string, fromColumn: string, toColumn: string }>
   filtersJson       String             @db.Text // JSON: Array<{ table: string, field: string, operator: 'equals'|'contains'|'greaterThan'|'lessThan', value: string }>

@@ -28,6 +28,7 @@ export interface ReportRecord {
   name: string;
   description?: string | null;
   baseTable: string;
+  customSql?: string | null;
   columnsJson: string;
   joinsJson: string;
   filtersJson: string;

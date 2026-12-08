@@ -3,11 +3,13 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
-import { Check, Eye, Trash2, Plus, Edit2, Users } from 'lucide-react';
+import { Check, Eye, Trash2, Plus, Edit2, Users, Pin, Database, Sliders, Sparkles } from 'lucide-react';
 import { REPORT_PRESETS, ReportPreset } from '@/lib/presets';
 import { AdminUserSummary, SchemaModelMeta, getApiErrorMessage } from '@/lib/types';
 import ConfirmationModal from '@/components/ConfirmationModal';
 import ReportBuilderForm from './ReportBuilderForm';
+import CustomSqlStudio from './CustomSqlStudio';
+import PinToDashboardModal, { PinSource } from './PinToDashboardModal';
 import {
   ReportAssignmentsModal,
   ReportPreviewModal,
@@ -35,7 +37,9 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
   const [reportsSuccess, setReportsSuccess] = useState('');
   const [reportsError, setReportsError] = useState('');
   const [isCreatingReport, setIsCreatingReport] = useState(false);
+  const [builderMode, setBuilderMode] = useState<'sql' | 'visual'>('sql');
   const [editingReport, setEditingReport] = useState<ReportRecord | null>(null);
+  const [pinSource, setPinSource] = useState<PinSource | null>(null);
   const [reportName, setReportName] = useState('');
   const [reportDescription, setReportDescription] = useState('');
   const [reportBaseTable, setReportBaseTable] = useState('');
@@ -335,6 +339,8 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
     setReportFilters(sug.filters || []);
     setPresetWarnings([]);
     setShowSuggestions(false);
+    setBuilderMode('visual');
+    setIsCreatingReport(true);
   };
 
   const handleReportSubmit = (e: React.FormEvent) => {
@@ -375,6 +381,12 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
 
   const handleEditReport = (report: ReportRecord) => {
     setEditingReport(report);
+    if (report.customSql) {
+      setBuilderMode('sql');
+      setIsCreatingReport(true);
+      return;
+    }
+    setBuilderMode('visual');
     setReportName(report.name);
     setReportDescription(report.description || '');
     setReportBaseTable(report.baseTable);
@@ -430,63 +442,132 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
       )}
 
       {isCreatingReport ? (
-        <ReportBuilderForm
-          models={models}
-          isEditing={!!editingReport}
-          isSubmitting={createReportMutation.isPending || updateReportMutation.isPending}
-          reportName={reportName}
-          setReportName={setReportName}
-          reportDescription={reportDescription}
-          setReportDescription={setReportDescription}
-          reportBaseTable={reportBaseTable}
-          setReportBaseTable={setReportBaseTable}
-          reportJoins={reportJoins}
-          setReportJoins={setReportJoins}
-          reportSelectedColumns={reportSelectedColumns}
-          setReportSelectedColumns={setReportSelectedColumns}
-          reportColumnAliases={reportColumnAliases}
-          setReportColumnAliases={setReportColumnAliases}
-          reportColumnFunctions={reportColumnFunctions}
-          setReportColumnFunctions={setReportColumnFunctions}
-          reportDefaultSortColumn={reportDefaultSortColumn}
-          setReportDefaultSortColumn={setReportDefaultSortColumn}
-          reportDefaultSortOrder={reportDefaultSortOrder}
-          setReportDefaultSortOrder={setReportDefaultSortOrder}
-          reportFilters={reportFilters}
-          setReportFilters={setReportFilters}
-          selectedPresetId={selectedPresetId}
-          activePreset={activePreset}
-          presetWarnings={presetWarnings}
-          tableMappings={tableMappings}
-          columnMappings={columnMappings}
-          showMappingAssistant={showMappingAssistant}
-          setShowMappingAssistant={setShowMappingAssistant}
-          onLoadPreset={handleLoadPreset}
-          onTableMapChange={handleTableMapChange}
-          onColumnMapChange={handleColumnMapChange}
-          onOpenSuggestions={() => {
-            setShowSuggestions(true);
-            refetchSuggestions();
-          }}
-          onSubmit={handleReportSubmit}
-          onCancel={resetReportForm}
-        />
+        <div className="space-y-4">
+          {!editingReport && (
+            <div className="bg-white border border-card-border rounded-2xl p-2 inline-flex flex-wrap items-center gap-1.5 shadow-xs">
+              <button
+                type="button"
+                onClick={() => setBuilderMode('sql')}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
+                  builderMode === 'sql'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-text-muted hover:text-text-main hover:bg-slate-50'
+                }`}
+              >
+                <Database className="h-3.5 w-3.5" />
+                Smart SQL Query (Read-Only)
+              </button>
+              <button
+                type="button"
+                onClick={() => setBuilderMode('visual')}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
+                  builderMode === 'visual'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-text-muted hover:text-text-main hover:bg-slate-50'
+                }`}
+              >
+                <Sliders className="h-3.5 w-3.5" />
+                Visual Builder (No Code)
+              </button>
+            </div>
+          )}
+
+          {builderMode === 'sql' ? (
+            <CustomSqlStudio
+              key={editingReport?.id || 'new-sql'}
+              dashboardId={dashboardId}
+              models={models}
+              editingReportId={editingReport?.id}
+              initialName={editingReport?.name || ''}
+              initialDescription={editingReport?.description || ''}
+              initialSql={editingReport?.customSql || ''}
+              onSaved={(msg) => {
+                setReportsSuccess(msg);
+                setReportsError('');
+                resetReportForm();
+                refetchReports();
+              }}
+              onRequestPin={(source) => setPinSource(source)}
+              onCancel={resetReportForm}
+            />
+          ) : (
+            <ReportBuilderForm
+              models={models}
+              isEditing={!!editingReport}
+              isSubmitting={createReportMutation.isPending || updateReportMutation.isPending}
+              reportName={reportName}
+              setReportName={setReportName}
+              reportDescription={reportDescription}
+              setReportDescription={setReportDescription}
+              reportBaseTable={reportBaseTable}
+              setReportBaseTable={setReportBaseTable}
+              reportJoins={reportJoins}
+              setReportJoins={setReportJoins}
+              reportSelectedColumns={reportSelectedColumns}
+              setReportSelectedColumns={setReportSelectedColumns}
+              reportColumnAliases={reportColumnAliases}
+              setReportColumnAliases={setReportColumnAliases}
+              reportColumnFunctions={reportColumnFunctions}
+              setReportColumnFunctions={setReportColumnFunctions}
+              reportDefaultSortColumn={reportDefaultSortColumn}
+              setReportDefaultSortColumn={setReportDefaultSortColumn}
+              reportDefaultSortOrder={reportDefaultSortOrder}
+              setReportDefaultSortOrder={setReportDefaultSortOrder}
+              reportFilters={reportFilters}
+              setReportFilters={setReportFilters}
+              selectedPresetId={selectedPresetId}
+              activePreset={activePreset}
+              presetWarnings={presetWarnings}
+              tableMappings={tableMappings}
+              columnMappings={columnMappings}
+              showMappingAssistant={showMappingAssistant}
+              setShowMappingAssistant={setShowMappingAssistant}
+              onLoadPreset={handleLoadPreset}
+              onTableMapChange={handleTableMapChange}
+              onColumnMapChange={handleColumnMapChange}
+              onOpenSuggestions={() => {
+                setShowSuggestions(true);
+                refetchSuggestions();
+              }}
+              onSubmit={handleReportSubmit}
+              onCancel={resetReportForm}
+            />
+          )}
+        </div>
       ) : (
-        <div className="bg-white border border-card-border rounded-2xl p-6.5 shadow-md space-y-6">
+        <div className="bg-white border border-card-border rounded-2xl p-5 sm:p-6.5 shadow-md space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-card-border pb-5">
             <div>
-              <h2 className="text-lg font-bold text-text-main">Custom Reports configurations</h2>
+              <h2 className="text-lg font-bold text-text-main">Custom Reports &amp; KPI Queries</h2>
               <p className="text-sm text-text-muted mt-1">
-                Design logical report templates and grant specific permission levels to administrators.
+                Write read-only SQL queries or build visual reports, share with admins, or pin KPI cards to your Overview page.
               </p>
             </div>
-            <button
-              onClick={() => setIsCreatingReport(true)}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-5 py-2.5 text-sm font-bold text-white shadow-md transition-all cursor-pointer self-start sm:self-auto"
-            >
-              <Plus className="h-4.5 w-4.5" />
-              Create New Report
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSuggestions(true);
+                  refetchSuggestions();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 px-3.5 py-2.5 text-xs font-bold text-indigo-700 cursor-pointer transition-all"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Auto-Suggest
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingReport(null);
+                  setBuilderMode('sql');
+                  setIsCreatingReport(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md transition-all cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                New Report / Query
+              </button>
+            </div>
           </div>
 
           {reports && reports.length > 0 ? (
@@ -494,27 +575,38 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
               <table className="min-w-full divide-y divide-card-border text-sm text-text-main">
                 <thead>
                   <tr className="text-[10px] text-text-muted font-bold uppercase tracking-widest text-left">
-                    <th className="pb-3 w-1/4">Report Name</th>
-                    <th className="pb-3 w-1/4">Base Table</th>
-                    <th className="pb-3 w-1/4">Columns Selected</th>
+                    <th className="pb-3 pr-4">Report Name</th>
+                    <th className="pb-3 pr-4">Mode / Source</th>
+                    <th className="pb-3 pr-4">Columns</th>
                     <th className="pb-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-card-border font-medium">
                   {reports.map((report) => {
                     const colsCount = (JSON.parse(report.columnsJson || '[]') as unknown[]).length;
+                    const isSql = !!report.customSql;
                     return (
                       <tr key={report.id} className="hover:bg-slate-50 transition-colors">
-                        <td className="py-4">
+                        <td className="py-4 pr-4">
                           <div className="font-bold text-text-main">{report.name}</div>
                           {report.description && (
                             <div className="text-xs text-text-muted mt-0.5 font-normal">{report.description}</div>
                           )}
                         </td>
-                        <td className="py-4 font-mono text-xs">{report.baseTable}</td>
-                        <td className="py-4 text-xs font-semibold text-text-muted">{colsCount} column(s) projected</td>
+                        <td className="py-4 pr-4">
+                          {isSql ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-700">
+                              <Database className="h-3 w-3" /> SQL Query
+                            </span>
+                          ) : (
+                            <span className="font-mono text-xs text-text-main">{report.baseTable}</span>
+                          )}
+                        </td>
+                        <td className="py-4 pr-4 text-xs font-semibold text-text-muted">
+                          {colsCount > 0 ? `${colsCount} col(s)` : 'Dynamic SQL'}
+                        </td>
                         <td className="py-4 text-right">
-                          <div className="flex justify-end gap-2">
+                          <div className="flex flex-wrap justify-end gap-2">
                             <button
                               type="button"
                               onClick={() => setPreviewingReport(report)}
@@ -524,10 +616,17 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                             </button>
                             <button
                               type="button"
+                              onClick={() => setPinSource({ kind: 'report', report })}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 rounded-lg transition-all cursor-pointer"
+                            >
+                              <Pin className="h-3.5 w-3.5 text-amber-600" /> Pin KPI / Chart
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => openAssignmentsModal(report)}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 rounded-lg transition-all cursor-pointer"
                             >
-                              <Users className="h-3.5 w-3.5" /> Assignments
+                              <Users className="h-3.5 w-3.5" /> Assign
                             </button>
                             <button
                               type="button"
@@ -563,8 +662,8 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
               </table>
             </div>
           ) : (
-            <div className="p-16 border border-dashed border-card-border bg-slate-50 rounded-2xl text-center text-text-muted font-medium">
-              No custom report configurations created yet. Click &ldquo;Create New Report&rdquo; to start.
+            <div className="p-12 sm:p-16 border border-dashed border-card-border bg-slate-50 rounded-2xl text-center text-text-muted font-medium">
+              No custom reports or SQL queries yet. Click &ldquo;New Report / Query&rdquo; to get started.
             </div>
           )}
         </div>
@@ -606,6 +705,18 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
         message={confirmConfig.message}
         onConfirm={confirmConfig.onConfirm}
         onCancel={() => setConfirmConfig(prev => ({ ...prev, isOpen: false }))}
+      />
+
+      <PinToDashboardModal
+        key={pinSource ? (pinSource.kind === 'sql' ? pinSource.title : pinSource.report.id) : 'closed'}
+        isOpen={!!pinSource}
+        dashboardId={dashboardId}
+        source={pinSource}
+        onClose={() => setPinSource(null)}
+        onPinned={(pageName) => {
+          setReportsSuccess(`Pinned widget to dashboard page "${pageName}"! Click "Open Visual Dashboard" above to view it.`);
+          setReportsError('');
+        }}
       />
     </div>
   );

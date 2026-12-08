@@ -29,6 +29,9 @@ const filterSchema = z.object({
 
 const queryConfigSchema = z.object({
   baseTable: z.string().min(1),
+  customSql: z.string().optional(),
+  valueField: z.string().optional(),
+  labelField: z.string().optional(),
   joins: z
     .array(
       z.object({

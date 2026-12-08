@@ -1,5 +1,6 @@
 import prisma from '../lib/prisma.js';
 import { dbPoolManager } from './query.js';
+import { executeCustomSqlReport } from './customSql.js';
 
 export type TimeGrain = 'none' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 export type AggFunction = 'SUM' | 'COUNT' | 'COUNT_DISTINCT' | 'AVG' | 'MIN' | 'MAX' | 'NONE';
@@ -49,6 +50,9 @@ export interface WidgetFilter {
 
 export interface WidgetQueryConfig {
   baseTable: string;
+  customSql?: string;
+  valueField?: string;
+  labelField?: string;
   joins?: WidgetJoin[];
   dimensions?: WidgetDimension[];
   metrics?: WidgetMetric[];
@@ -238,6 +242,108 @@ export async function executeWidgetQuery(
 
   if (!dashboard?.dataSourceId) {
     throw new Error(`No data source linked to dashboard '${dashboardId}'`);
+  }
+
+  // Handle Custom Read-Only SQL Widget / KPI pinned by Super Admin
+  if (config.customSql && config.customSql.trim()) {
+    const isTableMode = (config.dimensions?.length || 0) === 0 && (config.metrics?.length || 0) === 0;
+    const isChartMode = (config.dimensions?.length || 0) >= 1 && (config.metrics?.length || 0) >= 1;
+    const sqlRes = await executeCustomSqlReport(dashboardId, config.customSql, {
+      page: runtime.page || 1,
+      limit: isTableMode ? Math.min(200, runtime.limit ?? config.limit ?? 20) : Math.min(200, config.limit ?? 50),
+      search: runtime.search,
+      sortBy: runtime.sortBy,
+      sortOrder: runtime.sortOrder,
+      includeTotal: runtime.includeTotal
+    });
+
+    if (isTableMode) {
+      const cols: WidgetColumnMeta[] = sqlRes.columns.map(c => ({
+        key: c.name,
+        name: c.name,
+        displayName: c.displayName,
+        type: c.type,
+        role: c.type === 'decimal' ? 'metric' : 'dimension',
+        function: 'NONE',
+        format: c.type === 'datetime' ? 'date' : 'default'
+      }));
+      return { data: sqlRes.data, columns: cols, totalCount: sqlRes.totalCount };
+    }
+
+    if (isChartMode) {
+      const dimCfg = config.dimensions![0];
+      const metCfg = config.metrics![0];
+      const lblName =
+        config.labelField && sqlRes.columns.some(c => c.name === config.labelField)
+          ? config.labelField
+          : sqlRes.columns[0]?.name;
+      const valName =
+        config.valueField && sqlRes.columns.some(c => c.name === config.valueField)
+          ? config.valueField
+          : sqlRes.columns.find(c => c.name !== lblName && c.type === 'decimal')?.name ||
+            sqlRes.columns[1]?.name ||
+            sqlRes.columns[0]?.name;
+
+      const rows = sqlRes.data.map(r => ({
+        [dimCfg.key]: lblName ? r[lblName] ?? 'N/A' : 'N/A',
+        [metCfg.key]: valName && r[valName] != null ? Number(r[valName]) : 0
+      }));
+
+      return {
+        data: rows,
+        totalCount: rows.length,
+        columns: [
+          {
+            key: dimCfg.key,
+            name: lblName || dimCfg.field,
+            displayName: dimCfg.label || lblName || 'Category',
+            type: 'varchar',
+            role: 'dimension',
+            function: 'NONE'
+          },
+          {
+            key: metCfg.key,
+            name: valName || metCfg.field,
+            displayName: metCfg.label || valName || 'Value',
+            type: 'decimal',
+            role: 'metric',
+            function: metCfg.function || 'SUM',
+            format: metCfg.format || 'default'
+          }
+        ]
+      };
+    }
+
+    // Single-Value KPI Mode
+    const metCfg = config.metrics?.[0] || {
+      key: 'metric_val',
+      table: 'custom_sql',
+      field: 'value',
+      label: 'Value',
+      function: 'NONE' as AggFunction
+    };
+    const valCol =
+      config.valueField && sqlRes.columns.some(c => c.name === config.valueField)
+        ? config.valueField
+        : sqlRes.columns.find(c => c.type === 'decimal')?.name || sqlRes.columns[0]?.name;
+    const rawVal = valCol && sqlRes.data[0] ? sqlRes.data[0][valCol] : null;
+    const numVal = rawVal !== null && rawVal !== undefined && rawVal !== '' ? Number(rawVal) : 0;
+
+    return {
+      data: [{ [metCfg.key]: Number.isNaN(numVal) ? 0 : numVal }],
+      totalCount: 1,
+      columns: [
+        {
+          key: metCfg.key,
+          name: valCol || metCfg.field,
+          displayName: metCfg.label || valCol || 'KPI Value',
+          type: 'decimal',
+          role: 'metric',
+          function: metCfg.function || 'NONE',
+          format: metCfg.format || 'default'
+        }
+      ]
+    };
   }
 
   const [visibleFields, relations] = await Promise.all([

@@ -4,6 +4,8 @@ import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../m
 import { createAuditLog } from '../services/audit.js';
 import { GlobalRole } from '@prisma/client';
 import { getReportRecords } from '../services/query.js';
+import { executeCustomSqlReport } from '../services/customSql.js';
+import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
 
 const router = Router();
 
@@ -84,46 +86,94 @@ router.get('/suggestions', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (r
 
     const suggestions: any[] = [];
     let sugId = 1;
+    const BAD_DIM_KEYWORDS = ['id', 'uuid', 'hash', 'fingerprint', 'token', 'slug', 'url', 'email', 'phone', 'mobile', 'percentage', 'lat', 'lng'];
+    const isCleanDim = (f: { name: string; type: string; semanticRole?: string; isUnique: boolean }) => {
+      const ln = f.name.toLowerCase();
+      if (f.semanticRole && f.semanticRole !== 'dimension') return false;
+      if (f.isUnique) return false;
+      if (BAD_DIM_KEYWORDS.some(kw => ln === kw || ln.endsWith(`_${kw}`) || ln.includes(kw))) return false;
+      return ['varchar', 'char', 'string', 'enum'].some(t => f.type.toLowerCase().includes(t));
+    };
 
-    for (const model of models) {
-      const pKey = model.fields.find(f => f.isPrimaryKey) || model.fields[0];
-      if (!pKey) continue;
+    // Prioritize Relational / Joined Reports first so multi-table DBs surface valuable reports upfront
+    for (const rel of relations.slice(0, 25)) {
+      const modelA = models.find(m => m.name === rel.fromTable);
+      const modelB = models.find(m => m.name === rel.toTable);
+      if (!modelA || !modelB) continue;
 
-      // 1. Suggest Detailed List Report for this table
-      const listCols = model.fields.map(f => ({
-        table: model.name,
-        field: f.name,
-        alias: f.displayName,
-        function: 'NONE'
-      }));
+      const pKeyA = modelA.fields.find(f => f.isPrimaryKey) || modelA.fields[0];
+      const nameFieldB =
+        modelB.fields.find(f => ['name', 'full_name', 'title', 'email'].some(k => f.name.toLowerCase().includes(k))) ||
+        modelB.fields[0];
+
+      if (!pKeyA || !nameFieldB) continue;
+
+      const cols = [
+        { table: modelA.name, field: pKeyA.name, alias: `${modelA.displayName} ID`, function: 'NONE' },
+        ...modelA.fields
+          .filter(f => !f.isPrimaryKey && f.name !== rel.fromColumn && f.semanticRole !== 'text')
+          .slice(0, 4)
+          .map(f => ({
+            table: modelA.name,
+            field: f.name,
+            alias: f.displayName,
+            function: 'NONE'
+          })),
+        { table: modelB.name, field: nameFieldB.name, alias: `${modelB.displayName} Info`, function: 'NONE' }
+      ];
 
       suggestions.push({
         id: `sug_${sugId++}`,
-        name: `All ${model.displayName} Details`,
-        description: `Detailed listing of all records in the ${model.displayName} table.`,
+        name: `${modelA.displayName} with ${modelB.displayName} Info`,
+        description: `Joined report linking ${modelA.displayName} with ${modelB.displayName}.`,
+        baseTable: modelA.name,
+        joins: [{ type: 'LEFT', relatedTable: modelB.name, fromColumn: rel.fromColumn, toColumn: rel.toColumn }],
+        columns: cols,
+        filters: [],
+        defaultSortColumn: `${modelA.name}.${pKeyA.name}`,
+        defaultSortOrder: 'DESC'
+      });
+    }
+
+    // Rank metric-rich tables first so large DBs showcase top revenue/activity tables before random metadata tables
+    const sortedModels = [...models].sort((a, b) => {
+      const aMetric = a.fields.filter(f => f.semanticRole === 'metric' || f.displayFormat === 'currency').length;
+      const bMetric = b.fields.filter(f => f.semanticRole === 'metric' || f.displayFormat === 'currency').length;
+      return bMetric - aMetric;
+    });
+
+    for (const model of sortedModels.slice(0, 20)) {
+      const pKey = model.fields.find(f => f.isPrimaryKey) || model.fields[0];
+      if (!pKey) continue;
+
+      // 1. Clean Detailed List Report capped to top 10 key columns (avoids 66-col overflow!)
+      const keyFields = [
+        pKey,
+        ...model.fields.filter(f => f.id !== pKey.id && f.semanticRole !== 'text').slice(0, 9)
+      ];
+      suggestions.push({
+        id: `sug_${sugId++}`,
+        name: `Recent ${model.displayName} Overview`,
+        description: `Key ${keyFields.length} fields from ${model.displayName}.`,
         baseTable: model.name,
         joins: [],
-        columns: listCols,
+        columns: keyFields.map(f => ({ table: model.name, field: f.name, alias: f.displayName, function: 'NONE' })),
         filters: [],
         defaultSortColumn: `${model.name}.${pKey.name}`,
         defaultSortOrder: 'DESC'
       });
 
-      // Find status/type/category/role fields for dimension-based aggregation
-      const dimensionFields = model.fields.filter(f => 
-        ['status', 'type', 'category', 'role', 'stage', 'genre', 'gender'].some(kw => f.name.toLowerCase().includes(kw)) ||
-        (f.isUnique === false && ['varchar', 'char', 'string'].some(t => f.type.toLowerCase().includes(t)) && !f.name.toLowerCase().includes('email') && !f.name.toLowerCase().includes('phone') && !f.name.toLowerCase().includes('address') && !f.name.toLowerCase().includes('name'))
+      const dimensionFields = model.fields.filter(isCleanDim);
+      const numericFields = model.fields.filter(
+        f =>
+          f.semanticRole === 'metric' &&
+          !f.isPrimaryKey &&
+          !f.name.toLowerCase().includes('id')
       );
 
-      // Find numeric fields (e.g. quantity, amount, price, score, age)
-      const numericFields = model.fields.filter(f => 
-        ['int', 'decimal', 'float', 'double', 'integer', 'numeric', 'real'].some(t => f.type.toLowerCase().includes(t)) &&
-        !f.isPrimaryKey && 
-        !f.name.toLowerCase().includes('id')
-      );
-
-      // 2. Suggest count summary reports by dimension columns
-      for (const dim of dimensionFields) {
+      // 2. Top clean count summary (max 1 per table)
+      if (dimensionFields[0]) {
+        const dim = dimensionFields[0];
         suggestions.push({
           id: `sug_${sugId++}`,
           name: `${model.displayName} Count by ${dim.displayName}`,
@@ -140,13 +190,14 @@ router.get('/suggestions', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (r
         });
       }
 
-      // 3. Suggest aggregation reports (SUM / AVG) for numeric fields by dimension columns
-      for (const num of numericFields) {
+      // 3. Top numeric SUM summary (max 1 per table)
+      if (numericFields[0]) {
+        const num = numericFields[0];
         const dim = dimensionFields[0] || model.fields.find(f => f.name.toLowerCase().includes('name')) || pKey;
         suggestions.push({
           id: `sug_${sugId++}`,
           name: `Total ${num.displayName} by ${dim.displayName}`,
-          description: `Total sum of ${num.displayName} grouped by ${dim.displayName}.`,
+          description: `Sum of ${num.displayName} grouped by ${dim.displayName}.`,
           baseTable: model.name,
           joins: [],
           columns: [
@@ -157,63 +208,10 @@ router.get('/suggestions', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (r
           defaultSortColumn: `${model.name}.${dim.name}`,
           defaultSortOrder: 'ASC'
         });
-
-        suggestions.push({
-          id: `sug_${sugId++}`,
-          name: `Average ${num.displayName} by ${dim.displayName}`,
-          description: `Average of ${num.displayName} grouped by ${dim.displayName}.`,
-          baseTable: model.name,
-          joins: [],
-          columns: [
-            { table: model.name, field: dim.name, alias: dim.displayName, function: 'NONE' },
-            { table: model.name, field: num.name, alias: `Average ${num.displayName}`, function: 'AVG' }
-          ],
-          filters: [],
-          defaultSortColumn: `${model.name}.${dim.name}`,
-          defaultSortOrder: 'ASC'
-        });
       }
     }
 
-    // 4. Suggest Relational / Joined Reports
-    for (const rel of relations) {
-      const modelA = models.find(m => m.name === rel.fromTable);
-      const modelB = models.find(m => m.name === rel.toTable);
-      if (!modelA || !modelB) continue;
-
-      const pKeyA = modelA.fields.find(f => f.isPrimaryKey) || modelA.fields[0];
-      const nameFieldB = modelB.fields.find(f => f.name.toLowerCase().includes('name') || f.name.toLowerCase().includes('email') || f.name.toLowerCase().includes('title')) || modelB.fields[0];
-
-      if (!pKeyA || !nameFieldB) continue;
-
-      // Projection: primary key of table A, key fields of table A, and identifying name/title of table B
-      const cols = [
-        { table: modelA.name, field: pKeyA.name, alias: `${modelA.displayName} ID`, function: 'NONE' },
-        ...modelA.fields.filter(f => !f.isPrimaryKey && f.name !== rel.fromColumn && ['varchar', 'datetime', 'int', 'decimal'].some(t => f.type.toLowerCase().includes(t))).slice(0, 3).map(f => ({
-          table: modelA.name,
-          field: f.name,
-          alias: f.displayName,
-          function: 'NONE'
-        })),
-        { table: modelB.name, field: nameFieldB.name, alias: `${modelB.displayName} Info`, function: 'NONE' }
-      ];
-
-      suggestions.push({
-        id: `sug_${sugId++}`,
-        name: `${modelA.displayName} with ${modelB.displayName} Info`,
-        description: `Detailed view of ${modelA.displayName} records joined with related ${modelB.displayName} details.`,
-        baseTable: modelA.name,
-        joins: [
-          { type: 'LEFT', relatedTable: modelB.name, fromColumn: rel.fromColumn, toColumn: rel.toColumn }
-        ],
-        columns: cols,
-        filters: [],
-        defaultSortColumn: `${modelA.name}.${pKeyA.name}`,
-        defaultSortOrder: 'DESC'
-      });
-    }
-
-    return res.json(suggestions);
+    return res.json(suggestions.slice(0, 40));
   } catch (error) {
     console.error('Fetch suggestions error:', error);
     return res.status(500).json({ error: 'Internal server error' });
@@ -261,26 +259,55 @@ router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
   }
 });
 
-// POST /api/reports - Create report configuration (SUPER_ADMIN only)
-router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
-  const { dashboardId, name, description, baseTable, columnsJson, joinsJson, filtersJson, defaultSortColumn, defaultSortOrder } = req.body;
-
-  if (!dashboardId || !name || !baseTable) {
-    return res.status(400).json({ error: 'dashboardId, name, and baseTable are required' });
+// POST /api/reports/sql-preview - Execute a safe read-only SELECT query preview (SUPER_ADMIN only)
+router.post('/sql-preview', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { dashboardId, sql, page, limit, search, sortBy, sortOrder } = req.body;
+  if (!dashboardId || !sql) {
+    return res.status(400).json({ error: 'dashboardId and sql are required' });
   }
 
   try {
+    const result = await executeCustomSqlReport(dashboardId, sql, {
+      page: page ? Number(page) : 1,
+      limit: limit ? Number(limit) : 25,
+      search: typeof search === 'string' ? search : undefined,
+      sortBy: typeof sortBy === 'string' ? sortBy : undefined,
+      sortOrder: sortOrder === 'DESC' ? 'DESC' : 'ASC'
+    });
+    return res.json(result);
+  } catch (error: any) {
+    return res.status(400).json({ error: error.message || 'Custom SQL query failed' });
+  }
+});
+
+// POST /api/reports - Create report configuration (SUPER_ADMIN only)
+router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { dashboardId, name, description, baseTable, customSql, columnsJson, joinsJson, filtersJson, defaultSortColumn, defaultSortOrder } = req.body;
+
+  if (!dashboardId || !name || (!baseTable && !customSql)) {
+    return res.status(400).json({ error: 'dashboardId, name, and either baseTable or customSql are required' });
+  }
+
+  try {
+    let validatedSql: string | null = null;
+    if (customSql && typeof customSql === 'string' && customSql.trim()) {
+      validatedSql = assertSafeReadOnlySelectSql(customSql);
+    }
+
     const dashboard = await prisma.dashboard.findUnique({ where: { id: dashboardId } });
     if (!dashboard) {
       return res.status(404).json({ error: 'Dashboard not found' });
     }
+
+    const effectiveBaseTable = validatedSql ? (baseTable || 'custom_sql') : baseTable;
 
     const report = await prisma.report.create({
       data: {
         dashboardId,
         name,
         description,
-        baseTable,
+        baseTable: effectiveBaseTable,
+        customSql: validatedSql,
         columnsJson: typeof columnsJson === 'string' ? columnsJson : JSON.stringify(columnsJson || []),
         joinsJson: typeof joinsJson === 'string' ? joinsJson : JSON.stringify(joinsJson || []),
         filtersJson: typeof filtersJson === 'string' ? filtersJson : JSON.stringify(filtersJson || []),
@@ -292,26 +319,35 @@ router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Authen
     await createAuditLog(
       req.user!.id,
       'CREATE_REPORT',
-      `Super admin created report config: ${name} (Base Table: ${baseTable})`,
+      `Super admin created report config: ${name} (${validatedSql ? 'Custom SELECT SQL' : `Base Table: ${effectiveBaseTable}`})`,
       req.ip
     );
 
     return res.status(201).json(report);
-  } catch (error) {
+  } catch (error: any) {
     console.error('Create report error:', error);
-    return res.status(500).json({ error: 'Internal server error' });
+    return res.status(error.message?.includes('Only') || error.message?.includes('Unsafe') ? 400 : 500).json({
+      error: error.message || 'Internal server error'
+    });
   }
 });
 
 // PUT /api/reports/:id - Update report configuration (SUPER_ADMIN only)
 router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
-  const { name, description, baseTable, columnsJson, joinsJson, filtersJson, defaultSortColumn, defaultSortOrder } = req.body;
+  const { name, description, baseTable, customSql, columnsJson, joinsJson, filtersJson, defaultSortColumn, defaultSortOrder } = req.body;
 
   try {
     const report = await prisma.report.findUnique({ where: { id } });
     if (!report) {
       return res.status(404).json({ error: 'Report not found' });
+    }
+
+    let nextSql = report.customSql;
+    if (customSql !== undefined) {
+      nextSql = customSql && typeof customSql === 'string' && customSql.trim()
+        ? assertSafeReadOnlySelectSql(customSql)
+        : null;
     }
 
     const updatedReport = await prisma.report.update({
@@ -320,6 +356,7 @@ router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Auth
         name: name !== undefined ? name : report.name,
         description: description !== undefined ? description : report.description,
         baseTable: baseTable !== undefined ? baseTable : report.baseTable,
+        customSql: nextSql,
         columnsJson: columnsJson !== undefined ? (typeof columnsJson === 'string' ? columnsJson : JSON.stringify(columnsJson)) : report.columnsJson,
         joinsJson: joinsJson !== undefined ? (typeof joinsJson === 'string' ? joinsJson : JSON.stringify(joinsJson)) : report.joinsJson,
         filtersJson: filtersJson !== undefined ? (typeof filtersJson === 'string' ? filtersJson : JSON.stringify(filtersJson)) : report.filtersJson,
@@ -394,13 +431,17 @@ router.get('/:id/query', async (req: AuthenticatedRequest, res: Response): Promi
       }
     }
 
-    const results = await getReportRecords(report, {
+    const queryOpts = {
       page: page ? parseInt(page as string) : undefined,
       limit: limit ? parseInt(limit as string) : undefined,
       search: search as string,
       sortBy: sortBy as string,
       sortOrder: sortOrder as 'ASC' | 'DESC'
-    });
+    };
+
+    const results = report.customSql
+      ? await executeCustomSqlReport(report.dashboardId, report.customSql, queryOpts)
+      : await getReportRecords(report, queryOpts);
 
     return res.json(results);
   } catch (error: any) {
@@ -439,13 +480,17 @@ router.get('/:id/export', async (req: AuthenticatedRequest, res: Response): Prom
     }
 
     // Fetch up to 50000 records for CSV export
-    const results = await getReportRecords(report, {
+    const exportOpts = {
       page: 1,
       limit: 50000,
       search: search as string,
       sortBy: sortBy as string,
       sortOrder: sortOrder as 'ASC' | 'DESC'
-    });
+    };
+
+    const results = report.customSql
+      ? await executeCustomSqlReport(report.dashboardId, report.customSql, exportOpts)
+      : await getReportRecords(report, exportOpts);
 
     const { data, columns } = results;
 

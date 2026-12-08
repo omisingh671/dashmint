@@ -1,7 +1,8 @@
 'use client';
 
-import React from 'react';
-import { Eye } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Eye, Search } from 'lucide-react';
+import TableCellValue from '@/components/TableCellValue';
 import { formatDisplayName } from '@/lib/utils';
 import { AdminUserSummary, getApiErrorMessage } from '@/lib/types';
 import { ReportRecord, ReportSuggestionItem } from './reportPresetMapper';
@@ -201,9 +202,13 @@ export function ReportPreviewModal({
                   {previewData.data?.map((row, rIdx) => (
                     <tr key={rIdx} className="hover:bg-slate-50/50 transition-colors">
                       {previewData.columns?.map((col) => (
-                        <td key={col.name} className="py-2.5 px-4 font-mono text-[11px] max-w-sm truncate whitespace-nowrap">
+                        <td key={col.name} className="py-2.5 px-4 font-mono text-[11px] whitespace-nowrap">
                           {row[col.name] !== null && row[col.name] !== undefined ? (
-                            String(row[col.name])
+                            <TableCellValue
+                              value={String(row[col.name])}
+                              columnLabel={formatDisplayName(col.displayName)}
+                              maxLength={38}
+                            />
                           ) : (
                             <span className="text-slate-400 italic font-sans text-[10px]">NULL</span>
                           )}
@@ -258,16 +263,37 @@ export function ReportSuggestionsModal({
   onApply,
   onClose
 }: ReportSuggestionsModalProps) {
+  const [search, setSearch] = useState('');
+  const [kindFilter, setKindFilter] = useState<'all' | 'joined' | 'agg' | 'list'>('all');
+
+  const filteredSuggestions = useMemo(() => {
+    const list = suggestions || [];
+    const q = search.trim().toLowerCase();
+    return list.filter((sug) => {
+      const isJoined = sug.joins.length > 0;
+      const isAgg = sug.columns.some(c => c.function && c.function !== 'NONE');
+      if (kindFilter === 'joined' && !isJoined) return false;
+      if (kindFilter === 'agg' && (isJoined || !isAgg)) return false;
+      if (kindFilter === 'list' && (isJoined || isAgg)) return false;
+      if (!q) return true;
+      return (
+        sug.name.toLowerCase().includes(q) ||
+        sug.baseTable.toLowerCase().includes(q) ||
+        sug.description.toLowerCase().includes(q)
+      );
+    });
+  }, [suggestions, search, kindFilter]);
+
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-      <div className="bg-white border border-card-border rounded-2xl w-full max-w-4xl shadow-2xl p-6.5 space-y-5 flex flex-col max-h-[85vh]">
+      <div className="bg-white border border-card-border rounded-2xl w-full max-w-4xl shadow-2xl p-6.5 space-y-4 flex flex-col max-h-[85vh]">
         <div className="flex items-center justify-between border-b border-card-border pb-4">
           <div>
             <h3 className="text-base font-bold text-text-main">Auto-Suggested Reports</h3>
             <p className="text-xs text-text-muted mt-1">
-              Dashmint analyzed your active schema relationships and numeric columns to suggest optimized report layouts.
+              Curated joined, summary, and overview reports ranked across your tables.
             </p>
           </div>
           <button
@@ -279,19 +305,55 @@ export function ReportSuggestionsModal({
           </button>
         </div>
 
+        {!isLoading && suggestions && suggestions.length > 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="relative flex-1">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search by table or report name..."
+                className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-card-border text-xs bg-white"
+              />
+            </div>
+            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-xl border border-card-border shrink-0">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'joined', label: 'Joined' },
+                  { id: 'agg', label: 'Summary' },
+                  { id: 'list', label: 'List' }
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setKindFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                    kindFilter === tab.id ? 'bg-white text-indigo-600 shadow-xs' : 'text-text-muted hover:text-text-main'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="flex-1 overflow-y-auto min-h-[250px] pr-2">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-16 gap-3 text-text-muted">
               <div className="h-7 w-7 animate-spin rounded-full border-3 border-indigo-500 border-t-transparent" />
               <span className="text-xs font-bold tracking-wide">Analyzing tables and generating blueprints...</span>
             </div>
-          ) : !suggestions || suggestions.length === 0 ? (
+          ) : filteredSuggestions.length === 0 ? (
             <div className="text-center py-16 text-xs text-text-muted font-medium">
-              No report suggestions could be generated for this schema. Add relations or tables first.
+              No report suggestions match your search/filter.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {suggestions.map((sug) => {
+              {filteredSuggestions.map((sug) => {
                 const isJoined = sug.joins.length > 0;
                 const isAgg = sug.columns.some(c => c.function && c.function !== 'NONE');
                 const typeBadgeColor = isJoined

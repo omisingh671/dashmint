@@ -1,0 +1,424 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Database,
+  Loader2,
+  Pin,
+  Play,
+  Save,
+  ShieldCheck,
+  Table as TableIcon
+} from 'lucide-react';
+import api from '@/lib/api';
+import { SchemaModelMeta, getApiErrorMessage } from '@/lib/types';
+import TableCellValue from '@/components/TableCellValue';
+import { PinSourceSql } from './PinToDashboardModal';
+
+interface SqlPreviewResult {
+  columns: Array<{ name: string; displayName: string; type: string }>;
+  data: Record<string, unknown>[];
+  totalCount: number;
+}
+
+interface CustomSqlStudioProps {
+  dashboardId: string;
+  models: SchemaModelMeta[];
+  editingReportId?: string;
+  initialName?: string;
+  initialDescription?: string;
+  initialSql?: string;
+  onSaved: (message: string) => void;
+  onRequestPin: (source: PinSourceSql) => void;
+  onCancel: () => void;
+}
+
+export default function CustomSqlStudio({
+  dashboardId,
+  models,
+  editingReportId,
+  initialName = '',
+  initialDescription = '',
+  initialSql = '',
+  onSaved,
+  onRequestPin,
+  onCancel
+}: CustomSqlStudioProps) {
+  const visibleModels = useMemo(() => models.filter(m => m.isVisible), [models]);
+  const defaultModel = visibleModels[0];
+
+  const [name, setName] = useState(initialName);
+  const [description, setDescription] = useState(initialDescription);
+  const [sql, setSql] = useState(
+    initialSql ||
+      (defaultModel ? `SELECT * FROM \`${defaultModel.name}\` LIMIT 25` : 'SELECT 1 AS value')
+  );
+  const [showSchemaRef, setShowSchemaRef] = useState(false);
+  const [tableSearch, setTableSearch] = useState('');
+  const [previewResult, setPreviewResult] = useState<SqlPreviewResult | null>(null);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const starterSnippets = useMemo(() => {
+    if (!defaultModel) return [];
+    const dimCol = defaultModel.fields.find(
+      f => f.isVisible && f.semanticRole === 'dimension' && !f.isPrimaryKey
+    );
+    const numCol = defaultModel.fields.find(
+      f => f.isVisible && f.semanticRole === 'metric' && !f.isPrimaryKey
+    );
+    const list: Array<{ label: string; sql: string; suggestedName: string }> = [
+      {
+        label: `KPI: Total ${defaultModel.displayName}`,
+        sql: `SELECT COUNT(*) AS total_count FROM \`${defaultModel.name}\``,
+        suggestedName: `Total ${defaultModel.displayName}`
+      },
+      {
+        label: `Recent 25 ${defaultModel.displayName}`,
+        sql: `SELECT * FROM \`${defaultModel.name}\` LIMIT 25`,
+        suggestedName: `Recent ${defaultModel.displayName}`
+      }
+    ];
+    if (numCol) {
+      list.push({
+        label: `KPI: Sum of ${numCol.displayName}`,
+        sql: `SELECT ROUND(COALESCE(SUM(\`${numCol.name}\`), 0), 2) AS total_value FROM \`${defaultModel.name}\``,
+        suggestedName: `Total ${numCol.displayName}`
+      });
+    } else if (dimCol) {
+      list.push({
+        label: `Count by ${dimCol.displayName}`,
+        sql: `SELECT \`${dimCol.name}\` AS category, COUNT(*) AS record_count\nFROM \`${defaultModel.name}\`\nGROUP BY \`${dimCol.name}\`\nORDER BY record_count DESC`,
+        suggestedName: `${defaultModel.displayName} by ${dimCol.displayName}`
+      });
+    }
+    return list;
+  }, [defaultModel]);
+
+  const filteredModels = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    if (!q) return visibleModels.slice(0, 20);
+    return visibleModels
+      .filter(
+        m =>
+          m.name.toLowerCase().includes(q) ||
+          m.displayName.toLowerCase().includes(q) ||
+          m.fields.some(f => f.name.toLowerCase().includes(q))
+      )
+      .slice(0, 20);
+  }, [visibleModels, tableSearch]);
+
+  const runPreviewMutation = useMutation({
+    mutationFn: () =>
+      api
+        .post<SqlPreviewResult>('/reports/sql-preview', { dashboardId, sql, limit: 20 })
+        .then(r => r.data),
+    onSuccess: (res) => {
+      setErrorMsg('');
+      setPreviewResult(res);
+    },
+    onError: (err: unknown) => {
+      setPreviewResult(null);
+      setErrorMsg(getApiErrorMessage(err, 'Query could not be executed'));
+    }
+  });
+
+  const saveReportMutation = useMutation({
+    mutationFn: () => {
+      const cleanName = name.trim() || 'Custom SQL Report';
+      const colsJson = (previewResult?.columns || []).map(c => ({
+        table: 'custom_sql',
+        field: c.name,
+        alias: c.displayName,
+        function: 'NONE'
+      }));
+      const payload = {
+        dashboardId,
+        name: cleanName,
+        description: description.trim() || 'Custom read-only SQL report',
+        baseTable: 'custom_sql',
+        customSql: sql,
+        columnsJson: JSON.stringify(colsJson),
+        joinsJson: '[]',
+        filtersJson: '[]'
+      };
+      if (editingReportId) {
+        return api.put(`/reports/${editingReportId}`, payload);
+      }
+      return api.post('/reports', payload);
+    },
+    onSuccess: () => {
+      setErrorMsg('');
+      onSaved(editingReportId ? 'Updated custom SQL report' : 'Saved custom SQL report');
+    },
+    onError: (err: unknown) => {
+      setErrorMsg(getApiErrorMessage(err, 'Failed to save custom SQL report'));
+    }
+  });
+
+  const handlePinClick = async () => {
+    setErrorMsg('');
+    try {
+      // Ensure we run preview once first if user hasn't tested yet so column metadata is exact
+      let result = previewResult;
+      if (!result) {
+        result = await runPreviewMutation.mutateAsync();
+      }
+      onRequestPin({
+        kind: 'sql',
+        title: name.trim() || 'Custom Metric',
+        sql,
+        columns: result.columns
+      });
+    } catch {
+      // runPreviewMutation handles displaying errorMsg
+    }
+  };
+
+  return (
+    <div className="bg-white border border-card-border rounded-2xl p-5 sm:p-6.5 shadow-sm space-y-5">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-card-border pb-4">
+        <div>
+          <h3 className="text-base font-black text-text-main flex items-center gap-2">
+            <Database className="h-4 w-4 text-indigo-600" />
+            {editingReportId ? 'Edit Custom SQL Report' : 'Smart SQL Query Studio'}
+          </h3>
+          <p className="text-xs text-text-muted mt-0.5">
+            Write a read-only <span className="font-mono font-semibold">SELECT</span> query to preview data, save as a report, or pin a KPI card directly to your Overview page.
+          </p>
+        </div>
+
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 shrink-0 self-start">
+          <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+          SELECT-Only Read Lock
+        </span>
+      </div>
+
+      {/* Step 1: Name & Optional Schema Helper Toggle */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label className="block text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
+            Report / KPI Name *
+          </label>
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Monthly Completed Revenue"
+            className="w-full rounded-xl border border-card-border px-3.5 py-2 text-sm text-text-main bg-white"
+          />
+        </div>
+        <div>
+          <label className="block text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
+            Short Note (Optional)
+          </label>
+          <input
+            type="text"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="What metric or report does this answer?"
+            className="w-full rounded-xl border border-card-border px-3.5 py-2 text-sm text-text-main bg-white"
+          />
+        </div>
+      </div>
+
+      {/* Step 2: SQL Editor + Starter Chips + Collapsible Schema Helper */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+              Starter Queries:
+            </span>
+            {starterSnippets.map((snip) => (
+              <button
+                key={snip.label}
+                type="button"
+                onClick={() => {
+                  setSql(snip.sql);
+                  if (!name.trim()) setName(snip.suggestedName);
+                  setPreviewResult(null);
+                  setErrorMsg('');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 border border-card-border hover:border-indigo-200 text-[11px] font-semibold text-text-muted hover:text-indigo-700 cursor-pointer transition-colors"
+              >
+                {snip.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowSchemaRef(prev => !prev)}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white hover:bg-slate-50 border border-card-border text-[11px] font-bold text-text-main cursor-pointer"
+          >
+            <TableIcon className="h-3.5 w-3.5 text-indigo-600" />
+            {showSchemaRef ? 'Hide Tables' : `Browse Tables (${visibleModels.length})`}
+          </button>
+        </div>
+
+        {showSchemaRef && (
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-card-border space-y-2.5">
+            <input
+              type="text"
+              value={tableSearch}
+              onChange={(e) => setTableSearch(e.target.value)}
+              placeholder="Filter tables or columns by name (click any table/column to insert)..."
+              className="w-full rounded-lg border border-card-border bg-white px-3 py-1.5 text-xs"
+            />
+            <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {filteredModels.map(m => (
+                <div key={m.id} className="bg-white border border-card-border rounded-lg p-2 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => setSql(prev => `${prev}${prev.endsWith(' ') || !prev ? '' : ' '}\`${m.name}\``)}
+                    className="font-mono text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer text-left block truncate w-full"
+                    title={`Insert table ${m.name}`}
+                  >
+                    {m.name}
+                  </button>
+                  <div className="flex flex-wrap gap-1">
+                    {m.fields.filter(f => f.isVisible).slice(0, 6).map(f => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setSql(prev => `${prev}${prev.endsWith(' ') || !prev ? '' : ' '}\`${f.name}\``)}
+                        className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 hover:bg-indigo-50 text-slate-700 cursor-pointer"
+                      >
+                        {f.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <textarea
+          value={sql}
+          onChange={(e) => setSql(e.target.value)}
+          rows={5}
+          spellCheck={false}
+          placeholder="SELECT COUNT(*) AS total_orders FROM orders WHERE status = 'DELIVERED'"
+          className="w-full rounded-xl border border-card-border bg-slate-950 text-emerald-300 font-mono text-xs sm:text-sm p-4 leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+        />
+      </div>
+
+      {/* Inline error */}
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+          <AlertCircle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+          <span className="font-medium">{errorMsg}</span>
+        </div>
+      )}
+
+      {/* Action Buttons */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <button
+          type="button"
+          disabled={runPreviewMutation.isPending || !sql.trim()}
+          onClick={() => runPreviewMutation.mutate()}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+        >
+          {runPreviewMutation.isPending ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Running SELECT...
+            </>
+          ) : (
+            <>
+              <Play className="h-3.5 w-3.5 text-emerald-400" />
+              Run Preview
+            </>
+          )}
+        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="px-3.5 py-2 rounded-xl bg-white border border-card-border text-xs font-bold text-text-muted hover:text-text-main cursor-pointer"
+          >
+            Cancel
+          </button>
+
+          <button
+            type="button"
+            disabled={saveReportMutation.isPending || !name.trim() || !sql.trim()}
+            onClick={() => saveReportMutation.mutate()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {saveReportMutation.isPending ? 'Saving...' : editingReportId ? 'Update Report' : 'Save as Report'}
+          </button>
+
+          <button
+            type="button"
+            disabled={runPreviewMutation.isPending || !sql.trim()}
+            onClick={handlePinClick}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-50"
+          >
+            <Pin className="h-3.5 w-3.5" />
+            Pin as KPI / Chart
+          </button>
+        </div>
+      </div>
+
+      {/* Live Preview Table */}
+      {previewResult && (
+        <div className="border border-card-border rounded-2xl overflow-hidden bg-slate-50/40">
+          <div className="px-4 py-2.5 bg-emerald-50/70 border-b border-emerald-200 flex items-center justify-between text-xs">
+            <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              Query Result Preview
+            </span>
+            <span className="text-[11px] font-semibold text-emerald-800">
+              Showing {previewResult.data.length} of {previewResult.totalCount} row(s)
+            </span>
+          </div>
+
+          {previewResult.data.length === 0 ? (
+            <div className="p-8 text-center text-xs text-text-muted">
+              Query succeeded cleanly and returned 0 rows.
+            </div>
+          ) : (
+            <div className="overflow-x-auto max-h-72">
+              <table className="min-w-full divide-y divide-card-border text-xs bg-white">
+                <thead className="bg-slate-50">
+                  <tr>
+                    {previewResult.columns.map(col => (
+                      <th
+                        key={col.name}
+                        className="px-4 py-2.5 text-left text-[10px] font-extrabold uppercase tracking-wider text-text-muted whitespace-nowrap"
+                      >
+                        {col.displayName}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-card-border">
+                  {previewResult.data.map((row, idx) => (
+                    <tr key={idx} className="hover:bg-slate-50">
+                      {previewResult.columns.map(col => (
+                        <td key={col.name} className="px-4 py-2.5 whitespace-nowrap text-text-main font-medium">
+                          <TableCellValue
+                            value={row[col.name] == null ? '-' : String(row[col.name])}
+                            columnLabel={col.displayName}
+                            maxLength={40}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
