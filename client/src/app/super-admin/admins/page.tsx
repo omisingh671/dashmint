@@ -367,14 +367,16 @@ export default function AdminsManagement() {
                     } catch (e) {}
 
                     return (
-                      <div key={asm.id} className="p-4 flex items-center justify-between text-sm">
-                        <div className="flex items-center gap-2.5">
-                          <Database className="h-4 w-4 text-indigo-600" />
-                          <span className="font-bold text-text-main">{asm.dashboard.name}</span>
-                          <span className="text-[10px] text-text-muted font-mono flex gap-1.5 ml-1">
-                            {perms.read && <span className="bg-white px-2 py-0.5 rounded-md text-emerald-700 border border-emerald-200 font-bold">Read</span>}
-                            {perms.export && <span className="bg-white px-2 py-0.5 rounded-md text-indigo-600 border border-indigo-200 font-bold">Export</span>}
-                          </span>
+                      <div key={asm.id} className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          <Database className="h-4 w-4 text-indigo-600 shrink-0 mt-0.5" />
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <span className="block font-bold text-text-main leading-snug wrap-break-word">{asm.dashboard.name}</span>
+                            <div className="text-[10px] text-text-muted font-mono flex flex-wrap gap-1.5">
+                              {perms.read && <span className="bg-white px-2 py-0.5 rounded-md text-emerald-700 border border-emerald-200 font-bold">Read</span>}
+                              {perms.export && <span className="bg-white px-2 py-0.5 rounded-md text-indigo-600 border border-indigo-200 font-bold">Export</span>}
+                            </div>
+                          </div>
                         </div>
                         <button
                           onClick={() => {
@@ -390,7 +392,7 @@ export default function AdminsManagement() {
                               }
                             });
                           }}
-                          className="text-xs font-bold text-rose-600 hover:text-rose-700 px-2.5 py-1.5 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                          className="shrink-0 whitespace-nowrap self-end sm:self-center text-xs font-bold text-rose-600 hover:text-rose-700 px-2.5 py-1.5 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                         >
                           Revoke Access
                         </button>

@@ -95,7 +95,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       {/* Main viewport */}
       <div className="flex-1 flex min-h-0 min-w-0 relative">
         <div className="absolute top-[-10%] left-[5%] w-100 h-100 rounded-full bg-indigo-500/5 blur-[120px] pointer-events-none"></div>
-        <div className="flex-1 flex min-h-0 min-w-0 relative z-10">
+        <div className="flex-1 flex min-h-0 min-w-0">
           {children}
         </div>
       </div>

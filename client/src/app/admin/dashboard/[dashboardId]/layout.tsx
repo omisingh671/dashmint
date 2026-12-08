@@ -228,15 +228,17 @@ export default function DashboardPortalLayout({ children }: { children: React.Re
             className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
             onClick={() => setMobileDrawerOpen(false)}
           />
-          <aside className="relative z-10 w-72 max-w-[82vw] bg-sidebar-bg border-r border-sidebar-border flex flex-col p-6 overflow-y-auto h-full shadow-2xl">
-            <button
-              type="button"
-              onClick={() => setMobileDrawerOpen(false)}
-              aria-label="Close portal menu"
-              className="absolute top-4 right-4 p-2 rounded-xl text-text-muted hover:text-text-main hover:bg-slate-200/60 cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
+          <aside className="relative z-10 w-72 max-w-[82vw] bg-sidebar-bg border-r border-sidebar-border flex flex-col p-5 overflow-y-auto h-full shadow-2xl">
+            <div className="flex items-center justify-end mb-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                aria-label="Close portal menu"
+                className="p-2 rounded-xl text-text-muted hover:text-text-main hover:bg-slate-200/60 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
             {renderSidebarContent(() => setMobileDrawerOpen(false))}
           </aside>
         </div>
