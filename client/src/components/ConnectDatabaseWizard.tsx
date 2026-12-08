@@ -67,7 +67,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
   const [database, setDatabase] = useState('');
   const [sslEnabled, setSslEnabled] = useState(false);
 
-  const [testInfo, setTestInfo] = useState<{ version: string; tableCount: number } | null>(null);
+  const [testInfo, setTestInfo] = useState<{ version: string; tableCount: number; isReadOnlyUser?: boolean } | null>(null);
   const [error, setError] = useState('');
 
   const [createdDataSource, setCreatedDataSource] = useState<DataSourceSummary | null>(null);
@@ -119,8 +119,12 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
         database,
         sslEnabled
       }),
-    onSuccess: (res) => {
-      setTestInfo({ version: res.data.version, tableCount: res.data.tableCount });
+      onSuccess: (res) => {
+      setTestInfo({
+        version: res.data.version,
+        tableCount: res.data.tableCount,
+        isReadOnlyUser: res.data.isReadOnlyUser
+      });
       setError('');
     },
     onError: (err: unknown) => {
@@ -456,9 +460,26 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
               </div>
 
               {testInfo && (
-                <div className="sm:col-span-2 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl p-3.5 text-xs font-bold flex items-center gap-2">
-                  <Check className="h-4 w-4 text-emerald-600 shrink-0" />
-                  Connection verified! MySQL {testInfo.version} · {testInfo.tableCount} base tables found.
+                <div className="sm:col-span-2 space-y-2">
+                  <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl p-3.5 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+                      Connection verified! MySQL {testInfo.version} · {testInfo.tableCount} base tables found.
+                    </span>
+                    <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      Session Read-Only Locked
+                    </span>
+                  </div>
+                  {testInfo.isReadOnlyUser === false && (
+                    <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-[11px] font-medium flex items-start gap-2">
+                      <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        This MySQL account has write privileges. Dashmint locks all sessions to{' '}
+                        <span className="font-mono font-bold">READ ONLY</span>, and for production client DBs we recommend connecting with a{' '}
+                        <span className="font-mono font-bold">SELECT</span>-only MySQL user.
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
             </form>

@@ -1,6 +1,7 @@
 import mysql from 'mysql2/promise';
 import prisma from '../lib/prisma.js';
 import { decrypt } from '../lib/crypto.js';
+import { createReadOnlyCustomerConnection } from '../lib/customerMysql.js';
 
 export interface RelationSuggestion {
   fromTable: string;
@@ -191,14 +192,14 @@ export async function discoverDataSourceRelations(dataSourceId: string): Promise
   const sampledValuesCache = new Map<string, any[]>(); // "table.col" -> distinct sample values
 
   try {
-    connection = await mysql.createConnection({
+    connection = await createReadOnlyCustomerConnection({
       host: dataSource.host,
       port: dataSource.port,
       user: dataSource.username,
       password: decrypt(dataSource.password),
       database: dataSource.database,
       connectTimeout: 6000,
-      ssl: dataSource.sslEnabled ? {} : undefined
+      sslEnabled: dataSource.sslEnabled
     });
     mode = 'live-sampled';
 

@@ -1,6 +1,6 @@
-import mysql from 'mysql2/promise';
 import prisma from '../lib/prisma.js';
 import { decrypt } from '../lib/crypto.js';
+import { createReadOnlyCustomerConnection } from '../lib/customerMysql.js';
 
 export type SemanticRole = 'id' | 'date' | 'metric' | 'dimension' | 'text';
 export type DisplayFormat = 'default' | 'number' | 'currency' | 'percent' | 'date';
@@ -164,17 +164,20 @@ export interface ConnectionInput {
 /**
  * Tests live connectivity to a MySQL database without persisting anything.
  */
-export async function testMySQLConnection(connInfo: ConnectionInput, isEncrypted = false): Promise<{ version: string; tableCount: number }> {
+export async function testMySQLConnection(
+  connInfo: ConnectionInput,
+  isEncrypted = false
+): Promise<{ version: string; tableCount: number; isReadOnlyUser: boolean }> {
   let connection;
   try {
-    connection = await mysql.createConnection({
+    connection = await createReadOnlyCustomerConnection({
       host: connInfo.host,
       port: typeof connInfo.port === 'string' ? parseInt(connInfo.port, 10) : connInfo.port,
       user: connInfo.username,
       password: isEncrypted ? decrypt(connInfo.password) : connInfo.password,
       database: connInfo.database,
       connectTimeout: 8000,
-      ssl: connInfo.sslEnabled ? {} : undefined
+      sslEnabled: connInfo.sslEnabled
     });
 
     const [[versionRow]]: any = await connection.query('SELECT VERSION() AS version');
@@ -183,9 +186,24 @@ export async function testMySQLConnection(connInfo: ConnectionInput, isEncrypted
       [connInfo.database]
     );
 
+    let isReadOnlyUser = true;
+    try {
+      const [grantRows] = await connection.query('SHOW GRANTS FOR CURRENT_USER()');
+      const grantsText = (grantRows as Record<string, unknown>[])
+        .map(row => Object.values(row).join(' '))
+        .join('\n');
+      if (/\b(ALL PRIVILEGES|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|TRUNCATE|SUPER)\b/i.test(grantsText)) {
+        isReadOnlyUser = false;
+      }
+    } catch {
+      // Restricted accounts may not expose grant lines; leave optimistic default
+      isReadOnlyUser = true;
+    }
+
     return {
       version: versionRow?.version || 'MySQL',
-      tableCount: Number(countRow?.tableCount || 0)
+      tableCount: Number(countRow?.tableCount || 0),
+      isReadOnlyUser
     };
   } finally {
     if (connection) {
@@ -200,13 +218,13 @@ export async function testMySQLConnection(connInfo: ConnectionInput, isEncrypted
 export async function introspectMySQLConnection(connInfo: any): Promise<ParsedModel[]> {
   let connection;
   try {
-    connection = await mysql.createConnection({
+    connection = await createReadOnlyCustomerConnection({
       host: connInfo.host,
       port: parseInt(connInfo.port, 10),
       user: connInfo.username,
       password: decrypt(connInfo.password),
       database: connInfo.database,
-      ssl: connInfo.sslEnabled ? {} : undefined
+      sslEnabled: connInfo.sslEnabled
     });
 
     const [tablesResult] = await connection.query(
@@ -415,13 +433,13 @@ export async function syncDataSourceSchema(dataSourceId: string, parsedModels: P
 export async function syncMySQLRelations(dataSourceId: string, connInfo: any) {
   let connection;
   try {
-    connection = await mysql.createConnection({
+    connection = await createReadOnlyCustomerConnection({
       host: connInfo.host,
       port: parseInt(connInfo.port, 10),
       user: connInfo.username,
       password: decrypt(connInfo.password),
       database: connInfo.database,
-      ssl: connInfo.sslEnabled ? {} : undefined
+      sslEnabled: connInfo.sslEnabled
     });
 
     const [relationsResult] = await connection.query(

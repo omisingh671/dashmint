@@ -1,6 +1,7 @@
 import mysql from 'mysql2/promise';
 import prisma from '../lib/prisma.js';
 import { decrypt } from '../lib/crypto.js';
+import { createReadOnlyCustomerPool } from '../lib/customerMysql.js';
 
 
 interface QueryParams {
@@ -27,16 +28,13 @@ class ConnectionPoolManager {
       throw new Error(`No data source configured for ID ${dataSourceId}`);
     }
 
-    const pool = mysql.createPool({
+    const pool = createReadOnlyCustomerPool({
       host: connInfo.host,
       port: connInfo.port,
       user: connInfo.username,
       password: decrypt(connInfo.password),
       database: connInfo.database,
-      waitForConnections: true,
-      connectionLimit: 10,
-      queueLimit: 0,
-      ssl: connInfo.sslEnabled ? {} : undefined
+      sslEnabled: connInfo.sslEnabled
     });
 
     this.pools.set(dataSourceId, pool);
