@@ -37,3 +37,14 @@ Run the [accuracy and lifecycle fixtures](qa/README.md) with disposable MySQL. F
 In Chrome, the assigned report showed **Report unavailable** while the source column was renamed. After the column was restored and the source rescanned, **Retry Query** returned **20.00** in the same report-only session.
 
 The new checks cover missing tables and fields. Same-name type changes, changing connection details in place, and impact analysis for custom SQL during schema refresh remain open. A replacement SQL probe establishes that the query can prepare on the candidate. Business equivalence across different sources still requires reconciliation. The saved-widget authorization and currency decisions remain open.
+
+## Connection wizard recovery
+
+8 December 2026. DM-10 is fixed for the connection wizard used by the super-admin hub and Data Sources.
+
+- Connect & Auto-Scan reads MySQL’s schema and declared foreign keys before saving. The source, metadata and declared relations are written in one platform transaction. Additional relationship discovery runs after that save. If discovery fails, the wizard retains the usable connection and tells the user the suggestions are unavailable.
+- Wrong credentials, an empty source, a timeout, and cancellation during preflight leave no source entry. The form retains the connection details on failure so the user can correct the password and retry. If the platform transaction has committed by the time the user closes the wizard, Data Sources contains the completed connection.
+- The wizard identifies a matching source by host, port, database, MySQL username and TLS setting. Concurrent wizard submissions for the same identity publish one source. The wizard offers explicit reuse of a scanned source or directs an incomplete source to its settings. The existing standalone source-creation and credential-editing APIs retain their existing workflows.
+- In Chrome, the super admin corrected a bad password without re-entering the other details. The wizard scanned two tables, showed one saved foreign key, then offered the saved source after a repeat submission. Reusing it and launching a dashboard showed two orders and ₹200, matching the fixture.
+
+The [connection suite](qa/connections.mjs) exercises the bad-password retry, empty schema, stalled handshake, abort during preflight, concurrent submits, incomplete legacy source, and a live dashboard query. It uses disposable databases and cleans up the fixture grants and records.

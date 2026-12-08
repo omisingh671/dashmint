@@ -34,8 +34,13 @@ export async function createReadOnlyCustomerConnection(
     ssl: cfg.sslEnabled ? { rejectUnauthorized: true, verifyIdentity: true } : undefined
   });
 
-  await connection.query('SET SESSION TRANSACTION READ ONLY');
-  return connection;
+  try {
+    await connection.query({ sql: 'SET SESSION TRANSACTION READ ONLY', timeout: cfg.connectTimeout ?? 8000 });
+    return connection;
+  } catch (error) {
+    connection.destroy();
+    throw error;
+  }
 }
 
 /**

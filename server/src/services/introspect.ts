@@ -1,4 +1,6 @@
 import prisma from '../lib/prisma.js';
+import type { Prisma } from '@prisma/client';
+import type { RowDataPacket } from 'mysql2/promise';
 import { decrypt } from '../lib/crypto.js';
 import { createReadOnlyCustomerConnection } from '../lib/customerMysql.js';
 import { checkSourceRefresh } from './sourceCompatibility.js';
@@ -216,32 +218,39 @@ export async function testMySQLConnection(
 /**
  * Introspects a live MySQL database to retrieve tables and field metadata.
  */
-export async function introspectMySQLConnection(connInfo: any): Promise<ParsedModel[]> {
+export async function introspectMySQLConnection(connInfo: ConnectionInput, isEncrypted = true): Promise<ParsedModel[]> {
   let connection;
   try {
     connection = await createReadOnlyCustomerConnection({
       host: connInfo.host,
-      port: parseInt(connInfo.port, 10),
+      port: Number(connInfo.port),
       user: connInfo.username,
-      password: decrypt(connInfo.password),
+      password: isEncrypted ? decrypt(connInfo.password) : connInfo.password,
       database: connInfo.database,
+      connectTimeout: 8000,
       sslEnabled: connInfo.sslEnabled
     });
 
     const [tablesResult] = await connection.query(
-      `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME ASC`,
-      [connInfo.database]
+      {
+        sql: `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME ASC`,
+        timeout: 15000,
+        values: [connInfo.database]
+      }
     );
 
     const tables = (tablesResult as any[]).map(row => String(row.TABLE_NAME));
 
     // Fetch ALL columns across all tables in 1 single query (instead of N separate roundtrips!)
     const [allColumnsResult] = await connection.query(
-      `SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY
-       FROM INFORMATION_SCHEMA.COLUMNS
-       WHERE TABLE_SCHEMA = ?
-       ORDER BY TABLE_NAME ASC, ORDINAL_POSITION ASC`,
-      [connInfo.database]
+      {
+        sql: `SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = ?
+         ORDER BY TABLE_NAME ASC, ORDINAL_POSITION ASC`,
+        timeout: 15000,
+        values: [connInfo.database]
+      }
     );
 
     const columnsByTable = new Map<string, any[]>();
@@ -376,213 +385,190 @@ export function parsePrismaSchemaText(schemaText: unknown): ParsedModel[] {
  * Synchronizes parsed schema models and fields with the platform DB under a DataSource.
  */
 export async function syncDataSourceSchema(dataSourceId: string, parsedModels: ParsedModel[]) {
-  await prisma.$transaction(
-    async (tx) => {
-      const existingModels = await tx.schemaModel.findMany({
-        where: { dataSourceId },
-        include: { fields: true }
-      });
-      await checkSourceRefresh(tx, dataSourceId, existingModels, parsedModels);
-
-      const parsedModelNames = new Set(parsedModels.map(m => m.name));
-      const staleModelIds = existingModels
-        .filter(m => !parsedModelNames.has(m.name))
-        .map(m => m.id);
-      if (staleModelIds.length > 0) {
-        await tx.schemaModel.deleteMany({ where: { id: { in: staleModelIds } } });
-      }
-
-      const existingModelMap = new Map(existingModels.map(m => [m.name, m]));
-
-      for (const pModel of parsedModels) {
-        const displayName = formatName(pModel.name);
-        const existingModel = existingModelMap.get(pModel.name);
-
-        let dbModelId: string;
-        if (!existingModel) {
-          const created = await tx.schemaModel.create({
-            data: {
-              dataSourceId,
-              name: pModel.name,
-              displayName,
-              isVisible: !isNoiseTable(pModel.name)
-            }
-          });
-          dbModelId = created.id;
-
-          if (pModel.fields.length > 0) {
-            await tx.schemaField.createMany({
-              data: pModel.fields.map(pField => ({
-                schemaModelId: dbModelId,
-                name: pField.name,
-                displayName: formatName(pField.name),
-                type: pField.type,
-                isPrimaryKey: pField.isPrimaryKey,
-                isNullable: pField.isNullable,
-                isUnique: pField.isUnique,
-                isVisible: true,
-                semanticRole: pField.semanticRole,
-                displayFormat: pField.displayFormat
-              }))
-            });
-          }
-          continue;
-        }
-
-        dbModelId = existingModel.id;
-        const existingFields = existingModel.fields || [];
-        const existingFieldMap = new Map(existingFields.map(f => [f.name, f]));
-        const parsedFieldNames = new Set(pModel.fields.map(f => f.name));
-
-        const staleFieldIds = existingFields
-          .filter(f => !parsedFieldNames.has(f.name))
-          .map(f => f.id);
-        if (staleFieldIds.length > 0) {
-          await tx.schemaField.deleteMany({ where: { id: { in: staleFieldIds } } });
-        }
-
-        const fieldsToCreate: Array<{
-          schemaModelId: string;
-          name: string;
-          displayName: string;
-          type: string;
-          isPrimaryKey: boolean;
-          isNullable: boolean;
-          isUnique: boolean;
-          isVisible: boolean;
-          semanticRole: string;
-          displayFormat: string;
-        }> = [];
-
-        for (const pField of pModel.fields) {
-          const prev = existingFieldMap.get(pField.name);
-          if (!prev) {
-            fieldsToCreate.push({
-              schemaModelId: dbModelId,
-              name: pField.name,
-              displayName: formatName(pField.name),
-              type: pField.type,
-              isPrimaryKey: pField.isPrimaryKey,
-              isNullable: pField.isNullable,
-              isUnique: pField.isUnique,
-              isVisible: true,
-              semanticRole: pField.semanticRole,
-              displayFormat: pField.displayFormat
-            });
-          } else if (
-            prev.type !== pField.type ||
-            prev.isPrimaryKey !== pField.isPrimaryKey ||
-            prev.isNullable !== pField.isNullable ||
-            prev.isUnique !== pField.isUnique ||
-            prev.semanticRole !== pField.semanticRole ||
-            prev.displayFormat !== pField.displayFormat
-          ) {
-            await tx.schemaField.update({
-              where: { id: prev.id },
-              data: {
-                type: pField.type,
-                isPrimaryKey: pField.isPrimaryKey,
-                isNullable: pField.isNullable,
-                isUnique: pField.isUnique,
-                semanticRole: pField.semanticRole,
-                displayFormat: pField.displayFormat
-              }
-            });
-          }
-        }
-
-        if (fieldsToCreate.length > 0) {
-          await tx.schemaField.createMany({ data: fieldsToCreate });
-        }
-      }
-
-      await tx.dataSource.update({
-        where: { id: dataSourceId },
-        data: { lastSyncedAt: new Date() }
-      });
-    },
-    { maxWait: 10000, timeout: 60000 }
-  );
+  await prisma.$transaction(tx => writeDataSourceSchema(tx, dataSourceId, parsedModels), { maxWait: 10000, timeout: 60000 });
 }
 
-/**
- * Introspects and synchronizes physical foreign keys from a MySQL database under a DataSource.
- */
-export async function syncMySQLRelations(dataSourceId: string, connInfo: any) {
+export async function writeDataSourceSchema(tx: Prisma.TransactionClient, dataSourceId: string, parsedModels: ParsedModel[]) {
+  const existingModels = await tx.schemaModel.findMany({
+    where: { dataSourceId },
+    include: { fields: true }
+  });
+  await checkSourceRefresh(tx, dataSourceId, existingModels, parsedModels);
+
+  const parsedModelNames = new Set(parsedModels.map(m => m.name));
+  const staleModelIds = existingModels
+    .filter(m => !parsedModelNames.has(m.name))
+    .map(m => m.id);
+  if (staleModelIds.length > 0) {
+    await tx.schemaModel.deleteMany({ where: { id: { in: staleModelIds } } });
+  }
+
+  const existingModelMap = new Map(existingModels.map(m => [m.name, m]));
+
+  for (const pModel of parsedModels) {
+    const displayName = formatName(pModel.name);
+    const existingModel = existingModelMap.get(pModel.name);
+
+    let dbModelId: string;
+    if (!existingModel) {
+      const created = await tx.schemaModel.create({
+        data: {
+          dataSourceId,
+          name: pModel.name,
+          displayName,
+          isVisible: !isNoiseTable(pModel.name)
+        }
+      });
+      dbModelId = created.id;
+
+      if (pModel.fields.length > 0) {
+        await tx.schemaField.createMany({
+          data: pModel.fields.map(pField => ({
+            schemaModelId: dbModelId,
+            name: pField.name,
+            displayName: formatName(pField.name),
+            type: pField.type,
+            isPrimaryKey: pField.isPrimaryKey,
+            isNullable: pField.isNullable,
+            isUnique: pField.isUnique,
+            isVisible: true,
+            semanticRole: pField.semanticRole,
+            displayFormat: pField.displayFormat
+          }))
+        });
+      }
+      continue;
+    }
+
+    dbModelId = existingModel.id;
+    const existingFields = existingModel.fields || [];
+    const existingFieldMap = new Map(existingFields.map(f => [f.name, f]));
+    const parsedFieldNames = new Set(pModel.fields.map(f => f.name));
+
+    const staleFieldIds = existingFields
+      .filter(f => !parsedFieldNames.has(f.name))
+      .map(f => f.id);
+    if (staleFieldIds.length > 0) {
+      await tx.schemaField.deleteMany({ where: { id: { in: staleFieldIds } } });
+    }
+
+    const fieldsToCreate: Array<{
+      schemaModelId: string;
+      name: string;
+      displayName: string;
+      type: string;
+      isPrimaryKey: boolean;
+      isNullable: boolean;
+      isUnique: boolean;
+      isVisible: boolean;
+      semanticRole: string;
+      displayFormat: string;
+    }> = [];
+
+    for (const pField of pModel.fields) {
+      const prev = existingFieldMap.get(pField.name);
+      if (!prev) {
+        fieldsToCreate.push({
+          schemaModelId: dbModelId,
+          name: pField.name,
+          displayName: formatName(pField.name),
+          type: pField.type,
+          isPrimaryKey: pField.isPrimaryKey,
+          isNullable: pField.isNullable,
+          isUnique: pField.isUnique,
+          isVisible: true,
+          semanticRole: pField.semanticRole,
+          displayFormat: pField.displayFormat
+        });
+      } else if (
+        prev.type !== pField.type ||
+        prev.isPrimaryKey !== pField.isPrimaryKey ||
+        prev.isNullable !== pField.isNullable ||
+        prev.isUnique !== pField.isUnique ||
+        prev.semanticRole !== pField.semanticRole ||
+        prev.displayFormat !== pField.displayFormat
+      ) {
+        await tx.schemaField.update({
+          where: { id: prev.id },
+          data: {
+            type: pField.type,
+            isPrimaryKey: pField.isPrimaryKey,
+            isNullable: pField.isNullable,
+            isUnique: pField.isUnique,
+            semanticRole: pField.semanticRole,
+            displayFormat: pField.displayFormat
+          }
+        });
+      }
+    }
+
+    if (fieldsToCreate.length > 0) {
+      await tx.schemaField.createMany({ data: fieldsToCreate });
+    }
+  }
+
+  await tx.dataSource.update({
+    where: { id: dataSourceId },
+    data: { lastSyncedAt: new Date() }
+  });
+}
+
+interface MysqlForeignKey extends RowDataPacket {
+  fromTable: string;
+  fromColumn: string;
+  toTable: string;
+  toColumn: string;
+}
+
+export async function readMySQLForeignKeys(connInfo: ConnectionInput, isEncrypted = true) {
   let connection;
   try {
     connection = await createReadOnlyCustomerConnection({
       host: connInfo.host,
-      port: parseInt(connInfo.port, 10),
+      port: Number(connInfo.port),
       user: connInfo.username,
-      password: decrypt(connInfo.password),
+      password: isEncrypted ? decrypt(connInfo.password) : connInfo.password,
       database: connInfo.database,
+      connectTimeout: 8000,
       sslEnabled: connInfo.sslEnabled
     });
 
-    const [relationsResult] = await connection.query(
-      `SELECT 
-        TABLE_NAME, 
-        COLUMN_NAME, 
-        REFERENCED_TABLE_NAME, 
-        REFERENCED_COLUMN_NAME
-       FROM 
-        INFORMATION_SCHEMA.KEY_COLUMN_USAGE
-       WHERE 
-        TABLE_SCHEMA = ? 
-        AND REFERENCED_TABLE_NAME IS NOT NULL`,
-      [connInfo.database]
-    );
-
-    const introspectedRelations = relationsResult as any[];
-
-    await prisma.$transaction(async (tx) => {
-      const existing = await tx.tableRelation.findMany({
-        where: { dataSourceId }
-      });
-
-      for (const rel of existing) {
-        if (rel.isManual) continue;
-        const stillExists = introspectedRelations.some(
-          ir => ir.TABLE_NAME === rel.fromTable &&
-                ir.COLUMN_NAME === rel.fromColumn &&
-                ir.REFERENCED_TABLE_NAME === rel.toTable &&
-                ir.REFERENCED_COLUMN_NAME === rel.toColumn
-        );
-        if (!stillExists) {
-          await tx.tableRelation.delete({ where: { id: rel.id } });
-        }
-      }
-
-      for (const ir of introspectedRelations) {
-        await tx.tableRelation.upsert({
-          where: {
-            dataSourceId_fromTable_fromColumn_toTable_toColumn: {
-              dataSourceId,
-              fromTable: ir.TABLE_NAME,
-              fromColumn: ir.COLUMN_NAME,
-              toTable: ir.REFERENCED_TABLE_NAME,
-              toColumn: ir.REFERENCED_COLUMN_NAME
-            }
-          },
-          update: {
-            confidence: 'high'
-          },
-          create: {
-            dataSourceId,
-            fromTable: ir.TABLE_NAME,
-            fromColumn: ir.COLUMN_NAME,
-            toTable: ir.REFERENCED_TABLE_NAME,
-            toColumn: ir.REFERENCED_COLUMN_NAME,
-            isManual: false,
-            confidence: 'high'
-          }
-        });
-      }
+    const [relations] = await connection.query<MysqlForeignKey[]>({
+      sql: `SELECT TABLE_NAME AS fromTable, COLUMN_NAME AS fromColumn,
+                   REFERENCED_TABLE_NAME AS toTable, REFERENCED_COLUMN_NAME AS toColumn
+            FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+            WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME IS NOT NULL`,
+      values: [connInfo.database],
+      timeout: 15000
     });
+    return relations;
   } finally {
     if (connection) {
       await connection.end();
     }
   }
+}
+
+export async function syncMySQLRelations(dataSourceId: string, connInfo: ConnectionInput) {
+  const introspectedRelations = await readMySQLForeignKeys(connInfo);
+  await prisma.$transaction(async tx => {
+    const existing = await tx.tableRelation.findMany({ where: { dataSourceId } });
+    for (const rel of existing) {
+      if (rel.isManual) continue;
+      const stillExists = introspectedRelations.some(candidate =>
+        candidate.fromTable === rel.fromTable && candidate.fromColumn === rel.fromColumn &&
+        candidate.toTable === rel.toTable && candidate.toColumn === rel.toColumn
+      );
+      if (!stillExists) await tx.tableRelation.delete({ where: { id: rel.id } });
+    }
+
+    for (const { fromTable, fromColumn, toTable, toColumn } of introspectedRelations) {
+      const link = { dataSourceId, fromTable, fromColumn, toTable, toColumn };
+      await tx.tableRelation.upsert({
+        where: { dataSourceId_fromTable_fromColumn_toTable_toColumn: link },
+        update: { confidence: 'high' },
+        create: { ...link, confidence: 'high' }
+      });
+    }
+  });
 }

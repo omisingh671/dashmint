@@ -1,6 +1,6 @@
 import { Router, Response } from 'express';
 import { z } from 'zod';
-import { GlobalRole } from '@prisma/client';
+import { GlobalRole, Prisma } from '@prisma/client';
 import prisma from '../lib/prisma.js';
 import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
@@ -10,8 +10,10 @@ import {
   introspectMySQLConnection,
   parsePrismaSchemaText,
   PrismaSchemaImportError,
+  readMySQLForeignKeys,
   syncDataSourceSchema,
-  syncMySQLRelations
+  syncMySQLRelations,
+  writeDataSourceSchema
 } from '../services/introspect.js';
 import {
   discoverDataSourceRelations,
@@ -36,6 +38,144 @@ const connectionSchema = z.object({
   sslEnabled: z.boolean().optional().default(false),
   domainHint: z.string().optional().default('auto'),
   currencySymbol: z.string().min(1).max(6).optional().default('₹')
+});
+
+const sourceSummary = {
+  id: true, name: true, lastSyncedAt: true,
+  _count: { select: { models: true, relations: true } }
+} satisfies Prisma.DataSourceSelect;
+
+type ConnectionIdentity = Pick<z.infer<typeof connectionSchema>, 'host' | 'port' | 'username' | 'database' | 'sslEnabled'>;
+
+async function findSavedConnection(client: Prisma.TransactionClient, identity: ConnectionIdentity) {
+  const matches = await client.dataSource.findMany({
+    where: identity,
+    select: { ...sourceSummary, username: true, database: true },
+    orderBy: [{ lastSyncedAt: 'desc' }, { createdAt: 'desc' }]
+  });
+  // MySQL database and account identifiers can be case-sensitive even if the platform's collation is not.
+  return matches.find(source => source.database === identity.database && source.username === identity.username);
+}
+
+class ConnectionCancelled extends Error {}
+
+// POST /api/data-sources/connect - Verify and scan before publishing a new source
+router.post('/connect', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const parsed = connectionSchema.safeParse(req.body);
+  if (!parsed.success || !parsed.data.host.trim() || !parsed.data.username.trim() || !parsed.data.database.trim()) {
+    return res.status(400).json({ error: 'Enter a MySQL host, valid port, username and database name.' });
+  }
+  const { name, description, password, domainHint, currencySymbol, ...input } = parsed.data;
+  const identity = { ...input, host: input.host.trim().toLowerCase() };
+  const isCancelled = () => {
+    if (res.destroyed) throw new ConnectionCancelled();
+  };
+  const savedResponse = (source: NonNullable<Awaited<ReturnType<typeof findSavedConnection>>>) =>
+    res.status(409).json({
+      code: 'SOURCE_EXISTS',
+      error: `A connection for this database and MySQL account is already saved as "${source.name}".`,
+      source: {
+        id: source.id, name: source.name, database: source.database,
+        tableCount: source._count.models, relationCount: source._count.relations,
+        ready: Boolean(source.lastSyncedAt && source._count.models)
+      }
+    });
+
+  try {
+    const existing = await findSavedConnection(prisma, identity);
+    if (existing) return savedResponse(existing);
+    isCancelled();
+
+    const connection = { ...identity, password };
+    let models: Awaited<ReturnType<typeof introspectMySQLConnection>>;
+    let foreignKeys: Awaited<ReturnType<typeof readMySQLForeignKeys>>;
+    try {
+      models = await introspectMySQLConnection(connection, false);
+      if (!models.length) {
+        return res.status(422).json({ error: 'The database has no accessible base tables. Check the database name and grant this MySQL account read access to the tables.' });
+      }
+      isCancelled();
+      foreignKeys = await readMySQLForeignKeys(connection, false);
+    } catch (error) {
+      if (error instanceof ConnectionCancelled || res.destroyed) return;
+      const code = error instanceof Error && 'code' in error ? error.code : undefined;
+      if (code === 'ER_ACCESS_DENIED_ERROR') {
+        return res.status(400).json({ error: 'MySQL denied the connection. Check the username, password and database permissions, then retry.' });
+      }
+      if (code === 'ETIMEDOUT' || code === 'PROTOCOL_SEQUENCE_TIMEOUT') {
+        return res.status(504).json({ error: 'The MySQL scan timed out. Check connectivity to the database and retry.' });
+      }
+      const detail = error instanceof Error ? error.message : 'Unable to scan the database.';
+      return res.status(400).json({ error: `Could not scan the database. ${detail}` });
+    }
+    isCancelled();
+
+    const encryptedPassword = encrypt(password);
+    const result = await saveScannedSource();
+    if ('existing' in result && result.existing) return savedResponse(result.existing);
+    if (!result.created) return;
+    const { created } = result;
+
+    await createAuditLog(req.user!.id, 'CREATE_DATA_SOURCE',
+      `Super admin connected and scanned data source: ${created.name} (${identity.database})`, req.ip);
+    if (res.destroyed) return;
+    let discovery: Awaited<ReturnType<typeof autoLinkHighConfidenceRelations>> | undefined;
+    try {
+      discovery = await autoLinkHighConfidenceRelations(created.id);
+    } catch (error) {
+      console.error('Connection wizard relationship discovery failed:', error);
+    }
+    return res.status(201).json({
+      source: created,
+      scan: {
+        tableCount: models.length,
+        declaredCount: foreignKeys.length,
+        autoLinkedCount: discovery?.autoLinkedCount ?? 0,
+        discoveryMode: discovery?.mode ?? 'unavailable',
+        reviewNeeded: discovery?.reviewNeeded ?? []
+      }
+    });
+
+    async function saveScannedSource() {
+      // The second lookup and insert share a serializable transaction so concurrent wizard requests cannot both publish.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await prisma.$transaction(async tx => {
+            const existing = await findSavedConnection(tx, identity);
+            if (existing) return { existing };
+            isCancelled();
+            const created = await tx.dataSource.create({
+              data: {
+                ...identity,
+                name: name?.trim() || `${identity.database} (${identity.host})`,
+                description: description || null,
+                password: encryptedPassword,
+                domainHint,
+                currencySymbol
+              },
+              select: { id: true, name: true, database: true }
+            });
+            await writeDataSourceSchema(tx, created.id, models);
+            if (foreignKeys.length) {
+              await tx.tableRelation.createMany({
+                data: foreignKeys.map(({ fromTable, fromColumn, toTable, toColumn }) =>
+                  ({ dataSourceId: created.id, fromTable, fromColumn, toTable, toColumn, confidence: 'high' })),
+                skipDuplicates: true
+              });
+            }
+            isCancelled();
+            return { created };
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 60000 });
+        } catch (error) {
+          if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2034' || attempt >= 2) throw error;
+        }
+      }
+    }
+  } catch (error) {
+    if (error instanceof ConnectionCancelled || res.destroyed) return;
+    console.error('Save scanned data source failed:', error);
+    return res.status(500).json({ error: 'Could not save the scanned database. Retry to continue.' });
+  }
 });
 
 // POST /api/data-sources/test - Test MySQL connectivity

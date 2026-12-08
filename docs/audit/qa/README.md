@@ -28,6 +28,14 @@ node docs/audit/qa/lifecycle.mjs
 node docs/audit/qa/lifecycle.mjs --strict
 ```
 
+Run the wizard connection contract against the same disposable instance:
+
+```powershell
+node --test docs/audit/qa/connections.mjs
+```
+
+The connection test creates two uniquely named synthetic schemas, grants the existing fixture reader access, and removes its fixtures after the run. It also opens a loopback listener that delays the MySQL handshake for the timeout and cancellation cases.
+
 ## Evidence and reuse
 
 - [Recorded result](evidence-2026-12-08.json) contains the evidence from the baseline with temporary object IDs omitted. [Process evidence](process-evidence-2026-12-08.json) captures the separate deep-page and search sample. [Browser observations](../BROWSER.md) record the role walkthrough.

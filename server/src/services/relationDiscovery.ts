@@ -203,14 +203,16 @@ export async function discoverDataSourceRelations(dataSourceId: string): Promise
     });
     mode = 'live-sampled';
 
-    const [statsRows] = await connection.query(
-      `SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = ?`,
-      [dataSource.database]
-    );
+    const [statsRows] = await connection.query({
+      sql: `SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = ?`,
+      values: [dataSource.database],
+      timeout: 5000
+    });
     for (const row of statsRows as any[]) {
       indexedColumns.add(`${String(row.TABLE_NAME).toLowerCase()}.${String(row.COLUMN_NAME).toLowerCase()}`);
     }
   } catch {
+    connection?.destroy();
     connection = null;
     mode = 'schema-only';
   }
