@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+  --font-mono:
+    var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco,
+    Consolas, monospace;
+}
+
 @theme {
   --color-bg-main: var(--background);
   --color-text-main: var(--foreground);
@@ -14,7 +21,6 @@
   --color-indigo-650: #493fdc;
   --color-indigo-750: #3d34b6;
 }
-
 
 :root {
   --background: #f8fafc;
@@ -42,9 +48,15 @@
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  font-family:
+    var(--font-jakarta),
+    system-ui,
+    -apple-system,
+    sans-serif;
   overflow-x: hidden;
-  transition: background-color 0.3s ease, color 0.3s ease;
+  transition:
+    background-color 0.3s ease,
+    color 0.3s ease;
 }
 
 /* Premium Scrollbar Styling */
@@ -82,16 +94,18 @@ body {
 }
 
 /* Form input visibility & focus adjustments */
-input, select, textarea {
+input,
+select,
+textarea {
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   background-color: var(--input-bg) !important;
   color: var(--foreground) !important;
 }
 
-input:focus, select:focus, textarea:focus {
+input:focus,
+select:focus,
+textarea:focus {
   outline: none;
   border-color: #6366f1 !important;
   box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2) !important;
 }
-
-
