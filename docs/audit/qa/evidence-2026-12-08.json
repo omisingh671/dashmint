@@ -1,0 +1,420 @@
+{
+  "checks": [
+    {
+      "id": "ING-01",
+      "status": "verified",
+      "expected": 12,
+      "actual": 12,
+      "detail": "Live MySQL connectivity and base table count"
+    },
+    {
+      "id": "ING-02",
+      "status": "verified",
+      "expected": 400,
+      "actual": 400
+    },
+    {
+      "id": "ING-03",
+      "status": "verified",
+      "expected": [
+        [
+          "ordered_at",
+          "datetime",
+          true
+        ],
+        [
+          "total_amount",
+          "decimal",
+          true
+        ]
+      ],
+      "actual": [
+        [
+          "ordered_at",
+          "datetime",
+          true
+        ],
+        [
+          "total_amount",
+          "decimal",
+          true
+        ]
+      ]
+    },
+    {
+      "id": "ING-04",
+      "status": "failed",
+      "expected": [
+        "sales_orders",
+        "ordered_at"
+      ],
+      "actual": [
+        "SalesOrder",
+        "happenedAt"
+      ]
+    },
+    {
+      "id": "ING-05",
+      "status": "failed",
+      "expected": {
+        "status": 400,
+        "tables": 1
+      },
+      "actual": {
+        "status": 200,
+        "tables": 0
+      }
+    },
+    {
+      "id": "CAL-01",
+      "status": "verified",
+      "expected": [
+        "250.04",
+        "250.04",
+        "\"250.04\""
+      ],
+      "actual": [
+        "250.04",
+        "250.04",
+        "\"250.04\""
+      ]
+    },
+    {
+      "id": "CAL-02",
+      "status": "failed",
+      "expected": "190.06",
+      "actual": "150.03"
+    },
+    {
+      "id": "CAL-03",
+      "status": "verified",
+      "expected": "250.04",
+      "actual": "250.04"
+    },
+    {
+      "id": "CAL-04",
+      "status": "failed",
+      "expected": "300.11",
+      "actual": "400.12",
+      "detail": "A dashboard metric retains order grain when lines join"
+    },
+    {
+      "id": "CAL-05",
+      "status": "failed",
+      "expected": "250.04",
+      "actual": "300.11"
+    },
+    {
+      "id": "CAL-06",
+      "status": "failed",
+      "expected": "unsupported",
+      "actual": "300.11",
+      "detail": "Unrelated filters require an explicit applicability status"
+    },
+    {
+      "id": "CAL-07",
+      "status": "verified",
+      "expected": "6",
+      "actual": "6"
+    },
+    {
+      "id": "CAL-08",
+      "status": "verified",
+      "expected": "300.11",
+      "actual": "300.11",
+      "detail": "Raw source semantics retain duplicate external references"
+    },
+    {
+      "id": "CAL-09",
+      "status": "verified",
+      "expected": {
+        "rows": 4,
+        "total": 4
+      },
+      "actual": {
+        "rows": 4,
+        "total": 4
+      }
+    },
+    {
+      "id": "CAL-10",
+      "status": "failed",
+      "expected": {
+        "rows": 1,
+        "total": 1
+      },
+      "actual": {
+        "rows": 1,
+        "total": 7
+      }
+    },
+    {
+      "id": "CAL-11",
+      "status": "verified",
+      "expected": [
+        [
+          "2026-10",
+          "100.01"
+        ],
+        [
+          "2026-11",
+          "200.1"
+        ]
+      ],
+      "actual": [
+        [
+          "2026-10",
+          "100.01"
+        ],
+        [
+          "2026-11",
+          "200.1"
+        ]
+      ]
+    },
+    {
+      "id": "CAL-12",
+      "status": "failed",
+      "expected": "9007199254740992.03",
+      "actual": "9007199254740992"
+    },
+    {
+      "id": "CAL-13",
+      "status": "failed",
+      "expected": "9007199254740995",
+      "actual": "9007199254740996"
+    },
+    {
+      "id": "CAL-14",
+      "status": "verified",
+      "expected": "2026-11-01T07:00:00Z",
+      "actual": "2026-11-01T07:00:00Z",
+      "detail": "Fixture session explicitly loaded UTC instants"
+    },
+    {
+      "id": "CAL-15",
+      "status": "verified",
+      "expected": "130",
+      "actual": "130"
+    },
+    {
+      "id": "CAL-16",
+      "status": "verified",
+      "expected": "2",
+      "actual": "2"
+    },
+    {
+      "id": "CAL-17",
+      "status": "verified",
+      "expected": [
+        "0.20909091",
+        null
+      ],
+      "actual": [
+        "0.20909091",
+        null
+      ]
+    },
+    {
+      "id": "CAL-18",
+      "status": "verified",
+      "expected": "50",
+      "actual": "50"
+    },
+    {
+      "id": "CAL-19",
+      "status": "verified",
+      "expected": [
+        true,
+        true,
+        true
+      ],
+      "actual": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "LIF-01",
+      "status": "verified",
+      "expected": true,
+      "actual": true,
+      "detail": "3 pages and 23 widgets created"
+    },
+    {
+      "id": "LIF-02",
+      "status": "verified",
+      "expected": [
+        "status",
+        "donut"
+      ],
+      "actual": [
+        "status",
+        "donut"
+      ]
+    },
+    {
+      "id": "LIF-03",
+      "status": "failed",
+      "expected": {
+        "accepted": false,
+        "unusable": false
+      },
+      "actual": {
+        "accepted": true,
+        "unusable": true
+      }
+    },
+    {
+      "id": "LIF-04",
+      "status": "verified",
+      "expected": true,
+      "actual": true
+    },
+    {
+      "id": "LIF-05",
+      "status": "verified",
+      "expected": [
+        1,
+        0,
+        403
+      ],
+      "actual": [
+        1,
+        0,
+        403
+      ]
+    },
+    {
+      "id": "PER-01",
+      "status": "verified",
+      "expected": 100000,
+      "actual": 100000
+    }
+  ],
+  "bench": {
+    "schemaScanMs": 506.9,
+    "autoGenerateMs": 64.4,
+    "timings": [
+      {
+        "size": 1000,
+        "group": [
+          41.8,
+          25.8,
+          21.7,
+          22.9,
+          28.5,
+          16.5
+        ],
+        "filtered": [
+          27.4,
+          27.5,
+          20.8,
+          19.7,
+          22.7,
+          19.6
+        ],
+        "bytes": 1267
+      },
+      {
+        "size": 10000,
+        "group": [
+          26.5,
+          23.6,
+          18.7,
+          24.9,
+          30.2,
+          20.9
+        ],
+        "filtered": [
+          27.6,
+          32,
+          29.7,
+          28.9,
+          29.3,
+          24.2
+        ],
+        "bytes": 1279
+      },
+      {
+        "size": 100000,
+        "group": [
+          100.9,
+          132,
+          133.9,
+          140.2,
+          131.8,
+          112.3
+        ],
+        "filtered": [
+          27.5,
+          29.2,
+          35.5,
+          42.3,
+          38.7,
+          36.4
+        ],
+        "bytes": 1367
+      },
+      {
+        "size": 1000000,
+        "group": [
+          895.2,
+          917.3,
+          946.4,
+          787.4,
+          784.5,
+          765.8
+        ],
+        "filtered": [
+          37,
+          31.1,
+          26.2,
+          22,
+          23.7,
+          24.1
+        ],
+        "bytes": 2136
+      }
+    ],
+    "concurrentSix": [
+      893.1,
+      1391.6,
+      1505.2,
+      1553.3,
+      1737.5,
+      1654.9
+    ],
+    "filteredPlan": [
+      {
+        "type": "range",
+        "key": "events_status_date",
+        "rows": "2304"
+      }
+    ],
+    "export100k": {
+      "ms": 636.8,
+      "bytes": 6182322,
+      "status": 200,
+      "rows": 100000
+    }
+  },
+  "oraclesVerified": 16,
+  "database": {
+    "version": "8.4.7",
+    "timeZone": "+00:00"
+  },
+  "fixtureInsertMs": {
+    "1000": 47.4,
+    "10000": 184.3,
+    "100000": 1184.9,
+    "1000000": 11207.6
+  },
+  "auditMeta": {
+    "date": "2026-12-08",
+    "timezone": "Asia/Calcutta",
+    "commit": "405a395",
+    "scenario": "loopback, isolated MySQL 8.4.7 and Node 22"
+  }
+}

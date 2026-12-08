@@ -9,6 +9,7 @@ import {
   testMySQLConnection,
   introspectMySQLConnection,
   parsePrismaSchemaText,
+  PrismaSchemaImportError,
   syncDataSourceSchema,
   syncMySQLRelations
 } from '../services/introspect.js';
@@ -387,6 +388,7 @@ router.post('/:id/upload-schema', async (req: AuthenticatedRequest, res: Respons
       reviewNeeded: discovery.reviewNeeded
     });
   } catch (error: any) {
+    if (error instanceof PrismaSchemaImportError) return res.status(400).json({ error: error.message });
     console.error('Prisma upload error:', error);
     return res.status(500).json({ error: `Schema parsing failed: ${error.message || error}` });
   }

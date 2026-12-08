@@ -281,50 +281,76 @@ export async function introspectMySQLConnection(connInfo: any): Promise<ParsedMo
   }
 }
 
+export class PrismaSchemaImportError extends Error {}
+
 /**
- * Parses a Prisma schema file text to extract model names, field names, and data types.
+ * Parses the supported Prisma model syntax before any metadata can change.
  */
-export function parsePrismaSchemaText(schemaText: string): ParsedModel[] {
+export function parsePrismaSchemaText(schemaText: unknown): ParsedModel[] {
+  if (typeof schemaText !== 'string' || !schemaText.trim()) {
+    throw new PrismaSchemaImportError('Prisma schema text is required.');
+  }
   const models: ParsedModel[] = [];
   const lines = schemaText.split(/\r?\n/);
   let currentModel: ParsedModel | null = null;
+  const modelNames = new Set<string>();
 
   const PRISMA_SCALAR_TYPES = new Set([
     'String', 'Int', 'Boolean', 'Float', 'Decimal', 'DateTime', 'Json', 'Bytes', 'BigInt'
   ]);
 
-  for (let line of lines) {
-    line = line.trim();
+  for (const [index, rawLine] of lines.entries()) {
+    const line = rawLine.trim();
     if (!line || line.startsWith('//') || line.startsWith('#')) continue;
 
-    const modelStartMatch = line.match(/^model\s+([A-Za-z0-9_]+)\s*\{/);
-    if (modelStartMatch) {
+    if (/^model\b/.test(line)) {
+      const modelStartMatch = line.match(/^model\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*(?:\/\/.*)?$/);
+      if (!modelStartMatch || currentModel) {
+        throw new PrismaSchemaImportError(`Invalid model declaration on line ${index + 1}.`);
+      }
       currentModel = { name: modelStartMatch[1], fields: [] };
       continue;
     }
 
-    if (line === '}' && currentModel) {
+    if (/^\}\s*(?:\/\/.*)?$/.test(line) && currentModel) {
+      if (!currentModel.fields.length || modelNames.has(currentModel.name)) {
+        throw new PrismaSchemaImportError(`Model '${currentModel.name}' needs supported fields and a unique table name.`);
+      }
+      modelNames.add(currentModel.name);
       models.push(currentModel);
       currentModel = null;
       continue;
     }
 
     if (currentModel) {
-      const tokens = line.split(/\s+/);
-      if (tokens.length < 2) continue;
-
-      const fieldName = tokens[0];
-      const fieldType = tokens[1];
-      if (fieldName.startsWith('@@') || fieldName.startsWith('@')) continue;
+      if (line.startsWith('@@map')) {
+        const modelMap = line.match(/^@@map\s*\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)\s*(?:\/\/.*)?$/);
+        if (!modelMap) throw new PrismaSchemaImportError(`Unsupported model mapping on line ${index + 1}.`);
+        currentModel.name = modelMap[1];
+        continue;
+      }
+      if (line.startsWith('@@')) continue;
+      const fieldMatch = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*(?:\?|\[\])?)(?=\s|$)/);
+      if (!fieldMatch) {
+        throw new PrismaSchemaImportError(`Invalid field declaration on line ${index + 1}.`);
+      }
+      const [, logicalName, fieldType] = fieldMatch;
 
       const isNullable = fieldType.endsWith('?');
       const cleanType = isNullable ? fieldType.slice(0, -1) : fieldType.replace('[]', '');
-      if (!PRISMA_SCALAR_TYPES.has(cleanType) && cleanType[0] === cleanType[0].toUpperCase()) {
-        continue;
+      if (!PRISMA_SCALAR_TYPES.has(cleanType)) continue;
+      const attributes = line.slice(fieldMatch[0].length);
+      const mapping = attributes.match(/(?:^|\s)@map\s*\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)/);
+      if (!mapping && /(?:^|\s)@map\b/.test(attributes)) {
+        throw new PrismaSchemaImportError(`Unsupported field mapping on line ${index + 1}.`);
+      }
+      const fieldName = mapping?.[1] || logicalName;
+      if (currentModel.fields.some(field => field.name === fieldName)) {
+        throw new PrismaSchemaImportError(`Duplicate column '${fieldName}' on line ${index + 1}.`);
       }
 
-      const isPrimaryKey = line.includes('@id');
-      const isUnique = line.includes('@unique');
+      const isPrimaryKey = /(?:^|\s)@id\b/.test(attributes);
+      const isUnique = /(?:^|\s)@unique\b/.test(attributes);
       const normalizedType = cleanType.toLowerCase();
       const { semanticRole, displayFormat } = classifyFieldSemantics(fieldName, normalizedType, isPrimaryKey);
 
@@ -340,6 +366,8 @@ export function parsePrismaSchemaText(schemaText: string): ParsedModel[] {
     }
   }
 
+  if (currentModel) throw new PrismaSchemaImportError(`Model '${currentModel.name}' is missing a closing brace.`);
+  if (!models.length) throw new PrismaSchemaImportError('No supported Prisma models found. Include at least one model with scalar fields.');
   return models;
 }
 

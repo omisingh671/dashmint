@@ -1,0 +1,49 @@
+{
+  "before": [
+    {
+      "Name": "mysqld",
+      "CpuSeconds": 51.312,
+      "WorkingSetMiB": 670.0
+    },
+    {
+      "Name": "node",
+      "CpuSeconds": 10.391,
+      "WorkingSetMiB": 136.3
+    }
+  ],
+  "after": [
+    {
+      "Name": "mysqld",
+      "CpuSeconds": 54.359,
+      "WorkingSetMiB": 670.0
+    },
+    {
+      "Name": "node",
+      "CpuSeconds": 10.719,
+      "WorkingSetMiB": 137.2
+    }
+  ],
+  "observations": {
+    "timings": {
+      "sortedFirstPage": [
+        285.7,
+        117.7,
+        115.1,
+        141.5
+      ],
+      "sortedDeepPage": [
+        373.6,
+        360,
+        363.6,
+        403.6
+      ],
+      "containsSearch": [
+        236.8,
+        228.2,
+        328,
+        279.9
+      ]
+    },
+    "nullApiValue": null
+  }
+}

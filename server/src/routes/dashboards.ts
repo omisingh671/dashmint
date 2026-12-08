@@ -6,6 +6,7 @@ import { GlobalRole } from '@prisma/client';
 import {
   introspectMySQLConnection,
   parsePrismaSchemaText,
+  PrismaSchemaImportError,
   syncDataSourceSchema,
   syncMySQLRelations
 } from '../services/introspect.js';
@@ -403,6 +404,7 @@ router.post('/:id/upload-schema', requireGlobalRole([GlobalRole.SUPER_ADMIN]), a
       return res.status(404).json({ error: 'Dashboard not found' });
     }
 
+    const parsedModels = parsePrismaSchemaText(schemaText);
     let targetDsId = dashboard.dataSourceId;
     if (!targetDsId) {
       const ds = await prisma.dataSource.create({
@@ -422,7 +424,6 @@ router.post('/:id/upload-schema', requireGlobalRole([GlobalRole.SUPER_ADMIN]), a
       });
     }
 
-    const parsedModels = parsePrismaSchemaText(schemaText);
     await syncDataSourceSchema(targetDsId, parsedModels);
     const discovery = await autoLinkHighConfidenceRelations(targetDsId);
 
@@ -440,6 +441,7 @@ router.post('/:id/upload-schema', requireGlobalRole([GlobalRole.SUPER_ADMIN]), a
       reviewNeeded: discovery.reviewNeeded
     });
   } catch (error: any) {
+    if (error instanceof PrismaSchemaImportError) return res.status(400).json({ error: error.message });
     console.error('Prisma schema upload parsing error:', error);
     return res.status(500).json({ error: `Schema parsing failed: ${error.message || error}` });
   }

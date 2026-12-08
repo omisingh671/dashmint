@@ -7,6 +7,7 @@ interface AggregateColumn {
 }
 
 interface ReportJoin {
+  fromTable?: string;
   relatedTable: string;
   fromColumn: string;
   toColumn: string;
@@ -40,7 +41,8 @@ export async function validateReportGrain(
 
   // Read MySQL's actual indexes. Schema imports and individual composite-key
   // flags cannot prove that a single join column identifies a row.
-  const tables = [baseTable, ...joins.map(join => join.relatedTable)];
+  const links = joins.map(join => ({ ...join, fromTable: join.fromTable || baseTable }));
+  const tables = [...new Set(links.flatMap(join => [join.fromTable, join.relatedTable]))];
   const pool = await getPool();
   const [joinColumns] = await pool.query<JoinColumn[]>(
     `SELECT c.TABLE_NAME AS tableName, c.COLUMN_NAME AS columnName, c.DATA_TYPE AS dataType,
@@ -58,15 +60,27 @@ export async function validateReportGrain(
   );
   const keys = new Map(joinColumns.map(column => [`${column.tableName}.${column.columnName}`, column]));
 
-  for (const join of joins) {
-    const from = keys.get(`${baseTable}.${join.fromColumn}`);
-    const to = keys.get(`${join.relatedTable}.${join.toColumn}`);
-    // Implicit conversions can make two distinct key values compare as equal.
-    const comparable = from && to && from.dataType === to.dataType && from.collationName === to.collationName;
-    for (const measure of sensitiveMeasures) {
-      const matchingSide = measure.table === join.relatedTable ? from : to;
-      if (!comparable || !matchingSide?.uniqueColumn) {
-        throw new ReportGrainError(measure, join.relatedTable);
+  for (const measure of sensitiveMeasures) {
+    // A widget can start at any table in the join tree. At every edge, one
+    // measure row must match at most one row on the side away from its table.
+    const seen = new Set([measure.table]);
+    const pending = [measure.table];
+    while (pending.length) {
+      const table = pending.pop();
+      for (const join of links) {
+        const forward = join.fromTable === table;
+        if (!forward && join.relatedTable !== table) continue;
+        const other = forward ? join.relatedTable : join.fromTable;
+        if (seen.has(other)) continue;
+        const from = keys.get(`${join.fromTable}.${join.fromColumn}`);
+        const to = keys.get(`${join.relatedTable}.${join.toColumn}`);
+        // Implicit conversions can make distinct key values compare as equal.
+        const comparable = from && to && from.dataType === to.dataType && from.collationName === to.collationName;
+        if (!comparable || !(forward ? to : from)?.uniqueColumn) {
+          throw new ReportGrainError(measure, join.relatedTable);
+        }
+        seen.add(other);
+        pending.push(other);
       }
     }
   }

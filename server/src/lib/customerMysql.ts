@@ -45,6 +45,7 @@ export function createReadOnlyCustomerPool(cfg: CustomerMysqlConfig): mysql.Pool
     password: cfg.password,
     database: cfg.database,
     waitForConnections: true,
+    supportBigNumbers: true,
     connectionLimit: 10,
     queueLimit: 0,
     multipleStatements: false,

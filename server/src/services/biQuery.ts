@@ -2,6 +2,7 @@ import prisma from '../lib/prisma.js';
 import { dbPoolManager } from './query.js';
 import { executeCustomSqlReport, prepareCustomSqlReport } from './customSql.js';
 import type { CsvQuery } from './csv.js';
+import { validateReportGrain } from './reportGrain.js';
 
 export type TimeGrain = 'none' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 export type AggFunction = 'SUM' | 'COUNT' | 'COUNT_DISTINCT' | 'AVG' | 'MIN' | 'MAX' | 'NONE';
@@ -91,6 +92,7 @@ export interface WidgetQueryResult {
   data: Record<string, any>[];
   columns: WidgetColumnMeta[];
   totalCount: number;
+  unappliedFilters?: string[];
   comparison?: {
     previousValue: number | null;
     currentValue: number | null;
@@ -123,26 +125,16 @@ function buildTimeGrainExpression(table: string, field: string, grain: TimeGrain
   }
 }
 
-function normalizeDateEndBound(val: any, fieldType: string): any {
-  if (
+function isCalendarDateBound(val: unknown, fieldType: string): boolean {
+  return (
     typeof val === 'string' &&
     /^\d{4}-\d{2}-\d{2}$/.test(val) &&
     ['datetime', 'timestamp'].some(t => fieldType.toLowerCase().includes(t))
-  ) {
-    return `${val} 23:59:59`;
-  }
-  return val;
+  );
 }
 
-function coerceResultValue(val: any, role: 'dimension' | 'metric', fn: AggFunction): any {
-  if (val === null || val === undefined) return val;
-  if (role === 'metric' && fn !== 'NONE' && typeof val === 'string' && /^-?\d+(\.\d+)?$/.test(val)) {
-    return Number(val);
-  }
-  if (typeof val === 'bigint') {
-    return Number(val);
-  }
-  return val;
+function jsonValue(value: unknown): unknown {
+  return typeof value === 'bigint' ? value.toString() : value;
 }
 
 function buildWhereParts(
@@ -189,18 +181,18 @@ function buildWhereParts(
         break;
       case 'lessThan':
         conditions.push(`${colExpr} < ?`);
-        params.push(normalizeDateEndBound(filter.value, fType));
+        params.push(filter.value);
         break;
       case 'between':
-        if (filter.value !== undefined && filter.value !== '' && filter.valueTo !== undefined && filter.valueTo !== '') {
-          conditions.push(`${colExpr} >= ? AND ${colExpr} <= ?`);
-          params.push(filter.value, normalizeDateEndBound(filter.valueTo, fType));
-        } else if (filter.value !== undefined && filter.value !== '') {
+        if (filter.value != null && filter.value !== '') {
           conditions.push(`${colExpr} >= ?`);
           params.push(filter.value);
-        } else if (filter.valueTo !== undefined && filter.valueTo !== '') {
-          conditions.push(`${colExpr} <= ?`);
-          params.push(normalizeDateEndBound(filter.valueTo, fType));
+        }
+        if (filter.valueTo != null && filter.valueTo !== '') {
+          conditions.push(isCalendarDateBound(filter.valueTo, fType)
+            ? `${colExpr} < DATE_ADD(?, INTERVAL 1 DAY)`
+            : `${colExpr} <= ?`);
+          params.push(filter.valueTo);
         }
         break;
       case 'in': {
@@ -263,9 +255,14 @@ async function runWidgetQuery(
   if (!dashboard?.dataSourceId) {
     throw new Error(`No data source linked to dashboard '${dashboardId}'`);
   }
+  const { dataSourceId } = dashboard;
+  const runtimeFilters = [...(runtime.slicers || []), ...(runtime.crossFilters || [])];
 
   // Handle Custom Read-Only SQL Widget / KPI pinned by Super Admin
   if (config.customSql && config.customSql.trim()) {
+    if (runtimeFilters.length || config.filters?.length) {
+      throw new Error('This SQL widget cannot apply the active filters. Clear those filters to see or export its SQL results.');
+    }
     const isTableMode = (config.dimensions?.length || 0) === 0 && (config.metrics?.length || 0) === 0;
     const isChartMode = (config.dimensions?.length || 0) >= 1 && (config.metrics?.length || 0) >= 1;
     const sqlParams = {
@@ -311,7 +308,7 @@ async function runWidgetQuery(
 
       const mapRow = (r: Record<string, unknown>) => ({
         [dimCfg.key]: lblName ? r[lblName] ?? 'N/A' : 'N/A',
-        [metCfg.key]: valName && r[valName] != null ? Number(r[valName]) : 0
+        [metCfg.key]: valName ? jsonValue(r[valName] ?? null) : null
       });
       if (prepared) {
         return {
@@ -362,11 +359,9 @@ async function runWidgetQuery(
       config.valueField && sqlRes.columns.some(c => c.name === config.valueField)
         ? config.valueField
         : sqlRes.columns.find(c => c.type === 'decimal')?.name || sqlRes.columns[0]?.name;
-    const mapRow = (row: Record<string, unknown>) => {
-      const rawVal = valCol ? row[valCol] : null;
-      const numVal = rawVal != null && rawVal !== '' ? Number(rawVal) : 0;
-      return { [metCfg.key]: Number.isNaN(numVal) ? 0 : numVal };
-    };
+    const mapRow = (row: Record<string, unknown>) => ({
+      [metCfg.key]: valCol ? jsonValue(row[valCol] ?? null) : null
+    });
     if (prepared) {
       return {
         ...prepared,
@@ -428,6 +423,7 @@ async function runWidgetQuery(
 
   // 1. Build multi-hop FROM / JOIN clauses
   const joinedTables = new Set<string>([config.baseTable]);
+  const appliedJoins: WidgetJoin[] = [];
   let sqlFrom = `FROM \`${config.baseTable}\``;
 
   for (const join of config.joins || []) {
@@ -450,6 +446,7 @@ async function runWidgetQuery(
 
     const joinType = join.type === 'INNER' ? 'INNER JOIN' : 'LEFT JOIN';
     sqlFrom += ` ${joinType} \`${join.relatedTable}\` ON \`${sourceTable}\`.\`${join.fromColumn}\` = \`${join.relatedTable}\`.\`${join.toColumn}\``;
+    appliedJoins.push({ ...join, fromTable: sourceTable });
     joinedTables.add(join.relatedTable);
   }
 
@@ -568,11 +565,21 @@ async function runWidgetQuery(
   };
 
   const directFilters: WidgetFilter[] = [...(config.filters || [])];
+  for (const filter of directFilters) {
+    if (!joinedTables.has(filter.table)) {
+      throw new Error(`Filter table '${filter.table}' is not in this widget's query`);
+    }
+  }
   const existsConditions: string[] = [];
   const existsParams: any[] = [];
+  const unappliedFilters = new Set<string>();
 
-  for (const f of [...(runtime.slicers || []), ...(runtime.crossFilters || [])]) {
-    if (!validFieldKeys.has(`${f.table}.${f.field}`)) continue;
+  for (const f of runtimeFilters) {
+    const filterKey = `${f.table}.${f.field}`;
+    if (!validFieldKeys.has(filterKey)) {
+      unappliedFilters.add(filterKey);
+      continue;
+    }
 
     if (joinedTables.has(f.table)) {
       directFilters.push(f);
@@ -585,6 +592,10 @@ async function runWidgetQuery(
       for (const rel of joinPath) {
         if (!joinedTables.has(rel.toTable)) {
           sqlFrom += ` LEFT JOIN \`${rel.toTable}\` ON \`${rel.fromTable}\`.\`${rel.fromColumn}\` = \`${rel.toTable}\`.\`${rel.toColumn}\``;
+          appliedJoins.push({
+            type: 'LEFT', fromTable: rel.fromTable, fromColumn: rel.fromColumn,
+            relatedTable: rel.toTable, toColumn: rel.toColumn
+          });
           joinedTables.add(rel.toTable);
         }
       }
@@ -608,8 +619,15 @@ async function runWidgetQuery(
         );
         existsParams.push(...subWhere.params);
       }
+    } else {
+      unappliedFilters.add(filterKey);
     }
   }
+
+  if (csv && unappliedFilters.size) {
+    throw new Error(`This widget cannot apply these filters: ${[...unappliedFilters].join(', ')}. Clear them and retry the export.`);
+  }
+  await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), config.baseTable, metrics, appliedJoins);
 
   const { conditions: builtConditions, params: builtParams } = buildWhereParts(directFilters, validFieldKeys, fieldTypeMap);
   const conditions = [...builtConditions, ...existsConditions];
@@ -685,7 +703,7 @@ async function runWidgetQuery(
   const mapRow = (row: Record<string, unknown>) => {
     const cleaned: Record<string, any> = {};
     for (const col of columnsMeta) {
-      cleaned[col.key] = coerceResultValue(row[col.key], col.role, col.function);
+      cleaned[col.key] = jsonValue(row[col.key]);
     }
     return cleaned;
   };
@@ -765,7 +783,10 @@ async function runWidgetQuery(
     }
   }
 
-  return { data, columns: columnsMeta, totalCount, comparison };
+  return {
+    data, columns: columnsMeta, totalCount, comparison,
+    ...(unappliedFilters.size ? { unappliedFilters: [...unappliedFilters] } : {})
+  };
 }
 
 /**

@@ -1,0 +1,18 @@
+{
+  "sales_all": "300.11",
+  "sales_paid": "250.04",
+  "sales_nov1": "190.06",
+  "sales_sku_a": "250.04",
+  "sales_known_amounts": "6",
+  "sales_duplicate_external_refs": "1",
+  "finance_posted_usd": "9007199254740992.0300",
+  "financial_large_id": "9007199254740995",
+  "inventory_nov1": "130",
+  "inventory_missing_nov1": "1",
+  "hr_active_nov": "2",
+  "hr_gross_nov": "3200.00",
+  "marketing_search_conversion": "0.20909091",
+  "marketing_zero_denominator": null,
+  "operations_completed_avg": "50",
+  "operations_eligible_ontime": "0.66666667"
+}
