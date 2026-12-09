@@ -555,9 +555,9 @@ export default function WidgetEditorDrawer({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs">
-      <div className="bg-white w-full max-w-lg h-full shadow-2xl border-l border-card-border flex flex-col">
-        <div className="px-6 py-4 border-b border-card-border flex items-center justify-between bg-slate-50">
+    <div className="fixed inset-0 z-50 flex justify-end bg-scrim/40 backdrop-blur-xs">
+      <div className="bg-card-bg w-full max-w-lg h-full shadow-2xl border-l border-card-border flex flex-col">
+        <div className="px-6 py-4 border-b border-card-border flex items-center justify-between bg-surface-subtle">
           <div>
             <h2 className="text-base font-black text-text-main">
               {editingWidget ? 'Edit widget' : 'Add widget'}
@@ -568,7 +568,7 @@ export default function WidgetEditorDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close widget editor"
-            className="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-slate-200/60 cursor-pointer"
+            className="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-hover/60 cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -578,7 +578,7 @@ export default function WidgetEditorDrawer({
           <div
             role="tablist"
             aria-label="Widget editor views"
-            className="flex shrink-0 gap-3 overflow-x-auto border-b border-card-border bg-white px-4 sm:px-6"
+            className="flex shrink-0 gap-3 overflow-x-auto border-b border-card-border bg-card-bg px-4 sm:px-6"
             onBlur={event => {
               if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(queryPanel);
             }}
@@ -604,7 +604,7 @@ export default function WidgetEditorDrawer({
                 tabIndex={focusedTab === panel.id ? 0 : -1}
                 onFocus={() => setFocusedTab(panel.id)}
                 onClick={() => selectQueryPanel(panel.id)}
-                className="shrink-0 cursor-pointer whitespace-nowrap border-b-2 border-transparent px-1.5 py-3 text-sm font-semibold text-text-muted hover:bg-slate-50 hover:text-text-main active:bg-indigo-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-700 aria-selected:border-indigo-600 aria-selected:text-indigo-700"
+                className="shrink-0 cursor-pointer whitespace-nowrap border-b-2 border-transparent px-1.5 py-3 text-sm font-semibold text-text-muted hover:bg-surface-subtle hover:text-text-main active:bg-accent-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus aria-selected:border-accent aria-selected:text-accent-ink"
               >
                 {panel.label}
               </button>
@@ -617,8 +617,8 @@ export default function WidgetEditorDrawer({
           if (!sqlPreview.isIdle) sqlPreview.reset();
         }}>
           {error && (
-            <div role="alert" className="bg-red-50 border border-red-200 text-red-800 text-xs p-3 rounded-xl flex items-start gap-2">
-              <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+            <div role="alert" className="bg-danger-soft border border-danger-line text-danger-ink text-xs p-3 rounded-xl flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 text-danger shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
@@ -658,8 +658,8 @@ export default function WidgetEditorDrawer({
                     }}
                     className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
                       active
-                        ? 'bg-indigo-50 border-indigo-400 text-indigo-700 shadow-xs'
-                        : 'bg-white border-card-border text-text-muted hover:text-text-main'
+                        ? 'bg-accent-soft border-accent-line text-accent-ink shadow-xs'
+                        : 'bg-card-bg border-card-border text-text-muted hover:text-text-main'
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
@@ -700,9 +700,9 @@ export default function WidgetEditorDrawer({
 
           {/* 3. Custom SQL or visual data fields */}
           {isCustomSqlWidget ? (
-            <div className="space-y-2 p-3.5 rounded-xl bg-slate-50 border border-indigo-200">
+            <div className="space-y-2 p-3.5 rounded-xl bg-surface-subtle border border-accent-line">
               <div className="flex items-center justify-between">
-                <label htmlFor="widget-sql" className="text-xs font-bold text-indigo-900">
+                <label htmlFor="widget-sql" className="text-xs font-bold text-accent-ink">
                   Read-only SQL query
                 </label>
               </div>
@@ -712,18 +712,18 @@ export default function WidgetEditorDrawer({
                 onChange={(e) => setCustomSql(e.target.value)}
                 rows={8}
                 spellCheck={false}
-                className="w-full rounded-xl border border-card-border bg-slate-950 text-emerald-300 font-mono text-xs p-3"
+                className="w-full rounded-xl border border-card-border bg-inverse text-success-bright font-mono text-xs p-3"
               />
               {type !== 'table' && (
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="text-xs font-semibold">Value column
                     <input value={valueField} onChange={e => setValueField(e.target.value)}
-                      placeholder="Automatic" className="mt-1 w-full rounded-lg border border-card-border bg-white px-2 py-1.5" />
+                      placeholder="Automatic" className="mt-1 w-full rounded-lg border border-card-border bg-card-bg px-2 py-1.5" />
                   </label>
                   {type !== 'kpi' && (
                     <label className="text-xs font-semibold">Label column
                       <input value={labelField} onChange={e => setLabelField(e.target.value)}
-                        placeholder="Automatic" className="mt-1 w-full rounded-lg border border-card-border bg-white px-2 py-1.5" />
+                        placeholder="Automatic" className="mt-1 w-full rounded-lg border border-card-border bg-card-bg px-2 py-1.5" />
                     </label>
                   )}
                 </div>
@@ -739,7 +739,7 @@ export default function WidgetEditorDrawer({
             <select
               value={baseTable}
               onChange={(e) => handleTableChange(e.target.value)}
-              className="w-full rounded-xl border border-card-border bg-white px-3 py-2.5 text-sm font-medium"
+              className="w-full rounded-xl border border-card-border bg-card-bg px-3 py-2.5 text-sm font-medium"
             >
               {models.map(m => (
                 <option key={m.id} value={m.name}>
@@ -755,7 +755,7 @@ export default function WidgetEditorDrawer({
               <label className="block text-xs font-bold text-text-muted uppercase tracking-wider">
                 3. Columns to Show
               </label>
-              <div className="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto p-3 border border-card-border rounded-xl bg-slate-50">
+              <div className="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto p-3 border border-card-border rounded-xl bg-surface-subtle">
                 {visibleFields.map((f) => {
                   const checked = tableFields.includes(f.name);
                   return (
@@ -786,7 +786,7 @@ export default function WidgetEditorDrawer({
                 <select
                   value={metricFn}
                   onChange={(e) => setMetricFn(e.target.value as AggFunction)}
-                  className="rounded-xl border border-card-border bg-white px-3 py-2.5 text-xs font-bold"
+                  className="rounded-xl border border-card-border bg-card-bg px-3 py-2.5 text-xs font-bold"
                 >
                   <option value="SUM">Total (Sum)</option>
                   <option value="COUNT">Count of Records</option>
@@ -798,7 +798,7 @@ export default function WidgetEditorDrawer({
                 <select
                   value={metricField}
                   onChange={(e) => setMetricField(e.target.value)}
-                  className="rounded-xl border border-card-border bg-white px-3 py-2.5 text-xs font-medium"
+                  className="rounded-xl border border-card-border bg-card-bg px-3 py-2.5 text-xs font-medium"
                 >
                   {rankedMetricFields.map(f => (
                     <option key={f.id} value={f.name}>
@@ -819,7 +819,7 @@ export default function WidgetEditorDrawer({
               <select
                 value={dimSpec}
                 onChange={(e) => setDimSpec(e.target.value)}
-                className="w-full rounded-xl border border-card-border bg-white px-3 py-2.5 text-sm font-medium"
+                className="w-full rounded-xl border border-card-border bg-card-bg px-3 py-2.5 text-sm font-medium"
               >
                 <option value="">-- Choose Grouping Column --</option>
                 <optgroup label={`Columns on ${activeModel?.displayName || baseTable}`}>
@@ -850,8 +850,8 @@ export default function WidgetEditorDrawer({
                       onClick={() => setTimeGrain(g)}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold capitalize cursor-pointer border ${
                         timeGrain === g
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-slate-50 text-text-muted border-card-border'
+                          ? 'bg-accent text-on-accent border-accent'
+                          : 'bg-surface-subtle text-text-muted border-card-border'
                       }`}
                     >
                       {g}
@@ -861,16 +861,16 @@ export default function WidgetEditorDrawer({
               )}
 
               {isOrphanIdField && (
-                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 space-y-2 text-xs">
-                  <div className="flex items-center gap-1.5 font-bold text-amber-900">
-                    <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                <div className="bg-warning-soft border border-warning-line rounded-xl p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center gap-1.5 font-bold text-warning-ink">
+                    <Sparkles className="h-3.5 w-3.5 text-warning" />
                     Showing raw IDs? Link `{selectedDirectField.name}` to show human names:
                   </div>
                   <div className="flex gap-2">
                     <select
                       value={quickLinkTarget}
                       onChange={(e) => setQuickLinkTarget(e.target.value)}
-                      className="flex-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs"
+                      className="flex-1 rounded-lg border border-warning-line bg-card-bg px-2.5 py-1.5 text-xs"
                     >
                       <option value="">-- Pick Target Table --</option>
                       {models
@@ -885,7 +885,7 @@ export default function WidgetEditorDrawer({
                       type="button"
                       disabled={!quickLinkTarget || quickLinkMutation.isPending}
                       onClick={() => quickLinkMutation.mutate()}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-warning hover:bg-warning-ink text-warning-on font-bold cursor-pointer disabled:opacity-50"
                     >
                       <Link2 className="h-3.5 w-3.5" />
                       Link
@@ -907,7 +907,7 @@ export default function WidgetEditorDrawer({
               <select
                 value={format}
                 onChange={(e) => setFormat(e.target.value as 'default' | 'number' | 'currency' | 'percent')}
-                className="w-full rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-medium"
+                className="w-full rounded-xl border border-card-border bg-card-bg px-3 py-2 text-xs font-medium"
               >
                 <option value="default">Auto</option>
                 <option value="currency">Currency</option>
@@ -923,7 +923,7 @@ export default function WidgetEditorDrawer({
               <select
                 value={colSpan}
                 onChange={(e) => setColSpan(Number(e.target.value))}
-                className="w-full rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-medium"
+                className="w-full rounded-xl border border-card-border bg-card-bg px-3 py-2 text-xs font-medium"
               >
                 <option value={3}>1/4 Width (KPI)</option>
                 <option value={4}>1/3 Width</option>
@@ -942,7 +942,7 @@ export default function WidgetEditorDrawer({
                   <select
                     value={limit}
                     onChange={(e) => setLimit(Number(e.target.value))}
-                    className="w-full rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-medium"
+                    className="w-full rounded-xl border border-card-border bg-card-bg px-3 py-2 text-xs font-medium"
                   >
                     <option value={5}>Top 5</option>
                     <option value={10}>Top 10</option>
@@ -959,7 +959,7 @@ export default function WidgetEditorDrawer({
                     <select
                       value={sortMode}
                       onChange={(e) => setSortMode(e.target.value as 'metric_desc' | 'metric_asc' | 'dim_asc')}
-                      className="w-full rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-medium"
+                      className="w-full rounded-xl border border-card-border bg-card-bg px-3 py-2 text-xs font-medium"
                     >
                       <option value="metric_desc">Highest First</option>
                       <option value="metric_asc">Lowest First</option>
@@ -1002,7 +1002,7 @@ export default function WidgetEditorDrawer({
                 onChange={event => setQueryText(event.target.value)}
                 rows={14}
                 spellCheck={false}
-                className="w-full rounded-xl border border-card-border bg-slate-950 p-3 font-mono text-xs text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700"
+                className="w-full rounded-xl border border-card-border bg-inverse p-3 font-mono text-xs text-on-inverse focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
               />
             </section>
           )}
@@ -1015,7 +1015,7 @@ export default function WidgetEditorDrawer({
               aria-busy={sqlPreview.isPending}
               hidden={queryPanel !== 'sql'}
               tabIndex={0}
-              className="space-y-3 rounded-xl border border-card-border bg-slate-50 p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700"
+              className="space-y-3 rounded-xl border border-card-border bg-surface-subtle p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
               <h3 className="text-sm font-semibold text-text-main">Main KPI value query</h3>
               {sqlPreview.isPending && (
@@ -1025,11 +1025,11 @@ export default function WidgetEditorDrawer({
               )}
               {sqlPreview.error && (
                 <>
-                  <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
+                  <p role="alert" className="rounded-lg bg-danger-soft p-3 text-sm text-danger-ink">
                     {getApiErrorMessage(sqlPreview.error, sqlPreview.error.message)}
                   </p>
                   <button type="button" onClick={() => sqlPreview.mutate()}
-                    className="rounded-lg border border-card-border bg-white px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 active:bg-indigo-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700">
+                    className="rounded-lg border border-card-border bg-card-bg px-3 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-soft active:bg-accent-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
                     Retry generating SQL
                   </button>
                 </>
@@ -1040,9 +1040,9 @@ export default function WidgetEditorDrawer({
                     {sqlFilterContext ? 'Uses the current widget settings and applicable dashboard filters.' : 'Uses the current widget settings.'}
                   </p>
                   {sqlPreview.data.unappliedFilters.length > 0 && (
-                    <p className="text-xs text-amber-800">Filters this KPI could not apply: {sqlPreview.data.unappliedFilters.join(', ')}</p>
+                    <p className="text-xs text-warning-ink">Filters this KPI could not apply: {sqlPreview.data.unappliedFilters.join(', ')}</p>
                   )}
-                  <pre tabIndex={0} aria-label="SQL statement" className="max-h-60 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-white">
+                  <pre tabIndex={0} aria-label="SQL statement" className="max-h-60 overflow-auto rounded-lg bg-inverse p-3 text-xs text-on-inverse">
                     <code>{sqlPreview.data.sql}</code>
                   </pre>
                   <p className="text-xs font-semibold">Parameters in placeholder order</p>
@@ -1060,7 +1060,7 @@ export default function WidgetEditorDrawer({
             <section className="space-y-2 border-t border-card-border pt-4">
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" disabled={preview.isPending} onClick={() => preview.mutate()}
-                  className="inline-flex items-center gap-2 rounded-lg border border-card-border bg-white px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 active:bg-indigo-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:opacity-60">
+                  className="inline-flex items-center gap-2 rounded-lg border border-card-border bg-card-bg px-3 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-soft active:bg-accent-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-60">
                   {preview.isPending && <Loader2 aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" />}
                   {preview.isPending ? 'Running preview…' : 'Preview query'}
                 </button>
@@ -1069,7 +1069,7 @@ export default function WidgetEditorDrawer({
                 </span>
               </div>
               {preview.error && (
-                <p role="alert" className="text-sm text-red-800">
+                <p role="alert" className="text-sm text-danger-ink">
                   {getApiErrorMessage(preview.error, preview.error.message)}
                 </p>
               )}
@@ -1091,11 +1091,11 @@ export default function WidgetEditorDrawer({
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-card-border bg-slate-50 flex items-center justify-end gap-3">
+        <div className="px-6 py-4 border-t border-card-border bg-surface-subtle flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-bold text-text-muted bg-white border border-card-border rounded-xl cursor-pointer"
+            className="px-4 py-2 text-xs font-bold text-text-muted bg-card-bg border border-card-border rounded-xl cursor-pointer"
           >
             Cancel
           </button>
@@ -1103,7 +1103,7 @@ export default function WidgetEditorDrawer({
             type="button"
             disabled={saveMutation.isPending}
             onClick={() => saveMutation.mutate()}
-            className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl shadow-sm cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-on-accent bg-accent hover:bg-accent-hover rounded-xl shadow-sm cursor-pointer disabled:opacity-50"
           >
             {saveMutation.isPending && <Loader2 aria-hidden="true" className="h-3.5 w-3.5 motion-safe:animate-spin" />}
             {saveMutation.isPending ? 'Saving…' : editingWidget ? 'Save widget' : 'Add widget'}

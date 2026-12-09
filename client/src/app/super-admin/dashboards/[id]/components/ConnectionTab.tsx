@@ -74,9 +74,17 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
   });
 
   const introspectMutation = useMutation({
-    mutationFn: () => api.post(`/dashboards/${dashboardId}/introspect`),
-    onSuccess: () => {
-      setConnSuccess('Live introspection sync completed successfully. Tables & relations synchronized.');
+    mutationFn: () =>
+      api.post<{ hiddenSensitiveFields?: Array<{ table: string; field: string }> }>(
+        `/dashboards/${dashboardId}/introspect`
+      ),
+    onSuccess: (res) => {
+      const hidden = res.data?.hiddenSensitiveFields || [];
+      setConnSuccess(
+        hidden.length > 0
+          ? `Live introspection sync completed. ${hidden.length} sensitive column(s) (${hidden.slice(0, 3).map(h => `${h.table}.${h.field}`).join(', ')}) were hidden by default — review them in Data Model.`
+          : 'Live introspection sync completed successfully. Tables & relations synchronized.'
+      );
       setConnError('');
       queryClient.invalidateQueries({ queryKey: ['relations', dashboardId] });
       queryClient.invalidateQueries({ queryKey: ['data-sources'] });
@@ -104,13 +112,13 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-      <div className="md:col-span-2 bg-white border border-card-border rounded-2xl p-6.5 shadow-md space-y-6">
+      <div className="md:col-span-2 bg-card-bg border border-card-border rounded-2xl p-6.5 shadow-md space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-bold text-text-main">Database Credentials</h2>
           {dashboard?.dataSource && (
             <Link
               href={`/super-admin/data-sources/${dashboard.dataSource.id}`}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-3 py-1.5 rounded-xl hover:bg-indigo-100 transition-colors"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-accent-ink bg-accent-soft border border-accent-line px-3 py-1.5 rounded-xl hover:bg-accent-subtle transition-colors"
             >
               <Server className="h-3.5 w-3.5" />
               Data Source: {dashboard.dataSource.name}
@@ -120,13 +128,13 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
         </div>
         
         {connSuccess && (
-          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm p-4 rounded-xl flex items-center gap-2.5">
-            <Check className="h-4.5 w-4.5 text-emerald-600 shrink-0" />
+          <div className="bg-success-soft border border-success-line text-success-ink text-sm p-4 rounded-xl flex items-center gap-2.5">
+            <Check className="h-4.5 w-4.5 text-success shrink-0" />
             <span className="font-semibold leading-relaxed">{connSuccess}</span>
           </div>
         )}
         {connError && (
-          <div className="bg-red-50 border border-red-200 text-red-800 text-sm p-4 rounded-xl leading-relaxed">
+          <div className="bg-danger-soft border border-danger-line text-danger-ink text-sm p-4 rounded-xl leading-relaxed">
             {connError}
           </div>
         )}
@@ -139,7 +147,7 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
               required
               value={host}
               onChange={(e) => setHost(e.target.value)}
-              className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-4 text-text-main placeholder-slate-400 sm:text-sm"
+              className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-4 text-text-main placeholder-slate-400 sm:text-sm"
               placeholder="127.0.0.1"
             />
           </div>
@@ -151,7 +159,7 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
               required
               value={port}
               onChange={(e) => setPort(e.target.value)}
-              className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-4 text-text-main placeholder-slate-400 sm:text-sm"
+              className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-4 text-text-main placeholder-slate-400 sm:text-sm"
               placeholder="3306"
             />
           </div>
@@ -163,20 +171,20 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-4 text-text-main placeholder-slate-400 sm:text-sm"
+              className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-4 text-text-main placeholder-slate-400 sm:text-sm"
               placeholder="root"
             />
           </div>
 
           <div>
             <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-2">
-              Password <span className="text-slate-400 font-normal lowercase">(skip update if blank)</span>
+              Password <span className="text-text-muted font-normal lowercase">(skip update if blank)</span>
             </label>
             <input
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-4 text-text-main placeholder-slate-400 sm:text-sm"
+              className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-4 text-text-main placeholder-slate-400 sm:text-sm"
               placeholder="••••••••"
             />
           </div>
@@ -188,7 +196,7 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
               required
               value={database}
               onChange={(e) => setDatabase(e.target.value)}
-              className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-4 text-text-main placeholder-slate-400 sm:text-sm"
+              className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-4 text-text-main placeholder-slate-400 sm:text-sm"
               placeholder="sales_db"
             />
           </div>
@@ -199,7 +207,7 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
                 type="checkbox"
                 checked={sslEnabled}
                 onChange={(e) => setSslEnabled(e.target.checked)}
-                className="h-4.5 w-4.5 rounded border-card-border bg-white text-indigo-600 focus:ring-indigo-500"
+                className="h-4.5 w-4.5 rounded border-card-border bg-card-bg text-accent focus:ring-focus"
               />
               Secure SSL Connection Required
             </label>
@@ -209,7 +217,7 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
             <button
               type="submit"
               disabled={saveConnectionMutation.isPending}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-5 py-3 text-sm font-bold text-white shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 px-5 py-3 text-sm font-bold text-on-accent shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-50"
             >
               <Save className="h-4 w-4" />
               Save Settings
@@ -219,7 +227,7 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
               type="button"
               onClick={() => introspectMutation.mutate()}
               disabled={introspectMutation.isPending || !dashboard?.connection}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 px-5 py-3 text-sm font-bold text-white shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-success hover:bg-success-ink active:scale-95 px-5 py-3 text-sm font-bold text-success-on shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-50"
             >
               <Play className="h-4 w-4" />
               {introspectMutation.isPending ? 'Syncing Schema...' : 'Trigger Live Introspection'}
@@ -228,20 +236,20 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
         </form>
       </div>
 
-      <div className="bg-white rounded-2xl border border-card-border p-6 flex flex-col justify-between shadow-md">
+      <div className="bg-card-bg rounded-2xl border border-card-border p-6 flex flex-col justify-between shadow-md">
         <div>
-          <div className="h-9 w-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-4 border border-indigo-100">
+          <div className="h-9 w-9 rounded-xl bg-accent-soft text-accent flex items-center justify-center mb-4 border border-accent-line">
             <Settings className="h-4.5 w-4.5" />
           </div>
           <h3 className="text-text-main font-bold text-base mb-2">Dev Sandboxing Note</h3>
           <p className="text-text-muted text-xs leading-relaxed mb-4">
             Use the mock customer database provided by your local MySQL installation to test dashboard generation.
           </p>
-          <div className="bg-slate-50 p-4 rounded-xl border border-card-border font-mono text-[11px] text-slate-600 space-y-2">
-            <div><span className="text-slate-400 uppercase tracking-widest text-[9px] block">Host:</span><span className="text-indigo-600 font-bold">127.0.0.1</span></div>
-            <div className="border-t border-slate-200 pt-1.5"><span className="text-slate-400 uppercase tracking-widest text-[9px] block">Port:</span><span className="text-indigo-600 font-bold">3306</span></div>
-            <div className="border-t border-slate-200 pt-1.5"><span className="text-slate-400 uppercase tracking-widest text-[9px] block">User:</span><span className="text-indigo-600 font-bold">YOUR_USER</span></div>
-            <div className="border-t border-slate-200 pt-1.5"><span className="text-slate-400 uppercase tracking-widest text-[9px] block">Database:</span><span className="text-emerald-700 font-bold">dashmint_customer</span></div>
+          <div className="bg-surface-subtle p-4 rounded-xl border border-card-border font-mono text-[11px] text-text-muted space-y-2">
+            <div><span className="text-text-muted uppercase tracking-widest text-[9px] block">Host:</span><span className="text-accent font-bold">127.0.0.1</span></div>
+            <div className="border-t border-card-border pt-1.5"><span className="text-text-muted uppercase tracking-widest text-[9px] block">Port:</span><span className="text-accent font-bold">3306</span></div>
+            <div className="border-t border-card-border pt-1.5"><span className="text-text-muted uppercase tracking-widest text-[9px] block">User:</span><span className="text-accent font-bold">YOUR_USER</span></div>
+            <div className="border-t border-card-border pt-1.5"><span className="text-text-muted uppercase tracking-widest text-[9px] block">Database:</span><span className="text-success-ink font-bold">dashmint_customer</span></div>
           </div>
         </div>
       </div>

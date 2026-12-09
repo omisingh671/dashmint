@@ -36,6 +36,17 @@ node --test docs/audit/qa/connections.mjs
 
 The connection test creates two uniquely named synthetic schemas, grants the existing fixture reader access, and removes its fixtures after the run. It also opens a loopback listener that delays the MySQL handshake for the timeout and cancellation cases.
 
+## Review visibility and existing grants
+
+Build the server and use an approved read-only account for the platform metadata database. Supply the connection URL to the process as `DASHMINT_VISIBILITY_AUDIT_DB` through the environment’s credential mechanism.
+
+```powershell
+npm run build --workspace=server
+node docs/audit/qa/sensitive-access.mjs
+```
+
+The inventory lists currently visible fields that match the application's sensitivity rules, dashboard and report read/export counts, and authored SQL assets that need manual review. It accesses platform metadata only and leaves visibility and grants unchanged. It omits recipient identities and SQL text from output. Keep the resulting inventory within the approved review environment. Review flagged items with the data owner before changing existing visibility or access.
+
 ## Fixture notes
 
 - The fixture intentionally has an exact zero, a missing amount, a repeated external order reference, two customers with the same person label, multiple child lines, payment/finance statuses, exact decimals, adjacent large IDs, fractional date boundaries and quoted multiline operations notes.

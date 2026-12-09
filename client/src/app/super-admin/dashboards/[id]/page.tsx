@@ -29,7 +29,7 @@ function ConnectionPageContent() {
   if (legacyTab && ['reports', 'prisma', 'schema', 'relations'].includes(legacyTab)) {
     return (
       <div className="flex items-center justify-center p-12">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-accent border-t-transparent" />
       </div>
     );
   }
@@ -42,7 +42,7 @@ export default function DashboardConnectionPage() {
     <Suspense
       fallback={
         <div className="flex items-center justify-center p-12">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-accent border-t-transparent" />
         </div>
       }
     >

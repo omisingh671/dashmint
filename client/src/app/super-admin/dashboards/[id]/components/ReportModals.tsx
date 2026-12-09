@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
 import { Eye, Search } from 'lucide-react';
 import TableCellValue from '@/components/TableCellValue';
 import { formatDisplayName } from '@/lib/utils';
 import { AdminUserSummary, getApiErrorMessage } from '@/lib/types';
+import { useDialogFocus } from '@/lib/useDialogFocus';
 import { ReportRecord, ReportSuggestionItem } from './reportPresetMapper';
 
 interface AssignmentUpdateState {
@@ -32,13 +33,24 @@ export function ReportAssignmentsModal({
   onClose,
   isSaving
 }: ReportAssignmentsModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useDialogFocus(Boolean(report), onClose, dialogRef);
+
   if (!report) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-      <div className="bg-white border border-card-border rounded-2xl w-full max-w-lg shadow-2xl p-6.5 space-y-5 flex flex-col max-h-[85vh]">
+    <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-scrim/60 backdrop-blur-xs">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="bg-card-bg border border-card-border rounded-2xl w-full max-w-lg shadow-2xl p-6.5 space-y-5 flex flex-col max-h-[85vh] focus:outline-none"
+      >
         <div>
-          <h3 className="text-base font-bold text-text-main">Delegate report assignments</h3>
+          <h3 id={titleId} className="text-base font-bold text-text-main">Delegate report assignments</h3>
           <p className="text-xs text-text-muted mt-0.5">
             Admins open &ldquo;{report.name}&rdquo; from Assigned reports. Manage dashboard access separately in Admin Users.
           </p>
@@ -61,7 +73,7 @@ export function ReportAssignmentsModal({
                           [admin.id]: { ...prev[admin.id], assigned: checked }
                         }));
                       }}
-                      className="h-4 w-4 rounded border-card-border text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      className="h-4 w-4 rounded border-card-border text-accent focus:ring-focus cursor-pointer"
                     />
                     <span className="text-xs text-text-main font-semibold">{admin.email}</span>
                   </label>
@@ -78,7 +90,7 @@ export function ReportAssignmentsModal({
                             [admin.id]: { ...prev[admin.id], canExport: checked }
                           }));
                         }}
-                        className="h-3.5 w-3.5 rounded border-card-border text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        className="h-3.5 w-3.5 rounded border-card-border text-accent focus:ring-focus cursor-pointer"
                       />
                       Allow CSV Export
                     </label>
@@ -97,7 +109,7 @@ export function ReportAssignmentsModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-bold text-text-muted hover:text-text-main border border-card-border rounded-xl bg-white hover:bg-slate-50 transition-all cursor-pointer"
+            className="px-4 py-2 text-xs font-bold text-text-muted hover:text-text-main border border-card-border rounded-xl bg-card-bg hover:bg-surface-subtle transition-all cursor-pointer"
           >
             Cancel
           </button>
@@ -105,7 +117,7 @@ export function ReportAssignmentsModal({
             type="button"
             onClick={onSave}
             disabled={isSaving}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-bold text-white shadow-md transition-all cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-accent hover:bg-accent-hover px-4 py-2 text-xs font-bold text-on-accent shadow-md transition-all cursor-pointer disabled:opacity-50"
           >
             Save Assignments
           </button>
@@ -137,15 +149,26 @@ export function ReportPreviewModal({
   error,
   onClose
 }: ReportPreviewModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useDialogFocus(Boolean(report), onClose, dialogRef);
+
   if (!report) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-      <div className="bg-white border border-card-border rounded-2xl w-full max-w-5xl shadow-2xl p-6.5 space-y-5 flex flex-col max-h-[85vh]">
-        <div className="flex items-center justify-between border-b border-card-border pb-4">
-          <div>
-            <h3 className="text-base font-bold text-text-main flex items-center gap-2">
-              <span className="p-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg">
+    <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-scrim/60 backdrop-blur-xs">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="bg-card-bg border border-card-border rounded-2xl w-full max-w-5xl shadow-2xl p-6.5 space-y-5 flex flex-col max-h-[85vh] focus:outline-none"
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-card-border pb-4">
+          <div className="min-w-0">
+            <h3 id={titleId} className="text-base font-bold text-text-main flex items-center gap-2">
+              <span className="p-1.5 bg-success-soft border border-success-line text-success-ink rounded-lg">
                 <Eye className="h-4 w-4" />
               </span>
               Query Execution Preview: {report.name}
@@ -157,25 +180,25 @@ export function ReportPreviewModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 text-xs font-bold text-text-muted hover:text-text-main border border-card-border rounded-lg bg-white hover:bg-slate-50 transition-all cursor-pointer"
+            className="px-3 py-1.5 text-xs font-bold text-text-muted hover:text-text-main border border-card-border rounded-lg bg-card-bg hover:bg-surface-subtle transition-all cursor-pointer"
           >
             Close Preview
           </button>
         </div>
 
-        <div className="flex-1 overflow-auto bg-slate-50 border border-card-border rounded-2xl p-4.5 min-h-62.5 flex flex-col justify-center relative">
+        <div className="flex-1 overflow-auto bg-surface-subtle border border-card-border rounded-2xl p-4.5 min-h-62.5 flex flex-col justify-center relative">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-12 gap-3 text-text-muted">
-              <div className="h-7 w-7 animate-spin rounded-full border-3 border-indigo-500 border-t-transparent" />
+              <div className="h-7 w-7 animate-spin rounded-full border-3 border-accent border-t-transparent" />
               <span className="text-xs font-bold tracking-wide">Compiling SQL and querying database...</span>
             </div>
           ) : error ? (
-            <div className="bg-red-50 border border-red-200 text-red-800 text-xs p-4 rounded-xl space-y-1.5 leading-relaxed self-stretch">
+            <div className="bg-danger-soft border border-danger-line text-danger-ink text-xs p-4 rounded-xl space-y-1.5 leading-relaxed self-stretch">
               <div className="font-bold">Query Execution Failed</div>
-              <p className="font-mono text-[11px] bg-white p-3 rounded-lg border border-red-100 select-all overflow-x-auto">
+              <p className="font-mono text-[11px] bg-card-bg p-3 rounded-lg border border-danger-line select-all overflow-x-auto">
                 {getApiErrorMessage(error, error instanceof Error ? error.message : 'Internal database query failure')}
               </p>
-              <p className="text-[10px] text-red-600 font-medium">
+              <p className="text-[10px] text-danger font-medium">
                 This error usually indicates a mismatch in base tables, join conditions, or missing schema fields.
               </p>
             </div>
@@ -185,12 +208,12 @@ export function ReportPreviewModal({
             </div>
           ) : previewData ? (
             <div className="overflow-x-auto w-full h-full align-top">
-              <table className="min-w-full divide-y divide-slate-200 text-xs text-slate-700 bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-                <thead className="bg-slate-100/70">
-                  <tr className="text-[10px] text-slate-500 font-bold uppercase tracking-wider text-left border-b border-slate-200">
+              <table className="min-w-full divide-y divide-card-border text-xs text-text-main bg-card-bg border border-card-border rounded-xl overflow-hidden shadow-xs">
+                <thead className="bg-surface-hover/70">
+                  <tr className="text-[10px] text-text-muted font-bold uppercase tracking-wider text-left border-b border-card-border">
                     {previewData.columns?.map((col) => (
                       <th key={col.name} className="py-3 px-4 font-mono text-[10px] whitespace-nowrap">
-                        <span className="text-slate-800 font-bold tracking-tight block normal-case font-sans text-xs mb-0.5">
+                        <span className="text-text-main font-bold tracking-tight block normal-case font-sans text-xs mb-0.5">
                           {formatDisplayName(col.displayName)}
                         </span>
                         {col.name}
@@ -198,9 +221,9 @@ export function ReportPreviewModal({
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 font-medium">
+                <tbody className="divide-y divide-card-border font-medium">
                   {previewData.data?.map((row, rIdx) => (
-                    <tr key={rIdx} className="hover:bg-slate-50/50 transition-colors">
+                    <tr key={rIdx} className="hover:bg-surface-subtle/50 transition-colors">
                       {previewData.columns?.map((col) => (
                         <td key={col.name} className="py-2.5 px-4 font-mono text-[11px] whitespace-nowrap">
                           {row[col.name] !== null && row[col.name] !== undefined ? (
@@ -210,7 +233,7 @@ export function ReportPreviewModal({
                               maxLength={38}
                             />
                           ) : (
-                            <span className="text-slate-400 italic font-sans text-[10px]">NULL</span>
+                            <span className="text-text-muted italic font-sans text-[10px]">NULL</span>
                           )}
                         </td>
                       ))}
@@ -226,9 +249,9 @@ export function ReportPreviewModal({
           <div className="text-[11px] text-text-muted font-semibold">
             {previewData && !isLoading && !error && (
               <span>
-                Previewing first <span className="text-indigo-600 font-bold">{previewData.data?.length ?? 0}</span> rows
+                Previewing first <span className="text-accent font-bold">{previewData.data?.length ?? 0}</span> rows
                 out of{' '}
-                <span className="text-indigo-600 font-bold">
+                <span className="text-accent font-bold">
                   {previewData.totalCount ?? previewData.pagination?.total ?? 0}
                 </span>{' '}
                 total matching records.
@@ -238,7 +261,7 @@ export function ReportPreviewModal({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 px-5 py-2 text-xs font-bold text-white shadow-md transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-inverse hover:bg-inverse-hover px-5 py-2 text-xs font-bold text-on-inverse shadow-md transition-all cursor-pointer"
           >
             Close Preview
           </button>
@@ -265,6 +288,9 @@ export function ReportSuggestionsModal({
 }: ReportSuggestionsModalProps) {
   const [search, setSearch] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | 'joined' | 'agg' | 'list'>('all');
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useDialogFocus(isOpen, onClose, dialogRef);
 
   const filteredSuggestions = useMemo(() => {
     const list = suggestions || [];
@@ -287,11 +313,18 @@ export function ReportSuggestionsModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-      <div className="bg-white border border-card-border rounded-2xl w-full max-w-4xl shadow-2xl p-6.5 space-y-4 flex flex-col max-h-[85vh]">
-        <div className="flex items-center justify-between border-b border-card-border pb-4">
+    <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-scrim/60 backdrop-blur-xs">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="bg-card-bg border border-card-border rounded-2xl w-full max-w-4xl shadow-2xl p-6.5 space-y-4 flex flex-col max-h-[85vh] focus:outline-none"
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-card-border pb-4">
           <div>
-            <h3 className="text-base font-bold text-text-main">Auto-Suggested Reports</h3>
+            <h3 id={titleId} className="text-base font-bold text-text-main">Auto-Suggested Reports</h3>
             <p className="text-xs text-text-muted mt-1">
               Curated joined, summary, and overview reports ranked across your tables.
             </p>
@@ -299,7 +332,7 @@ export function ReportSuggestionsModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 text-xs font-bold text-text-muted hover:text-text-main border border-card-border rounded-lg bg-white hover:bg-slate-50 transition-all cursor-pointer"
+            className="px-3 py-1.5 text-xs font-bold text-text-muted hover:text-text-main border border-card-border rounded-lg bg-card-bg hover:bg-surface-subtle transition-all cursor-pointer"
           >
             Close
           </button>
@@ -308,16 +341,16 @@ export function ReportSuggestionsModal({
         {!isLoading && suggestions && suggestions.length > 0 && (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="relative flex-1">
-              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="h-3.5 w-3.5 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search by table or report name..."
-                className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-card-border text-xs bg-white"
+                className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-card-border text-xs bg-card-bg"
               />
             </div>
-            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-xl border border-card-border shrink-0">
+            <div className="flex items-center gap-1 bg-surface-hover p-0.5 rounded-xl border border-card-border shrink-0">
               {(
                 [
                   { id: 'all', label: 'All' },
@@ -331,7 +364,7 @@ export function ReportSuggestionsModal({
                   type="button"
                   onClick={() => setKindFilter(tab.id)}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
-                    kindFilter === tab.id ? 'bg-white text-indigo-600 shadow-xs' : 'text-text-muted hover:text-text-main'
+                    kindFilter === tab.id ? 'bg-card-bg text-accent shadow-xs' : 'text-text-muted hover:text-text-main'
                   }`}
                 >
                   {tab.label}
@@ -344,7 +377,7 @@ export function ReportSuggestionsModal({
         <div className="flex-1 overflow-y-auto min-h-62.5 pr-2">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-16 gap-3 text-text-muted">
-              <div className="h-7 w-7 animate-spin rounded-full border-3 border-indigo-500 border-t-transparent" />
+              <div className="h-7 w-7 animate-spin rounded-full border-3 border-accent border-t-transparent" />
               <span className="text-xs font-bold tracking-wide">Analyzing tables and generating blueprints...</span>
             </div>
           ) : filteredSuggestions.length === 0 ? (
@@ -357,16 +390,16 @@ export function ReportSuggestionsModal({
                 const isJoined = sug.joins.length > 0;
                 const isAgg = sug.columns.some(c => c.function && c.function !== 'NONE');
                 const typeBadgeColor = isJoined
-                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                  ? 'bg-info-soft text-info-ink border-info-line'
                   : isAgg
-                    ? 'bg-purple-50 text-purple-700 border-purple-200'
-                    : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                    ? 'bg-accent-soft text-accent-ink border-accent-line'
+                    : 'bg-success-soft text-success-ink border-success-line';
                 const typeLabel = isJoined ? 'Joined Detail' : isAgg ? 'Aggregate Summary' : 'Detailed List';
 
                 return (
                   <div
                     key={sug.id}
-                    className="group border border-card-border hover:border-indigo-200 rounded-2xl p-5 bg-slate-50/50 hover:bg-white transition-all flex flex-col justify-between shadow-xs"
+                    className="group border border-card-border hover:border-accent-line rounded-2xl p-5 bg-surface-subtle/50 hover:bg-card-bg transition-all flex flex-col justify-between shadow-xs"
                   >
                     <div className="space-y-2.5">
                       <div className="flex justify-between items-start gap-3.5">
@@ -377,20 +410,20 @@ export function ReportSuggestionsModal({
                       </div>
                       <p className="text-[11px] text-text-muted leading-relaxed font-semibold">{sug.description}</p>
                       <div className="flex flex-wrap gap-2 text-[10px] font-mono text-text-muted pt-1">
-                        <span className="bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">Base: {sug.baseTable}</span>
+                        <span className="bg-surface-hover border border-card-border px-2 py-0.5 rounded">Base: {sug.baseTable}</span>
                         {sug.joins.length > 0 && (
-                          <span className="bg-blue-50 border border-blue-100 text-blue-800 px-2 py-0.5 rounded">
+                          <span className="bg-info-soft border border-info-line text-info-ink px-2 py-0.5 rounded">
                             Joins: {sug.joins.length}
                           </span>
                         )}
-                        <span className="bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">Cols: {sug.columns.length}</span>
+                        <span className="bg-surface-hover border border-card-border px-2 py-0.5 rounded">Cols: {sug.columns.length}</span>
                       </div>
                     </div>
                     <div className="pt-4 flex justify-end">
                       <button
                         type="button"
                         onClick={() => onApply(sug)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 group-hover:bg-indigo-600 group-hover:text-white group-hover:border-transparent rounded-xl transition-all duration-200 cursor-pointer shadow-sm"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-accent-ink bg-accent-soft border border-accent-line group-hover:bg-accent group-hover:text-on-accent group-hover:border-transparent rounded-xl transition-all duration-200 cursor-pointer shadow-sm"
                       >
                         Load Suggestion
                       </button>
@@ -406,7 +439,7 @@ export function ReportSuggestionsModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 text-xs font-bold text-text-muted hover:text-text-main border border-card-border rounded-xl bg-white hover:bg-slate-50 transition-all cursor-pointer"
+            className="px-5 py-2 text-xs font-bold text-text-muted hover:text-text-main border border-card-border rounded-xl bg-card-bg hover:bg-surface-subtle transition-all cursor-pointer"
           >
             Close
           </button>

@@ -77,6 +77,7 @@ export default function AiPromptBar({
   const [prompt, setPrompt] = useState('');
   const [preview, setPreview] = useState<AiPromptResponse | null>(null);
   const [pinnedNotice, setPinnedNotice] = useState<string | null>(null);
+  const [mobileExpanded, setMobileExpanded] = useState(false);
 
   const { data: suggestionsData } = useQuery<{ prompts: string[] }>({
     queryKey: ['ai-suggestions', dashboardId],
@@ -163,10 +164,28 @@ export default function AiPromptBar({
   return (
     <div className="space-y-3">
       {/* Compact AI Prompt Bar */}
-      <div className="bg-white border border-indigo-200/80 rounded-2xl p-3.5 shadow-xs bg-linear-to-r from-indigo-50/50 via-white to-violet-50/40">
-        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-indigo-600 text-white text-[11px] font-bold tracking-wide shadow-xs">
+      <div className="bg-card-bg border border-accent-line/80 rounded-2xl p-3 sm:p-3.5 shadow-xs bg-linear-to-r from-accent-soft/50 via-card-bg to-accent-soft/40">
+        <div className="flex sm:hidden items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-accent text-on-accent text-[11px] font-bold tracking-wide shadow-xs">
+            <Sparkles className="h-3.5 w-3.5" />
+            {isSuperAdmin ? 'AI Builder' : 'Ask Your Data'}
+          </span>
+          <button
+            type="button"
+            aria-expanded={mobileExpanded}
+            onClick={() => setMobileExpanded(prev => !prev)}
+            className="text-xs font-bold text-accent-ink px-2.5 py-1 rounded-lg bg-accent-soft border border-accent-line cursor-pointer"
+          >
+            {mobileExpanded ? 'Hide AI Bar' : 'Ask AI'}
+          </button>
+        </div>
+
+        <form
+          onSubmit={handleSubmit}
+          className={`${mobileExpanded ? 'mt-2.5 flex' : 'hidden sm:flex'} flex-col sm:flex-row sm:items-center gap-2.5`}
+        >
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-accent text-on-accent text-[11px] font-bold tracking-wide shadow-xs">
               <Sparkles className="h-3.5 w-3.5" />
               {isSuperAdmin ? 'AI Builder' : 'Ask Your Data'}
             </span>
@@ -182,14 +201,14 @@ export default function AiPromptBar({
                   ? 'Ask in plain English (e.g. "Top 5 properties by revenue" or "Monthly bookings trend")'
                   : 'Ask a question about your data (e.g. "Total revenue" or "Breakdown by status")'
               }
-              className="w-full px-3.5 py-2 pr-10 rounded-xl bg-white border border-card-border text-xs sm:text-sm text-text-main placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400"
+              className="w-full px-3.5 py-2 pr-10 rounded-xl bg-card-bg border border-card-border text-xs sm:text-sm text-text-main placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-focus/30 focus:border-accent-line"
             />
             {prompt && !askMutation.isPending && (
               <button
                 type="button"
                 onClick={() => setPrompt('')}
                 aria-label="Clear prompt"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-text-muted hover:text-text-muted cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -199,7 +218,7 @@ export default function AiPromptBar({
           <button
             type="submit"
             disabled={!prompt.trim() || askMutation.isPending}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold shadow-xs cursor-pointer transition-colors shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-inverse hover:bg-inverse-hover disabled:opacity-45 disabled:cursor-not-allowed text-on-inverse text-xs font-bold shadow-xs cursor-pointer transition-colors shrink-0"
           >
             {askMutation.isPending ? (
               <>
@@ -217,9 +236,9 @@ export default function AiPromptBar({
 
         {/* Starter Prompt Chips */}
         {starterPrompts.length > 0 && (
-          <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1 inline-flex items-center gap-1 shrink-0">
-              <Wand2 className="h-3 w-3 text-indigo-500" />
+          <div className={`${mobileExpanded ? 'flex' : 'hidden sm:flex'} mt-2.5 items-center gap-1.5 flex-wrap`}>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted mr-1 inline-flex items-center gap-1 shrink-0">
+              <Wand2 className="h-3 w-3 text-accent" />
               Try:
             </span>
             {starterPrompts.map((chip) => (
@@ -228,7 +247,7 @@ export default function AiPromptBar({
                 type="button"
                 disabled={askMutation.isPending}
                 onClick={() => handleChipClick(chip)}
-                className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-card-border hover:border-indigo-300 text-[11px] font-medium text-text-muted hover:text-indigo-700 transition-colors cursor-pointer disabled:opacity-50 text-left leading-snug max-w-full"
+                className="px-2.5 py-1.5 rounded-xl bg-card-bg hover:bg-accent-soft border border-card-border hover:border-accent-line text-[11px] font-medium text-text-muted hover:text-accent-ink transition-colors cursor-pointer disabled:opacity-50 text-left leading-snug max-w-full"
               >
                 {chip}
               </button>
@@ -238,22 +257,22 @@ export default function AiPromptBar({
 
         {/* Inline Error or Pin Confirmation */}
         {askError && (
-          <div className="mt-2.5 flex items-center gap-2 px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
+          <div className="mt-2.5 flex items-center gap-2 px-3 py-2 rounded-xl bg-danger-soft border border-danger-line text-xs text-danger-ink">
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{askError}</span>
           </div>
         )}
 
         {pinnedNotice && (
-          <div className="mt-2.5 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium">
+          <div className="mt-2.5 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-success-soft border border-success-line text-xs text-success-ink font-medium">
             <span className="inline-flex items-center gap-1.5">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="h-4 w-4 text-success shrink-0" />
               {pinnedNotice}
             </span>
             <button
               type="button"
               onClick={() => setPinnedNotice(null)}
-              className="text-emerald-600 hover:text-emerald-800 cursor-pointer"
+              className="text-success hover:text-success-ink cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -263,17 +282,17 @@ export default function AiPromptBar({
 
       {/* Live Preview Card */}
       {preview && syntheticWidget && (
-        <div className="bg-white border-2 border-indigo-400/70 rounded-2xl shadow-sm overflow-hidden">
-          <div className="px-4 py-2.5 bg-indigo-50/70 border-b border-indigo-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="bg-card-bg border-2 border-accent-line/70 rounded-2xl shadow-sm overflow-hidden">
+          <div className="px-4 py-2.5 bg-accent-soft/70 border-b border-accent-line flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-extrabold uppercase tracking-wider">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent text-on-accent text-[10px] font-extrabold uppercase tracking-wider">
                 <Sparkles className="h-3 w-3" />
                 Live AI Preview
               </span>
-              <span className="text-[11px] font-semibold text-slate-600">
+              <span className="text-[11px] font-semibold text-text-muted">
                 {preview.proposal.explanation}
               </span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-700">
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-card-bg border border-accent-line text-accent-ink">
                 {PROVIDER_LABELS[preview.providerUsed] || preview.providerUsed}
               </span>
             </div>
@@ -284,7 +303,7 @@ export default function AiPromptBar({
                   type="button"
                   disabled={pinMutation.isPending}
                   onClick={() => pinMutation.mutate(preview.proposal)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-xs font-bold shadow-xs cursor-pointer"
                 >
                   {pinMutation.isPending ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -297,7 +316,7 @@ export default function AiPromptBar({
               <button
                 type="button"
                 onClick={() => setPreview(null)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-card-border text-xs font-bold text-text-muted cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-card-bg hover:bg-surface-hover border border-card-border text-xs font-bold text-text-muted cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
                 Dismiss
@@ -306,20 +325,20 @@ export default function AiPromptBar({
           </div>
 
           {preview.proposal.warning && (
-            <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-900 flex items-center gap-2 font-medium">
-              <AlertCircle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+            <div className="px-4 py-2 bg-warning-soft border-b border-warning-line text-xs text-warning-ink flex items-center gap-2 font-medium">
+              <AlertCircle className="h-3.5 w-3.5 text-warning shrink-0" />
               <span>{preview.proposal.warning}</span>
             </div>
           )}
 
           {pinError && (
-            <div className="px-4 py-2 bg-rose-50 border-b border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+            <div className="px-4 py-2 bg-danger-soft border-b border-danger-line text-xs text-danger-ink flex items-center gap-2">
               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
               <span>{pinError}</span>
             </div>
           )}
 
-          <div className="p-4 bg-slate-50/40">
+          <div className="p-4 bg-surface-subtle/40">
             <div className={preview.proposal.type === 'kpi' ? 'max-w-sm' : 'w-full'}>
               {preview.proposal.type === 'kpi' ? (
                 <KpiCardWidget

@@ -280,13 +280,13 @@ export default function ChartWidget({
   };
 
   return (
-    <div className="bg-white border border-card-border rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow h-full flex flex-col">
+    <div className="bg-card-bg border border-card-border rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow h-full flex flex-col">
       <div className="flex items-start justify-between gap-3 mb-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-black text-text-main tracking-tight truncate">{widget.title}</h3>
             {isSourceOfCrossFilter && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full shrink-0">
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-accent-soft text-accent-ink border border-accent-line px-2 py-0.5 rounded-full shrink-0">
                 <Filter className="h-2.5 w-2.5" /> Filtering
               </span>
             )}
@@ -297,7 +297,7 @@ export default function ChartWidget({
         </div>
 
         {canGroupTime && visual.allowTimeGrainToggle !== false && (
-          <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-card-border shrink-0">
+          <div className="flex items-center gap-1 bg-surface-hover p-0.5 rounded-lg border border-card-border shrink-0">
             {(['day', 'week', 'month'] as TimeGrain[]).map((g) => (
               <button
                 key={g}
@@ -305,7 +305,7 @@ export default function ChartWidget({
                 onClick={() => setWidgetTimeGrain(widget.id, g)}
                 className={`px-2 py-0.5 rounded-md text-[10px] font-bold capitalize cursor-pointer transition-all ${
                   activeTimeGrain === g
-                    ? 'bg-white text-indigo-600 shadow-xs'
+                    ? 'bg-card-bg text-accent shadow-xs'
                     : 'text-text-muted hover:text-text-main'
                 }`}
               >
@@ -319,10 +319,10 @@ export default function ChartWidget({
       <div className="flex-1 min-h-0 flex items-center justify-center">
         {isLoading ? (
           <div className="w-full h-full min-h-55 flex items-center justify-center">
-            <div className="h-7 w-7 animate-spin rounded-full border-3 border-indigo-500 border-t-transparent" />
+            <div className="h-7 w-7 animate-spin rounded-full border-3 border-accent border-t-transparent" />
           </div>
         ) : result?.error ? (
-          <div className="text-center text-xs text-rose-600 space-y-2 p-6">
+          <div className="text-center text-xs text-danger space-y-2 p-6">
             <AlertCircle className="h-6 w-6 mx-auto" />
             <p className="font-medium">{result.error}</p>
           </div>

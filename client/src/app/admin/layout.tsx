@@ -1,104 +1,165 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useEffect, useState, type ReactNode } from 'react';
+import { useParams, usePathname, useRouter } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
+import { BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Layers, Search, Table } from 'lucide-react';
+import WorkspaceShell, { SidebarGroupButton, SidebarLink, type SidebarNavigation, type WorkspaceUser } from '@/components/WorkspaceShell';
 import api from '@/lib/api';
-import Link from 'next/link';
-import { LogOut, ArrowLeft, LayoutDashboard } from 'lucide-react';
+import { formatDisplayName } from '@/lib/utils';
+import type { SchemaModelMeta } from '@/lib/types';
+import { AdminViewerContext } from './AdminViewerContext';
 
-interface AdminUser {
+interface DashboardLayoutData {
   id: string;
-  email: string;
-  globalRole: 'SUPER_ADMIN' | 'ADMIN';
+  name: string;
+  models?: SchemaModelMeta[];
 }
 
-export default function AdminLayout({ children }: { children: React.ReactNode }) {
+interface ReportSummary {
+  id: string;
+  name: string;
+}
+
+interface TableSidebarState {
+  dashboardId: string;
+  open: boolean;
+  filter: string;
+}
+
+function DashboardNavigation({ dashboard, reports, onNavigate, tableState, onTableStateChange }: {
+  dashboard: DashboardLayoutData;
+  reports?: ReportSummary[];
+  onNavigate?: () => void;
+  tableState: TableSidebarState | null;
+  onTableStateChange: (state: TableSidebarState) => void;
+}) {
+  const pathname = usePathname();
+  const { open, filter } = tableState?.dashboardId === dashboard.id ? tableState : { open: true, filter: '' };
+  const root = `/admin/dashboard/${dashboard.id}`;
+  const visibleModels = dashboard.models?.filter(model => model.isVisible) ?? [];
+  const term = filter.trim().toLowerCase();
+  const matching = visibleModels.filter(model => model.name.toLowerCase().includes(term) || model.displayName?.toLowerCase().includes(term));
+
+  return (
+    <div data-sidebar-section="dashboard" className="space-y-4 border-t border-sidebar-border pt-3">
+      <div className="space-y-1">
+        <p title={dashboard.name} className="truncate px-2 pb-1 text-xs font-semibold text-rail-ink">{dashboard.name}</p>
+        <SidebarLink href={root} label="Overview" icon={BarChart3} active={pathname === root} collapsed={false} onNavigate={onNavigate} />
+      </div>
+      <div className="space-y-1">
+        <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-rail-muted">Reports ({reports?.length ?? 0})</p>
+        {reports?.map(report => {
+          const href = `${root}/report/${report.id}`;
+          return <SidebarLink key={report.id} href={href} label={report.name} icon={Layers} active={pathname === href} collapsed={false} onNavigate={onNavigate} />;
+        })}
+        {reports?.length === 0 && <p className="px-2 py-1 text-xs text-rail-muted">No assigned reports.</p>}
+      </div>
+      <div className="space-y-1">
+        <button type="button" aria-expanded={open} onClick={() => onTableStateChange({ dashboardId: dashboard.id, open: !open, filter })} className="flex min-h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-[11px] font-semibold uppercase tracking-wider text-rail-muted hover:text-rail-ink">
+          Database tables ({visibleModels.length})
+          {open ? <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" /> : <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />}
+        </button>
+        {open && (
+          <>
+            {visibleModels.length > 8 && (
+              <div className="relative">
+                <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-rail-muted" />
+                <input type="search" aria-label="Filter database tables" placeholder="Filter tables..." value={filter} onChange={event => onTableStateChange({ dashboardId: dashboard.id, open, filter: event.target.value })} className="w-full rounded-lg border border-rail-control bg-rail-surface py-1.5 pl-8 pr-2 text-xs text-rail-ink placeholder:text-rail-muted" />
+              </div>
+            )}
+            {matching.map(model => {
+              const href = `${root}/${model.name}`;
+              return <SidebarLink key={model.id ?? model.name} href={href} label={formatDisplayName(model.displayName || model.name)} icon={Table} active={pathname === href} collapsed={false} onNavigate={onNavigate} />;
+            })}
+            {term && !matching.length && <p className="px-2 py-1 text-xs text-rail-muted">No matching tables.</p>}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AdminWorkspace({ user, children, onLogout }: { user: WorkspaceUser; children: ReactNode; onLogout: () => void }) {
   const router = useRouter();
-  const [loading, setLoading] = useState(true);
-  const [user, setUser] = useState<AdminUser | null>(null);
+  const pathname = usePathname();
+  const { dashboardId } = useParams<{ dashboardId?: string }>();
+  const [tableState, setTableState] = useState<TableSidebarState | null>(null);
+  const dashboard = useQuery<DashboardLayoutData>({
+    queryKey: ['dashboard', dashboardId],
+    queryFn: () => api.get<DashboardLayoutData>(`/dashboards/${dashboardId}`).then(res => res.data),
+    enabled: Boolean(dashboardId)
+  });
+  const reports = useQuery<ReportSummary[]>({
+    queryKey: ['portal-reports', dashboardId],
+    queryFn: () => api.get<ReportSummary[]>('/reports', { params: { dashboardId } }).then(res => res.data),
+    enabled: Boolean(dashboardId && dashboard.data)
+  });
 
   useEffect(() => {
-    api.get('/auth/me')
-      .then(res => {
-        const currentUser = res.data.user;
-        setUser(currentUser);
-        setLoading(false);
-      })
-      .catch(() => {
-        router.push('/login');
-      });
+    if (dashboardId && dashboard.isError) router.push('/admin');
+  }, [dashboardId, dashboard.isError, router]);
+
+  return (
+    <WorkspaceShell
+      user={user}
+      homeHref="/admin"
+      title={dashboard.data?.name || 'Admin Portal'}
+      onLogout={onLogout}
+      navigation={({ collapsed, onNavigate, expand }: SidebarNavigation) => (
+        <>
+          <div className="space-y-1">
+            <SidebarLink href="/admin" label="Dashboards and reports" icon={LayoutDashboard} active={pathname === '/admin'} collapsed={collapsed} onNavigate={onNavigate} />
+            {user.globalRole === 'SUPER_ADMIN' && <SidebarLink href="/super-admin" label="Main Control Hub" icon={LayoutDashboard} collapsed={collapsed} onNavigate={onNavigate} />}
+          </div>
+          {dashboardId && dashboard.data && !dashboard.isError && (collapsed ? (
+            <div className="border-t border-sidebar-border pt-3">
+              <SidebarGroupButton label="Dashboard reports and tables" icon={BarChart3} onClick={() => expand('dashboard')} />
+            </div>
+          ) : (
+            <DashboardNavigation dashboard={dashboard.data} reports={reports.data} onNavigate={onNavigate} tableState={tableState} onTableStateChange={setTableState} />
+          ))}
+        </>
+      )}
+    >
+      {dashboardId && (!dashboard.data || dashboard.isError)
+        ? <div role="status" className="grid flex-1 place-items-center p-12"><div className="size-8 animate-spin rounded-full border-4 border-accent border-t-transparent" /><span className="sr-only">Loading dashboard...</span></div>
+        : children}
+    </WorkspaceShell>
+  );
+}
+
+export default function AdminLayout({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const [user, setUser] = useState<WorkspaceUser | null>(null);
+
+  useEffect(() => {
+    api.get<{ user: WorkspaceUser }>('/auth/me')
+      .then(({ data }) => setUser(data.user))
+      .catch(() => router.push('/login'));
   }, [router]);
 
-  const handleLogout = async () => {
+  async function handleLogout() {
     try {
       await api.post('/auth/logout');
-      router.push('/login');
-    } catch (err) {
-      console.error('Logout failed:', err);
-      router.push('/login');
+    } catch (error) {
+      console.error('Logout failed:', error);
     }
-  };
+    router.push('/login');
+  }
 
-  if (loading) {
+  if (!user) {
     return (
-      <div className="flex flex-1 items-center justify-center bg-bg-main text-text-main min-h-screen">
-        <div className="text-center">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent mx-auto"></div>
-          <p className="mt-4 text-text-muted">Verifying session...</p>
-        </div>
+      <div role="status" className="flex min-h-screen flex-1 flex-col items-center justify-center gap-4">
+        <div className="size-8 animate-spin rounded-full border-4 border-accent border-t-transparent" />
+        <p className="text-text-muted">Verifying session...</p>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col flex-1 min-h-screen bg-bg-main text-text-main font-sans overflow-x-hidden">
-      {/* Header bar */}
-      <header className="min-h-16 py-2.5 border-b border-card-border bg-card-bg z-20 shadow-sm shrink-0">
-        <div className="w-full flex items-center justify-between gap-2 px-4 sm:px-6 lg:px-10">
-          <Link href="/admin" className="text-lg sm:text-2xl font-black text-text-main tracking-tight flex items-center gap-2 shrink-0">
-            <div className="h-7 w-7 bg-linear-to-tr from-indigo-600 to-indigo-400 rounded-lg flex items-center justify-center font-black text-sm text-white shadow-md shadow-indigo-500/15 shrink-0">D</div>
-            <span>Dash<span className="text-indigo-600 font-extrabold">Mint</span></span>
-            <span className="hidden md:inline-flex text-[10px] font-bold uppercase tracking-widest bg-indigo-500/10 text-indigo-600 px-2.5 py-0.5 rounded-md border border-indigo-500/10 font-mono ml-1 whitespace-nowrap">
-              Admin Portal
-            </span>
-          </Link>
-          <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-            {user?.globalRole === 'SUPER_ADMIN' && (
-              <Link
-                href="/super-admin"
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all whitespace-nowrap shrink-0"
-              >
-                <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-                <LayoutDashboard className="h-3.5 w-3.5 text-indigo-300 hidden sm:inline shrink-0" />
-                <span className="hidden sm:inline">Main Control Hub</span>
-                <span className="sm:hidden">Main Hub</span>
-              </Link>
-            )}
-
-            <div className="hidden md:block text-right max-w-47.5">
-              <p className="text-[11px] font-extrabold text-text-muted uppercase tracking-wider">Console User</p>
-              <p className="text-xs font-bold text-text-main mt-0.5 truncate" title={user?.email}>{user?.email}</p>
-            </div>
-            
-            <button
-              onClick={handleLogout}
-              className="p-2 sm:p-2.5 rounded-xl text-text-muted hover:text-text-main hover:bg-slate-100 border border-card-border transition-all cursor-pointer shadow-xs shrink-0"
-              title="Sign Out"
-              aria-label="Sign Out"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Main viewport */}
-      <div className="flex-1 flex min-h-0 min-w-0 relative">
-        <div className="absolute top-[-10%] left-[5%] w-100 h-100 rounded-full bg-indigo-500/5 blur-[120px] pointer-events-none"></div>
-        <div className="flex-1 flex min-h-0 min-w-0">
-          {children}
-        </div>
-      </div>
-    </div>
+    <AdminViewerContext.Provider value={user.id}>
+      <AdminWorkspace user={user} onLogout={handleLogout}>{children}</AdminWorkspace>
+    </AdminViewerContext.Provider>
   );
 }

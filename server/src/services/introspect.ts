@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import type { RowDataPacket } from 'mysql2/promise';
 import { decrypt } from '../lib/crypto.js';
 import { createReadOnlyCustomerConnection } from '../lib/customerMysql.js';
-import { checkSourceRefresh } from './sourceCompatibility.js';
+import { checkSourceRefresh, type SourceRefreshOptions } from './sourceCompatibility.js';
 
 export type SemanticRole = 'id' | 'date' | 'metric' | 'dimension' | 'text';
 export type DisplayFormat = 'default' | 'number' | 'currency' | 'percent' | 'date';
@@ -45,6 +45,50 @@ const NOISE_TABLES = new Set([
 export function isNoiseTable(tableName: string): boolean {
   const lower = tableName.toLowerCase();
   return NOISE_TABLES.has(lower) || lower.startsWith('_prisma');
+}
+
+const SENSITIVE_FIELD_PATTERNS = [
+  /(?:^|_)password(?:_|$)/i,
+  /pass(?:word)?_?hash/i,
+  /(?:^|_)secret(?:_|$)/i,
+  /(?:^|_)(?:access|refresh|reset|auth|api)_?token(?:_|$)/i,
+  /(?:^|_)api_?key(?:_|$)/i,
+  /(?:^|_)private_?key(?:_|$)/i,
+  /(?:^|_)ssn(?:_|$)/i,
+  /social_?security/i,
+  /aadhaar/i,
+  /(?:^|_)pan_?(?:no|num|number)(?:_|$)/i,
+  /passport/i,
+  /(?:^|_)dob(?:_|$)/i,
+  /(?:date_?of_?birth|birth_?date)/i,
+  /(?:^|_)(?:phone|mobile|cell)(?:_?(?:no|num|number))?(?:_|$)/i,
+  /(?:^|_)e?mail(?:_?address)?(?:_|$)/i,
+  /(?:^|_)(?:street|home|mailing|billing)_?address(?:_|$)/i,
+  /(?:^|_)address(?:_?line\d*)?(?:_|$)/i,
+  /(?:^|_)(?:first|last|full|middle|given|family)_?name(?:_|$)/i,
+  /(?:^|_)(?:base_?)?salary(?:_|$)/i,
+  /(?:^|_)(?:gross|net|take_?home)_?pay(?:_|$)/i,
+  /(?:^|_)wage(?:s)?(?:_|$)/i,
+  /compensation/i,
+  /bank_?account/i,
+  /(?:^|_)iban(?:_|$)/i,
+  /routing_?(?:no|num|number)/i,
+  /credit_?card|card_?number|(?:^|_)cvv(?:_|$)/i,
+  /patient_?name/i,
+  /insurance/i,
+  /diagnosis/i,
+  /medical_?(?:history|record|notes?)/i,
+  /prescription/i
+];
+
+export function isSensitiveField(fieldName: string, dataType = ''): boolean {
+  const normalized = fieldName
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase();
+  if (dataType.toLowerCase().includes('blob') && /key|secret|cert/i.test(normalized)) {
+    return true;
+  }
+  return SENSITIVE_FIELD_PATTERNS.some(pattern => pattern.test(normalized));
 }
 
 export function classifyFieldSemantics(
@@ -293,6 +337,10 @@ export async function introspectMySQLConnection(connInfo: ConnectionInput, isEnc
 
 export class PrismaSchemaImportError extends Error {}
 
+function stripBlockCommentsPreservingLines(input: string): string {
+  return input.replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\r\n]/g, ''));
+}
+
 /**
  * Parses the supported Prisma model syntax before any metadata can change.
  */
@@ -301,17 +349,61 @@ export function parsePrismaSchemaText(schemaText: unknown): ParsedModel[] {
     throw new PrismaSchemaImportError('Prisma schema text is required.');
   }
   const models: ParsedModel[] = [];
-  const lines = schemaText.split(/\r?\n/);
+  const lines = stripBlockCommentsPreservingLines(schemaText).split(/\r?\n/);
   let currentModel: ParsedModel | null = null;
+  let skippedBlock: string | null = null;
+  let skippedBlockBraceDepth = 0;
   const modelNames = new Set<string>();
+  const declaredEnums = new Set<string>();
 
   const PRISMA_SCALAR_TYPES = new Set([
     'String', 'Int', 'Boolean', 'Float', 'Decimal', 'DateTime', 'Json', 'Bytes', 'BigInt'
   ]);
 
+  // First pass: collect enum names so model fields referencing declared enums are preserved
+  let enumOpen = false;
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('//')) continue;
+    if (!enumOpen) {
+      const enumMatch = line.match(/^enum\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{/);
+      if (enumMatch) {
+        declaredEnums.add(enumMatch[1]);
+        if (!line.includes('}')) enumOpen = true;
+      }
+    } else if (line.includes('}')) {
+      enumOpen = false;
+    }
+  }
+
   for (const [index, rawLine] of lines.entries()) {
     const line = rawLine.trim();
     if (!line || line.startsWith('//') || line.startsWith('#')) continue;
+
+    if (skippedBlock) {
+      for (const ch of line) {
+        if (ch === '{') skippedBlockBraceDepth++;
+        else if (ch === '}') skippedBlockBraceDepth--;
+      }
+      if (skippedBlockBraceDepth <= 0) {
+        skippedBlock = null;
+        skippedBlockBraceDepth = 0;
+      }
+      continue;
+    }
+
+    if (!currentModel && /^(?:datasource|generator|enum|type|view)\b/.test(line)) {
+      let depth = 0;
+      for (const ch of line) {
+        if (ch === '{') depth++;
+        else if (ch === '}') depth--;
+      }
+      if (depth > 0) {
+        skippedBlock = line.split(/\s+/)[0];
+        skippedBlockBraceDepth = depth;
+      }
+      continue;
+    }
 
     if (/^model\b/.test(line)) {
       const modelStartMatch = line.match(/^model\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*(?:\/\/.*)?$/);
@@ -334,7 +426,7 @@ export function parsePrismaSchemaText(schemaText: unknown): ParsedModel[] {
 
     if (currentModel) {
       if (line.startsWith('@@map')) {
-        const modelMap = line.match(/^@@map\s*\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)\s*(?:\/\/.*)?$/);
+        const modelMap = line.match(/^@@map\s*\(\s*(?:name\s*:\s*)?"([A-Za-z_][A-Za-z0-9_]*)"\s*\)\s*(?:\/\/.*)?$/);
         if (!modelMap) throw new PrismaSchemaImportError(`Unsupported model mapping on line ${index + 1}.`);
         currentModel.name = modelMap[1];
         continue;
@@ -348,9 +440,10 @@ export function parsePrismaSchemaText(schemaText: unknown): ParsedModel[] {
 
       const isNullable = fieldType.endsWith('?');
       const cleanType = isNullable ? fieldType.slice(0, -1) : fieldType.replace('[]', '');
-      if (!PRISMA_SCALAR_TYPES.has(cleanType)) continue;
+      const isEnum = declaredEnums.has(cleanType);
+      if (!PRISMA_SCALAR_TYPES.has(cleanType) && !isEnum) continue;
       const attributes = line.slice(fieldMatch[0].length);
-      const mapping = attributes.match(/(?:^|\s)@map\s*\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)/);
+      const mapping = attributes.match(/(?:^|\s)@map\s*\(\s*(?:name\s*:\s*)?"([A-Za-z_][A-Za-z0-9_]*)"\s*\)/);
       if (!mapping && /(?:^|\s)@map\b/.test(attributes)) {
         throw new PrismaSchemaImportError(`Unsupported field mapping on line ${index + 1}.`);
       }
@@ -361,8 +454,10 @@ export function parsePrismaSchemaText(schemaText: unknown): ParsedModel[] {
 
       const isPrimaryKey = /(?:^|\s)@id\b/.test(attributes);
       const isUnique = /(?:^|\s)@unique\b/.test(attributes);
-      const normalizedType = cleanType.toLowerCase();
-      const { semanticRole, displayFormat } = classifyFieldSemantics(fieldName, normalizedType, isPrimaryKey);
+      const normalizedType = isEnum ? 'enum' : cleanType.toLowerCase();
+      const { semanticRole, displayFormat } = isEnum
+        ? { semanticRole: 'dimension' as const, displayFormat: 'default' as const }
+        : classifyFieldSemantics(fieldName, normalizedType, isPrimaryKey);
 
       currentModel.fields.push({
         name: fieldName,
@@ -384,16 +479,30 @@ export function parsePrismaSchemaText(schemaText: unknown): ParsedModel[] {
 /**
  * Synchronizes parsed schema models and fields with the platform DB under a DataSource.
  */
-export async function syncDataSourceSchema(dataSourceId: string, parsedModels: ParsedModel[]) {
-  await prisma.$transaction(tx => writeDataSourceSchema(tx, dataSourceId, parsedModels), { maxWait: 10000, timeout: 60000 });
+export async function syncDataSourceSchema(
+  dataSourceId: string,
+  parsedModels: ParsedModel[],
+  options: SourceRefreshOptions = {}
+) {
+  return prisma.$transaction(
+    tx => writeDataSourceSchema(tx, dataSourceId, parsedModels, options),
+    { maxWait: 10000, timeout: 60000 }
+  );
 }
 
-export async function writeDataSourceSchema(tx: Prisma.TransactionClient, dataSourceId: string, parsedModels: ParsedModel[]) {
+export async function writeDataSourceSchema(
+  tx: Prisma.TransactionClient,
+  dataSourceId: string,
+  parsedModels: ParsedModel[],
+  options: SourceRefreshOptions = {}
+) {
   const existingModels = await tx.schemaModel.findMany({
     where: { dataSourceId },
     include: { fields: true }
   });
-  await checkSourceRefresh(tx, dataSourceId, existingModels, parsedModels);
+  await checkSourceRefresh(tx, dataSourceId, existingModels, parsedModels, options);
+
+  const hiddenSensitiveFields: Array<{ table: string; field: string }> = [];
 
   const parsedModelNames = new Set(parsedModels.map(m => m.name));
   const staleModelIds = existingModels
@@ -423,18 +532,24 @@ export async function writeDataSourceSchema(tx: Prisma.TransactionClient, dataSo
 
       if (pModel.fields.length > 0) {
         await tx.schemaField.createMany({
-          data: pModel.fields.map(pField => ({
-            schemaModelId: dbModelId,
-            name: pField.name,
-            displayName: formatName(pField.name),
-            type: pField.type,
-            isPrimaryKey: pField.isPrimaryKey,
-            isNullable: pField.isNullable,
-            isUnique: pField.isUnique,
-            isVisible: true,
-            semanticRole: pField.semanticRole,
-            displayFormat: pField.displayFormat
-          }))
+          data: pModel.fields.map(pField => {
+            const sensitive = isSensitiveField(pField.name, pField.type);
+            if (sensitive) {
+              hiddenSensitiveFields.push({ table: pModel.name, field: pField.name });
+            }
+            return {
+              schemaModelId: dbModelId,
+              name: pField.name,
+              displayName: formatName(pField.name),
+              type: pField.type,
+              isPrimaryKey: pField.isPrimaryKey,
+              isNullable: pField.isNullable,
+              isUnique: pField.isUnique,
+              isVisible: !sensitive,
+              semanticRole: pField.semanticRole,
+              displayFormat: pField.displayFormat
+            };
+          })
         });
       }
       continue;
@@ -468,6 +583,10 @@ export async function writeDataSourceSchema(tx: Prisma.TransactionClient, dataSo
     for (const pField of pModel.fields) {
       const prev = existingFieldMap.get(pField.name);
       if (!prev) {
+        const sensitive = isSensitiveField(pField.name, pField.type);
+        if (sensitive) {
+          hiddenSensitiveFields.push({ table: pModel.name, field: pField.name });
+        }
         fieldsToCreate.push({
           schemaModelId: dbModelId,
           name: pField.name,
@@ -476,7 +595,7 @@ export async function writeDataSourceSchema(tx: Prisma.TransactionClient, dataSo
           isPrimaryKey: pField.isPrimaryKey,
           isNullable: pField.isNullable,
           isUnique: pField.isUnique,
-          isVisible: true,
+          isVisible: !sensitive,
           semanticRole: pField.semanticRole,
           displayFormat: pField.displayFormat
         });
@@ -511,6 +630,8 @@ export async function writeDataSourceSchema(tx: Prisma.TransactionClient, dataSo
     where: { id: dataSourceId },
     data: { lastSyncedAt: new Date() }
   });
+
+  return { hiddenSensitiveFields };
 }
 
 interface MysqlForeignKey extends RowDataPacket {

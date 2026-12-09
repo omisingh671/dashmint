@@ -807,7 +807,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
 
   if (editParam && loadingReports) {
     return (
-      <div className="bg-white border border-card-border rounded-2xl p-8 text-sm text-text-muted">
+      <div className="bg-card-bg border border-card-border rounded-2xl p-8 text-sm text-text-muted">
         Loading report editor…
       </div>
     );
@@ -816,14 +816,14 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
   return (
     <div className="space-y-6">
       {reportsSuccess && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm p-4 rounded-xl flex items-center gap-2.5">
-          <Check className="h-4.5 w-4.5 text-emerald-600 shrink-0" />
+        <div className="bg-success-soft border border-success-line text-success-ink text-sm p-4 rounded-xl flex items-center gap-2.5">
+          <Check className="h-4.5 w-4.5 text-success shrink-0" />
           <span className="font-semibold leading-relaxed">{reportsSuccess}</span>
         </div>
       )}
       <div aria-live="polite">
         {(reportsError || isEditUrlMissing) && (!showDraft || builderMode !== 'visual') && (
-          <p className="bg-red-50 border border-red-200 text-red-800 text-sm p-4 rounded-xl leading-relaxed">
+          <p className="bg-danger-soft border border-danger-line text-danger-ink text-sm p-4 rounded-xl leading-relaxed">
             {isEditUrlMissing ? 'The requested report could not be found.' : reportsError}
           </p>
         )}
@@ -835,7 +835,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
             <button
               type="button"
               onClick={() => router.push(baseReportsUrl)}
-              className="inline-flex items-center gap-2 rounded-lg border border-card-border bg-white px-3 py-2 text-sm font-semibold text-text-main hover:bg-slate-50 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg border border-card-border bg-card-bg px-3 py-2 text-sm font-semibold text-text-main hover:bg-surface-subtle cursor-pointer"
             >
               <ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back to Reports and KPIs
             </button>
@@ -844,15 +844,15 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
             </span>
           </div>
           {!editingReport && (
-            <div className="bg-white border border-card-border rounded-2xl p-2 inline-flex flex-wrap items-center gap-1.5 shadow-xs">
+            <div className="bg-card-bg border border-card-border rounded-2xl p-2 inline-flex flex-wrap items-center gap-1.5 shadow-xs">
               <button
                 type="button"
                 onClick={() => switchBuilderMode('sql')}
                 aria-pressed={builderMode === 'sql'}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
                   builderMode === 'sql'
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'text-text-muted hover:text-text-main hover:bg-slate-50'
+                    ? 'bg-accent text-on-accent shadow-xs'
+                    : 'text-text-muted hover:text-text-main hover:bg-surface-subtle'
                 }`}
               >
                 <Database className="h-3.5 w-3.5" />
@@ -864,8 +864,8 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 aria-pressed={builderMode === 'visual'}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
                   builderMode === 'visual'
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'text-text-muted hover:text-text-main hover:bg-slate-50'
+                    ? 'bg-accent text-on-accent shadow-xs'
+                    : 'text-text-muted hover:text-text-main hover:bg-surface-subtle'
                 }`}
               >
                 <Sliders className="h-3.5 w-3.5" />
@@ -947,7 +947,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
         </div>
       )}
       {!showDraft && (
-        <div className="bg-white border border-card-border rounded-2xl p-5 sm:p-6.5 shadow-md space-y-6">
+        <div className="bg-card-bg border border-card-border rounded-2xl p-5 sm:p-6.5 shadow-md space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-card-border pb-5">
             <div>
               <h2 className="text-lg font-bold text-text-main">Reports</h2>
@@ -962,7 +962,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                   setShowSuggestions(true);
                   refetchSuggestions();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 px-3.5 py-2.5 text-xs font-bold text-indigo-700 cursor-pointer transition-all"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-card-bg hover:bg-accent-soft border border-accent-line px-3.5 py-2.5 text-xs font-bold text-accent-ink cursor-pointer transition-all"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 Auto-Suggest
@@ -971,7 +971,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 <button
                   type="button"
                   onClick={discardReportDraft}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-rose-50 border border-card-border px-3.5 py-2.5 text-xs font-bold text-text-muted hover:text-rose-700 cursor-pointer transition-all"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-card-bg hover:bg-danger-soft border border-card-border px-3.5 py-2.5 text-xs font-bold text-text-muted hover:text-danger-ink cursor-pointer transition-all"
                 >
                   Discard draft
                 </button>
@@ -979,7 +979,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
               <button
                 type="button"
                 onClick={openNewOrResumeDraft}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md transition-all cursor-pointer"
+                className="inline-flex items-center gap-2 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-on-accent shadow-md transition-all cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
                 {storedDraft ? 'Resume draft' : 'New report'}
@@ -990,7 +990,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
           {loadingReports ? (
             <p role="status" className="text-sm text-text-muted">Loading reports…</p>
           ) : failedReports ? (
-            <div role="alert" className="flex items-center gap-3 text-sm text-red-800">
+            <div role="alert" className="flex items-center gap-3 text-sm text-danger-ink">
               Could not load reports.
               <button type="button" onClick={() => refetchReports()} className="font-semibold underline">Try again</button>
             </div>
@@ -1010,7 +1010,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                     const colsCount = (safeParseJson<unknown[]>(report.columnsJson, [])).length;
                     const isSql = !!report.customSql;
                     return (
-                      <tr key={report.id} className="hover:bg-slate-50 transition-colors">
+                      <tr key={report.id} className="hover:bg-surface-subtle transition-colors">
                         <td className="py-4 pr-4">
                           <div className="font-bold text-text-main">{report.name}</div>
                           {report.description && (
@@ -1019,7 +1019,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                         </td>
                         <td className="py-4 pr-4">
                           {isSql ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-700">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft border border-accent-line text-[11px] font-bold text-accent-ink">
                               <Database className="h-3 w-3" /> SQL Query
                             </span>
                           ) : (
@@ -1034,21 +1034,21 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                             <button
                               type="button"
                               onClick={() => setPreviewingReport(report)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-all cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-success-soft text-success-ink border border-success-line hover:bg-success-subtle rounded-lg transition-all cursor-pointer"
                             >
-                              <Eye className="h-3.5 w-3.5 text-emerald-600" /> Preview
+                              <Eye className="h-3.5 w-3.5 text-success" /> Preview
                             </button>
                             <button
                               type="button"
                               onClick={() => setPinSource({ kind: 'report', report })}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 rounded-lg transition-all cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-warning-soft text-warning-ink border border-warning-line hover:bg-warning-subtle rounded-lg transition-all cursor-pointer"
                             >
-                              <Pin className="h-3.5 w-3.5 text-amber-600" /> Pin KPI / Chart
+                              <Pin className="h-3.5 w-3.5 text-warning" /> Pin KPI / Chart
                             </button>
                             <button
                               type="button"
                               onClick={() => openAssignmentsModal(report)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 rounded-lg transition-all cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-accent-soft text-accent-ink border border-accent-line hover:bg-accent-subtle rounded-lg transition-all cursor-pointer"
                             >
                               <Users className="h-3.5 w-3.5" /> Assign
                             </button>
@@ -1056,7 +1056,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                               type="button"
                               aria-label={`Edit ${report.name}`}
                               onClick={() => handleEditReport(report)}
-                              className="p-1.5 text-text-muted hover:text-text-main hover:bg-slate-100 rounded-lg transition-all cursor-pointer"
+                              className="p-1.5 text-text-muted hover:text-text-main hover:bg-surface-hover rounded-lg transition-all cursor-pointer"
                             >
                               <Edit2 className="h-4 w-4" />
                             </button>
@@ -1075,7 +1075,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                                 })
                               }
                               disabled={deleteReportMutation.isPending}
-                              className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition-all cursor-pointer disabled:opacity-50"
+                              className="p-1.5 text-danger hover:bg-danger-soft rounded-lg transition-all cursor-pointer disabled:opacity-50"
                             >
                               <Trash2 className="h-4.5 w-4.5" />
                             </button>
@@ -1088,7 +1088,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
               </table>
             </div>
           ) : (
-            <div className="p-12 sm:p-16 border border-dashed border-card-border bg-slate-50 rounded-2xl text-center text-text-muted font-medium">
+            <div className="p-12 sm:p-16 border border-dashed border-card-border bg-surface-subtle rounded-2xl text-center text-text-muted font-medium">
               No reports yet. Create a report with the visual builder or a read-only SQL query.
             </div>
           )}
@@ -1096,7 +1096,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
       )}
 
       {!showDraft && (
-        <div className="bg-white border border-card-border rounded-2xl p-5 sm:p-6.5 shadow-md space-y-5">
+        <div className="bg-card-bg border border-card-border rounded-2xl p-5 sm:p-6.5 shadow-md space-y-5">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-card-border pb-5">
             <div>
               <h2 className="text-lg font-bold text-text-main">Dashboard KPIs &amp; Widgets</h2>
@@ -1119,8 +1119,8 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                   onClick={() => setWidgetFilter(pill.id)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                     widgetFilter === pill.id
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                      : 'bg-white text-text-muted border-card-border hover:text-text-main hover:bg-slate-50'
+                      ? 'bg-accent text-on-accent border-accent shadow-xs'
+                      : 'bg-card-bg text-text-muted border-card-border hover:text-text-main hover:bg-surface-subtle'
                   }`}
                 >
                   {pill.label}
@@ -1128,7 +1128,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
               ))}
               <Link
                 href={`/admin/dashboard/${dashboardId}`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-inverse hover:bg-inverse-hover text-on-inverse text-xs font-bold shadow-xs transition-all"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 View Live
@@ -1154,7 +1154,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 </thead>
                 <tbody className="divide-y divide-card-border font-medium">
                   {filteredWidgets.map(({ widget, pageId, pageName, pageWidgetCount, isSql, baseTable }) => (
-                    <tr key={widget.id} className="hover:bg-slate-50 transition-colors">
+                    <tr key={widget.id} className="hover:bg-surface-subtle transition-colors">
                       <td className="py-3.5 pr-4">
                         <div className="font-bold text-text-main">{widget.title}</div>
                         {widget.subtitle && (
@@ -1166,22 +1166,22 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                       </td>
                       <td className="py-3.5 pr-4">
                         {widget.type === 'kpi' ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-warning-soft border border-warning-line text-[11px] font-bold text-warning-ink">
                             <Hash className="h-3 w-3" /> KPI Card
                           </span>
                         ) : widget.type === 'table' ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 border border-card-border text-[11px] font-bold text-text-main">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-hover border border-card-border text-[11px] font-bold text-text-main">
                             <TableIcon className="h-3 w-3" /> Table
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-success-soft border border-success-line text-[11px] font-bold text-success-ink">
                             <BarChart3 className="h-3 w-3" /> {WIDGET_TYPE_LABELS[widget.type] || widget.type}
                           </span>
                         )}
                       </td>
                       <td className="py-3.5 pr-4">
                         {isSql ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-700">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft border border-accent-line text-[11px] font-bold text-accent-ink">
                             <Database className="h-3 w-3" /> SQL Query
                           </span>
                         ) : (
@@ -1199,7 +1199,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                                 pageWidgetCount
                               })
                             }
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-white text-text-main border border-card-border hover:bg-slate-100 rounded-lg transition-all cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-card-bg text-text-main border border-card-border hover:bg-surface-hover rounded-lg transition-all cursor-pointer"
                             title="Edit KPI / Widget"
                           >
                             <Edit2 className="h-3.5 w-3.5" /> Edit
@@ -1218,7 +1218,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                               })
                             }
                             disabled={deleteWidgetMutation.isPending}
-                            className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition-all cursor-pointer disabled:opacity-50"
+                            className="p-1.5 text-danger hover:bg-danger-soft rounded-lg transition-all cursor-pointer disabled:opacity-50"
                             title="Delete Widget"
                           >
                             <Trash2 className="h-4 w-4" />
@@ -1231,7 +1231,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
               </table>
             </div>
           ) : (
-            <div className="p-10 border border-dashed border-card-border bg-slate-50 rounded-2xl text-center text-xs text-text-muted font-medium">
+            <div className="p-10 border border-dashed border-card-border bg-surface-subtle rounded-2xl text-center text-xs text-text-muted font-medium">
               No matching widgets on this dashboard yet. Pin a KPI or chart from Smart SQL Query Studio or use Auto-Generate.
             </div>
           )}

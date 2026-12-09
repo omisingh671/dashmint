@@ -159,7 +159,7 @@ export default function DataSourceDetailPage() {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center p-12">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-accent border-t-transparent" />
       </div>
     );
   }
@@ -170,12 +170,12 @@ export default function DataSourceDetailPage() {
         <div className="space-y-1.5">
           <Link
             href="/super-admin/data-sources"
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-text-muted hover:text-indigo-600"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-text-muted hover:text-accent"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> Back to Data Sources
           </Link>
           <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-200">
+            <div className="p-2.5 bg-success-soft text-success rounded-xl border border-success-line">
               <Server className="h-5 w-5" />
             </div>
             <div>
@@ -192,7 +192,7 @@ export default function DataSourceDetailPage() {
             value={['INR', 'USD', 'EUR', 'GBP'].includes(ds?.currencySymbol || '') ? ds?.currencySymbol : ''}
             onChange={(e) => updateCurrencyMutation.mutate(e.target.value)}
             aria-label="Default currency for amounts without a currency column"
-            className="rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-bold text-text-main cursor-pointer"
+            className="rounded-xl border border-card-border bg-card-bg px-3 py-2 text-xs font-bold text-text-main cursor-pointer"
           >
             <option value="">Default currency unspecified</option>
             <option value="INR">INR — Indian rupee</option>
@@ -205,7 +205,7 @@ export default function DataSourceDetailPage() {
             type="button"
             onClick={() => introspectMutation.mutate()}
             disabled={introspectMutation.isPending}
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-success hover:bg-success-ink px-4 py-2.5 text-xs font-bold text-success-on shadow-sm cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${introspectMutation.isPending ? 'animate-spin' : ''}`} />
             {introspectMutation.isPending ? 'Scanning...' : 'Re-Scan Live DB'}
@@ -214,14 +214,14 @@ export default function DataSourceDetailPage() {
       </div>
 
       {bannerMsg && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs p-3.5 rounded-xl flex items-center gap-2 font-semibold">
-          <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+        <div className="bg-success-soft border border-success-line text-success-ink text-xs p-3.5 rounded-xl flex items-center gap-2 font-semibold">
+          <Check className="h-4 w-4 text-success shrink-0" />
           <span>{bannerMsg}</span>
         </div>
       )}
       {bannerErr && (
-        <div className="bg-red-50 border border-red-200 text-red-800 text-xs p-3.5 rounded-xl flex items-center gap-2 font-semibold">
-          <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+        <div className="bg-danger-soft border border-danger-line text-danger-ink text-xs p-3.5 rounded-xl flex items-center gap-2 font-semibold">
+          <AlertCircle className="h-4 w-4 text-danger shrink-0" />
           <span>{bannerErr}</span>
         </div>
       )}
@@ -238,8 +238,8 @@ export default function DataSourceDetailPage() {
             onClick={() => setTab(t.id)}
             className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
               tab === t.id
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'bg-white text-text-muted border border-card-border hover:text-text-main'
+                ? 'bg-accent text-on-accent shadow-sm'
+                : 'bg-card-bg text-text-muted border border-card-border hover:text-text-main'
             }`}
           >
             {t.label}
@@ -249,7 +249,7 @@ export default function DataSourceDetailPage() {
 
       {tab === 'relations' && (
         <div className="space-y-6">
-          <div className="bg-white border border-card-border rounded-2xl p-6 shadow-sm space-y-4">
+          <div className="bg-card-bg border border-card-border rounded-2xl p-6 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="text-base font-bold text-text-main">Smart Missing-Relation Finder</h2>
@@ -261,7 +261,7 @@ export default function DataSourceDetailPage() {
                 type="button"
                 onClick={() => scanRelationsMutation.mutate()}
                 disabled={scanRelationsMutation.isPending}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-xs font-bold text-indigo-700 cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-accent-soft hover:bg-accent-subtle border border-accent-line text-xs font-bold text-accent-ink cursor-pointer disabled:opacity-50"
               >
                 <Sparkles className="h-4 w-4" />
                 {scanRelationsMutation.isPending ? 'Sampling DB Data...' : 'Scan for Missing Relations'}
@@ -282,7 +282,7 @@ export default function DataSourceDetailPage() {
                         const chosen = discoveryResult.suggestions.filter((_, i) => !!selectedSuggestions[i]);
                         if (chosen.length > 0) saveBulkRelationsMutation.mutate(chosen);
                       }}
-                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                      className="px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-on-accent font-bold cursor-pointer disabled:opacity-50"
                     >
                       Confirm Selected Links
                     </button>
@@ -296,7 +296,7 @@ export default function DataSourceDetailPage() {
                     {discoveryResult.suggestions.map((sug, idx) => (
                       <label
                         key={idx}
-                        className="flex items-start gap-3 p-3.5 rounded-xl border border-card-border bg-slate-50/50 hover:bg-slate-50 cursor-pointer"
+                        className="flex items-start gap-3 p-3.5 rounded-xl border border-card-border bg-surface-subtle/50 hover:bg-surface-subtle cursor-pointer"
                       >
                         <input
                           type="checkbox"
@@ -304,15 +304,15 @@ export default function DataSourceDetailPage() {
                           onChange={() =>
                             setSelectedSuggestions(prev => ({ ...prev, [idx]: !prev[idx] }))
                           }
-                          className="mt-1 h-4 w-4 rounded border-card-border text-indigo-600"
+                          className="mt-1 h-4 w-4 rounded border-card-border text-accent"
                         />
                         <div className="flex-1 space-y-1 text-xs">
                           <div className="flex items-center gap-2 flex-wrap font-bold">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] uppercase ${
                                 sug.confidence === 'high'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-amber-100 text-amber-800'
+                                  ? 'bg-success-subtle text-success-ink'
+                                  : 'bg-warning-subtle text-warning-ink'
                               }`}
                             >
                               {sug.confidence}
@@ -320,14 +320,14 @@ export default function DataSourceDetailPage() {
                             <span className="font-mono text-text-main">
                               {sug.fromTable}.{sug.fromColumn}
                             </span>
-                            <span className="text-indigo-600">→</span>
-                            <span className="font-mono text-emerald-700">
+                            <span className="text-accent">→</span>
+                            <span className="font-mono text-success-ink">
                               {sug.toTable}.{sug.toColumn}
                             </span>
                           </div>
                           <p className="text-[11px] text-text-muted">{sug.reason}</p>
                           {sug.samplePreview && (
-                            <p className="text-[11px] text-slate-600">
+                            <p className="text-[11px] text-text-muted">
                               Preview: <span className="font-mono">{sug.samplePreview.sourceValue}</span> →{' '}
                               <span className="font-bold">{sug.samplePreview.targetLabel}</span>
                             </p>
@@ -341,7 +341,7 @@ export default function DataSourceDetailPage() {
             )}
           </div>
 
-          <div className="bg-white border border-card-border rounded-2xl p-6 shadow-sm">
+          <div className="bg-card-bg border border-card-border rounded-2xl p-6 shadow-sm">
             <h3 className="text-sm font-bold text-text-main mb-4">Active Table Relationships</h3>
             {ds?.relations && ds.relations.length > 0 ? (
               <div className="overflow-x-auto">
@@ -359,11 +359,11 @@ export default function DataSourceDetailPage() {
                         <td className="py-2.5 font-mono font-bold text-text-main">
                           {r.fromTable}.{r.fromColumn}
                         </td>
-                        <td className="py-2.5 font-mono font-bold text-emerald-700">
+                        <td className="py-2.5 font-mono font-bold text-success-ink">
                           {r.toTable}.{r.toColumn}
                         </td>
                         <td className="py-2.5">
-                          <span className="px-2 py-0.5 rounded bg-slate-100 border border-card-border text-[10px] font-bold uppercase">
+                          <span className="px-2 py-0.5 rounded bg-surface-hover border border-card-border text-[10px] font-bold uppercase">
                             {r.confidence || (r.isManual ? 'manual' : 'high')}
                           </span>
                         </td>
@@ -380,7 +380,7 @@ export default function DataSourceDetailPage() {
       )}
 
       {tab === 'semantics' && (
-        <div className="bg-white border border-card-border rounded-2xl p-6 shadow-sm space-y-4">
+        <div className="bg-card-bg border border-card-border rounded-2xl p-6 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-text-main">Tables & Auto-Classified Column Roles</h2>
@@ -392,7 +392,7 @@ export default function DataSourceDetailPage() {
               type="button"
               disabled={saveSemanticsMutation.isPending}
               onClick={() => saveSemanticsMutation.mutate({ models: modelsState })}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-xs font-bold text-on-accent cursor-pointer disabled:opacity-50"
             >
               <Save className="h-4 w-4" />
               Save Column Settings
@@ -404,7 +404,7 @@ export default function DataSourceDetailPage() {
               const expanded = !!expandedModels[m.id];
               return (
                 <div key={m.id} className="border border-card-border rounded-xl overflow-hidden">
-                  <div className="px-4 py-3 bg-slate-50 flex items-center justify-between gap-3">
+                  <div className="px-4 py-3 bg-surface-subtle flex items-center justify-between gap-3">
                     <button
                       type="button"
                       onClick={() => setExpandedModels(prev => ({ ...prev, [m.id]: !prev[m.id] }))}
@@ -431,7 +431,7 @@ export default function DataSourceDetailPage() {
                   </div>
 
                   {expanded && (
-                    <div className="p-4 overflow-x-auto bg-white border-t border-card-border">
+                    <div className="p-4 overflow-x-auto bg-card-bg border-t border-card-border">
                       <table className="min-w-full divide-y divide-card-border text-xs">
                         <thead>
                           <tr className="text-[10px] uppercase text-text-muted text-left">
@@ -485,7 +485,7 @@ export default function DataSourceDetailPage() {
                                       return next;
                                     });
                                   }}
-                                  className="border border-card-border rounded-lg px-2 py-1 text-xs bg-white"
+                                  className="border border-card-border rounded-lg px-2 py-1 text-xs bg-card-bg"
                                 >
                                   <option value="metric">Metric (Sum/Avg)</option>
                                   <option value="dimension">Dimension (Group)</option>
@@ -504,7 +504,7 @@ export default function DataSourceDetailPage() {
                                       return next;
                                     });
                                   }}
-                                  className="border border-card-border rounded-lg px-2 py-1 text-xs bg-white"
+                                  className="border border-card-border rounded-lg px-2 py-1 text-xs bg-card-bg"
                                 >
                                   <option value="default">Default</option>
                                   <option value="currency">Currency</option>
@@ -527,7 +527,7 @@ export default function DataSourceDetailPage() {
       )}
 
       {tab === 'dashboards' && (
-        <div className="bg-white border border-card-border rounded-2xl p-6 shadow-sm space-y-5">
+        <div className="bg-card-bg border border-card-border rounded-2xl p-6 shadow-sm space-y-5">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -546,7 +546,7 @@ export default function DataSourceDetailPage() {
             <button
               type="submit"
               disabled={createDashMutation.isPending}
-              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-xs font-bold text-on-accent cursor-pointer disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
               Create Dashboard on This DB
@@ -557,10 +557,10 @@ export default function DataSourceDetailPage() {
             {ds?.dashboards?.map((d) => (
               <div
                 key={d.id}
-                className="p-4 border border-card-border rounded-2xl flex items-center justify-between gap-3 bg-slate-50/60"
+                className="p-4 border border-card-border rounded-2xl flex items-center justify-between gap-3 bg-surface-subtle/60"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <Layers className="h-4.5 w-4.5 text-indigo-600 shrink-0" />
+                  <Layers className="h-4.5 w-4.5 text-accent shrink-0" />
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-text-main truncate">{d.name}</div>
                     <div className="text-xs text-text-muted truncate">{d.description || 'No description'}</div>
@@ -568,7 +568,7 @@ export default function DataSourceDetailPage() {
                 </div>
                 <Link
                   href={`/super-admin/dashboards/${d.id}`}
-                  className="inline-flex items-center gap-1 text-xs font-bold text-indigo-600 hover:text-indigo-700 shrink-0"
+                  className="inline-flex items-center gap-1 text-xs font-bold text-accent hover:text-accent-ink shrink-0"
                 >
                   Open <ArrowRight className="h-3.5 w-3.5" />
                 </Link>

@@ -1,0 +1,325 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Concept: Charcoal Rail &amp; Mint — DashMint</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            'rail-bg': '#121917',
+            'rail-surface': '#1B2522',
+            'rail-border': '#293733',
+            'rail-text': '#E6F0EC',
+            'rail-muted': '#96ACA5',
+            'mint': '#0F766E',
+            'mint-bright': '#14B8A6',
+            'mint-soft': '#CCFBF1',
+            'mint-on-soft': '#0F524C',
+            'canvas': '#F7FAF9',
+            'card': '#FFFFFF',
+            'card-alt': '#F0F5F3',
+            'ink': '#111816',
+            'ink-muted': '#4B5E58',
+            'line': '#DCE5E1',
+            'danger': '#DC2626',
+          },
+          fontFamily: {
+            'headline': ['"Space Grotesk"', 'sans-serif'],
+            'body': ['"Inter"', 'sans-serif'],
+            'mono': ['"JetBrains Mono"', 'monospace'],
+          },
+        }
+      }
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&amp;family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; overflow: hidden; white-space: nowrap; vertical-align: middle; }</style>
+</head>
+<body class="bg-canvas text-ink font-body antialiased">
+  <div class="min-h-[1024px] flex" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Deep Charcoal Sidebar with Mint Accents -->
+    <aside class="w-64 shrink-0 min-h-[1024px] bg-rail-bg text-rail-text border-r border-rail-border flex flex-col justify-between p-4" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-5">
+        <!-- Brand + Collapse -->
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-lg bg-mint-bright text-rail-bg flex items-center justify-center font-headline font-bold text-base">D</div>
+            <span class="font-headline font-bold text-lg tracking-tight">DashMint</span>
+          </div>
+          <button type="button" aria-label="Collapse sidebar" class="w-8 h-8 rounded-lg bg-rail-surface border border-rail-border text-rail-muted hover:text-rail-text flex items-center justify-center">
+            <span class="material-symbols-outlined text-[18px]">dock_to_right</span>
+          </button>
+        </div>
+
+        <!-- Environment Switcher -->
+        <div class="px-3 py-2 rounded-lg bg-rail-surface border border-rail-border flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-mint-bright"></span>
+            <span class="text-xs font-semibold text-rail-text">Production</span>
+          </div>
+          <span class="material-symbols-outlined text-[16px] text-rail-muted">unfold_more</span>
+        </div>
+
+        <!-- Quick Search -->
+        <div class="relative">
+          <span class="material-symbols-outlined text-[16px] text-rail-muted absolute left-3 top-1/2 -translate-y-1/2">search</span>
+          <input type="text" placeholder="Quick jump..." class="w-full pl-9 pr-11 py-1.5 rounded-lg bg-rail-surface border border-rail-border text-xs text-rail-text placeholder:text-rail-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-mint-bright focus:border-mint-bright">
+          <span class="absolute right-2 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded bg-rail-bg border border-rail-border font-mono text-[10px] text-rail-muted">⌘K</span>
+        </div>
+
+        <!-- Platform Nav -->
+        <nav class="flex flex-col gap-1">
+          <span class="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-rail-muted">PLATFORM</span>
+          <a href="#hub" class="flex items-center justify-between px-3 py-2 rounded-lg bg-mint text-white font-semibold text-sm">
+            <span class="flex items-center gap-2.5">
+              <span class="material-symbols-outlined text-[18px]">dashboard</span>
+              <span>Main Hub</span>
+            </span>
+          </a>
+          <a href="#sources" class="flex items-center justify-between px-3 py-2 rounded-lg text-rail-muted hover:bg-rail-surface hover:text-rail-text text-sm font-medium">
+            <span class="flex items-center gap-2.5">
+              <span class="material-symbols-outlined text-[18px]">database</span>
+              <span>Data Sources</span>
+            </span>
+            <span class="px-2 py-0.5 rounded-full bg-rail-surface text-rail-muted text-xs tabular-nums">7</span>
+          </a>
+          <a href="#dashboards" class="flex items-center justify-between px-3 py-2 rounded-lg text-rail-muted hover:bg-rail-surface hover:text-rail-text text-sm font-medium">
+            <span class="flex items-center gap-2.5">
+              <span class="material-symbols-outlined text-[18px]">analytics</span>
+              <span>Dashboards</span>
+            </span>
+            <span class="px-2 py-0.5 rounded-full bg-rail-surface text-rail-muted text-xs tabular-nums">6</span>
+          </a>
+          <a href="#users" class="flex items-center justify-between px-3 py-2 rounded-lg text-rail-muted hover:bg-rail-surface hover:text-rail-text text-sm font-medium">
+            <span class="flex items-center gap-2.5">
+              <span class="material-symbols-outlined text-[18px]">group</span>
+              <span>Admin Users</span>
+            </span>
+            <span class="px-2 py-0.5 rounded-full bg-rail-surface text-rail-muted text-xs tabular-nums">1</span>
+          </a>
+        </nav>
+
+        <!-- Pinned Sources -->
+        <div class="flex flex-col gap-1 pt-2 border-t border-rail-border">
+          <span class="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-rail-muted">PINNED SOURCES</span>
+          <a href="#db1" class="flex items-center justify-between px-3 py-1.5 rounded-lg text-rail-muted hover:bg-rail-surface hover:text-rail-text text-xs">
+            <span class="flex items-center gap-2 truncate">
+              <span class="w-1.5 h-1.5 rounded-full bg-mint-bright shrink-0"></span>
+              <span class="truncate">IFACET Production</span>
+            </span>
+            <span class="font-mono text-[11px]">101</span>
+          </a>
+          <a href="#db2" class="flex items-center justify-between px-3 py-1.5 rounded-lg text-rail-muted hover:bg-rail-surface hover:text-rail-text text-xs">
+            <span class="flex items-center gap-2 truncate">
+              <span class="w-1.5 h-1.5 rounded-full bg-mint-bright shrink-0"></span>
+              <span class="truncate">PeopleOps Payroll</span>
+            </span>
+            <span class="font-mono text-[11px]">4</span>
+          </a>
+          <a href="#db3" class="flex items-center justify-between px-3 py-1.5 rounded-lg text-rail-muted hover:bg-rail-surface hover:text-rail-text text-xs">
+            <span class="flex items-center gap-2 truncate">
+              <span class="w-1.5 h-1.5 rounded-full bg-mint-bright shrink-0"></span>
+              <span class="truncate">SwiftRoute Freight</span>
+            </span>
+            <span class="font-mono text-[11px]">4</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Dark Profile & Switcher Trigger -->
+      <div class="flex flex-col gap-2 pt-3 border-t border-rail-border">
+        <div class="p-2.5 rounded-lg bg-rail-surface border border-rail-border flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-full bg-mint-bright text-rail-bg flex items-center justify-center font-bold text-xs shrink-0">N</div>
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-rail-text truncate">super@dashmint.com</div>
+              <div class="text-[10px] font-semibold uppercase tracking-wider text-mint-bright">SUPER ADMIN</div>
+            </div>
+          </div>
+          <span class="material-symbols-outlined text-[16px] text-rail-muted">unfold_more</span>
+        </div>
+        <button type="button" class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-rail-muted hover:text-rail-text hover:bg-rail-surface">
+          <span class="material-symbols-outlined text-[16px]">logout</span>
+          <span>Sign Out</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="flex-1 min-w-0 flex flex-col">
+      <header class="px-8 py-4 bg-card border-b border-line flex items-center justify-between">
+        <span class="text-xs font-semibold uppercase tracking-wider text-ink-muted">PLATFORM CONSOLE</span>
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-mint-soft text-mint-on-soft text-xs font-semibold">
+          <span class="w-2 h-2 rounded-full bg-mint"></span>
+          System Live
+        </span>
+      </header>
+
+      <main class="flex-1 px-8 py-7 flex flex-col gap-7">
+        <section class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div>
+            <h1 class="font-headline font-bold text-2xl text-ink">Main Control Hub</h1>
+            <p class="text-sm text-ink-muted mt-1">Connect multiple MySQL databases and spin up working Power BI-style dashboards from one place.</p>
+          </div>
+          <div class="flex items-center gap-3 shrink-0">
+            <button type="button" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-card border border-line text-ink text-sm font-semibold hover:bg-card-alt">
+              <span class="material-symbols-outlined text-[18px]">add</span>
+              <span>New Dashboard from DB</span>
+            </button>
+            <button type="button" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-mint text-white text-sm font-semibold hover:opacity-95 shadow-sm">
+              <span class="material-symbols-outlined text-[18px]">database</span>
+              <span>Connect New Database</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 4 KPI Cards -->
+        <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <article class="p-5 rounded-xl bg-card border border-line flex items-center justify-between">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">CONNECTED DBS</div>
+              <div class="font-headline font-bold text-2xl text-ink mt-1 tabular-nums">7</div>
+            </div>
+            <div class="w-10 h-10 rounded-lg bg-mint-soft text-mint flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">storage</span>
+            </div>
+          </article>
+          <article class="p-5 rounded-xl bg-card border border-line flex items-center justify-between">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">WORKING DASHBOARDS</div>
+              <div class="font-headline font-bold text-2xl text-ink mt-1 tabular-nums">6</div>
+            </div>
+            <div class="w-10 h-10 rounded-lg bg-mint-soft text-mint flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">layers</span>
+            </div>
+          </article>
+          <article class="p-5 rounded-xl bg-card border border-line flex items-center justify-between">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">ADMIN USERS</div>
+              <div class="font-headline font-bold text-2xl text-ink mt-1 tabular-nums">1</div>
+            </div>
+            <div class="w-10 h-10 rounded-lg bg-card-alt text-ink-muted flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">group</span>
+            </div>
+          </article>
+          <article class="p-5 rounded-xl bg-card border border-line flex items-center justify-between">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">AUDIT EVENTS</div>
+              <div class="font-headline font-bold text-2xl text-ink mt-1 tabular-nums">231</div>
+            </div>
+            <div class="w-10 h-10 rounded-lg bg-card-alt text-ink-muted flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">monitoring</span>
+            </div>
+          </article>
+        </section>
+
+        <!-- Connected Databases -->
+        <section class="flex flex-col gap-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="font-headline font-semibold text-lg text-ink">Connected Databases</h2>
+                <span class="px-2 py-0.5 rounded-full bg-card-alt text-ink-muted text-xs font-semibold tabular-nums">7</span>
+              </div>
+              <p class="text-xs text-ink-muted">Each connected database can power one or multiple dashboards without re-entering credentials.</p>
+            </div>
+            <a href="#manage" class="text-xs font-semibold text-mint hover:underline">Manage All DBs →</a>
+          </div>
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <article class="p-5 rounded-xl bg-card border border-line flex flex-col gap-4">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <h3 class="font-semibold text-sm text-ink truncate">IFACET Production (Read Replica)</h3>
+                  <p class="font-mono text-xs text-ink-muted truncate">rds.amazonaws.com:3306 / ifacet</p>
+                </div>
+                <span class="px-2 py-0.5 rounded-full bg-card-alt text-ink-muted text-[11px] font-semibold">AUTO</span>
+              </div>
+              <div class="grid grid-cols-3 gap-2 p-3 rounded-lg bg-card-alt text-center">
+                <div><div class="font-semibold text-sm tabular-nums">101</div><div class="text-xs text-ink-muted">Tables</div></div>
+                <div><div class="font-semibold text-sm tabular-nums">153</div><div class="text-xs text-ink-muted">Links</div></div>
+                <div><div class="font-semibold text-sm text-mint tabular-nums">1</div><div class="text-xs text-ink-muted">Dashboards</div></div>
+              </div>
+              <div class="flex items-center justify-between text-xs font-semibold">
+                <a href="#new" class="text-mint">+ New Dashboard</a>
+                <a href="#inspect" class="text-ink-muted hover:text-ink">Inspect DB →</a>
+              </div>
+            </article>
+            <article class="p-5 rounded-xl bg-card border border-line flex flex-col gap-4">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <h3 class="font-semibold text-sm text-ink truncate">PeopleOps Payroll</h3>
+                  <p class="font-mono text-xs text-ink-muted truncate">127.0.0.1:3306 / sample_hr_payroll_db</p>
+                </div>
+                <span class="px-2 py-0.5 rounded-full bg-card-alt text-ink-muted text-[11px] font-semibold">AUTO</span>
+              </div>
+              <div class="grid grid-cols-3 gap-2 p-3 rounded-lg bg-card-alt text-center">
+                <div><div class="font-semibold text-sm tabular-nums">4</div><div class="text-xs text-ink-muted">Tables</div></div>
+                <div><div class="font-semibold text-sm tabular-nums">3</div><div class="text-xs text-ink-muted">Links</div></div>
+                <div><div class="font-semibold text-sm text-mint tabular-nums">1</div><div class="text-xs text-ink-muted">Dashboards</div></div>
+              </div>
+              <div class="flex items-center justify-between text-xs font-semibold">
+                <a href="#new" class="text-mint">+ New Dashboard</a>
+                <a href="#inspect" class="text-ink-muted hover:text-ink">Inspect DB →</a>
+              </div>
+            </article>
+            <article class="p-5 rounded-xl bg-card border border-line flex flex-col gap-4">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <h3 class="font-semibold text-sm text-ink truncate">SwiftRoute Freight</h3>
+                  <p class="font-mono text-xs text-ink-muted truncate">127.0.0.1:3306 / sample_logistics_db</p>
+                </div>
+                <span class="px-2 py-0.5 rounded-full bg-card-alt text-ink-muted text-[11px] font-semibold">AUTO</span>
+              </div>
+              <div class="grid grid-cols-3 gap-2 p-3 rounded-lg bg-card-alt text-center">
+                <div><div class="font-semibold text-sm tabular-nums">4</div><div class="text-xs text-ink-muted">Tables</div></div>
+                <div><div class="font-semibold text-sm tabular-nums">3</div><div class="text-xs text-ink-muted">Links</div></div>
+                <div><div class="font-semibold text-sm text-mint tabular-nums">1</div><div class="text-xs text-ink-muted">Dashboards</div></div>
+              </div>
+              <div class="flex items-center justify-between text-xs font-semibold">
+                <a href="#new" class="text-mint">+ New Dashboard</a>
+                <a href="#inspect" class="text-ink-muted hover:text-ink">Inspect DB →</a>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Recent System Activity Logs -->
+        <section class="rounded-2xl bg-card border border-line overflow-hidden">
+          <div class="px-5 py-4 border-b border-line flex items-center justify-between">
+            <h2 class="font-semibold text-sm text-ink">Recent System Activity Logs</h2>
+            <input type="text" placeholder="Search actions, details, actors..." class="w-64 px-3 py-1.5 rounded-lg bg-card-alt border border-line text-xs text-ink placeholder:text-ink-muted">
+          </div>
+          <table class="w-full text-left border-collapse">
+            <thead class="bg-card-alt border-b border-line text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              <tr>
+                <th class="px-5 py-3">TIMESTAMP</th>
+                <th class="px-5 py-3">ACTION</th>
+                <th class="px-5 py-3">DETAILS</th>
+                <th class="px-5 py-3">ACTOR</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-line text-xs">
+              <tr>
+                <td class="px-5 py-3 text-ink-muted tabular-nums whitespace-nowrap">12/9/2026, 2:57:21 PM</td>
+                <td class="px-5 py-3"><span class="px-2 py-0.5 rounded bg-mint-soft text-mint-on-soft font-mono text-[11px]">RESTORE_DASHBOARD_REVISION</span></td>
+                <td class="px-5 py-3 text-ink">Restored revision 68a6971e-9313-4c80-bf64-0e68a7b09051 (1 pages, 1 widgets)</td>
+                <td class="px-5 py-3 text-ink-muted">super@dashmint.com</td>
+              </tr>
+              <tr>
+                <td class="px-5 py-3 text-ink-muted tabular-nums whitespace-nowrap">12/9/2026, 2:57:21 PM</td>
+                <td class="px-5 py-3"><span class="px-2 py-0.5 rounded bg-mint-soft text-mint-on-soft font-mono text-[11px]">AUTO_GENERATE_DASHBOARD</span></td>
+                <td class="px-5 py-3 text-ink">Auto-generated 1 visual pages (7 widgets) for dashboard &#39;Recovery Test Dashboard&#39;</td>
+                <td class="px-5 py-3 text-ink-muted">super@dashmint.com</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+      </main>
+    </div>
+  </div>
+
+
+</body></html>

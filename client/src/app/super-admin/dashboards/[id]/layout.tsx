@@ -179,14 +179,14 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
   if (dl) {
     return (
       <div className="flex items-center justify-center p-12">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-accent border-t-transparent" />
       </div>
     );
   }
 
   if (isError || !dashboard) {
     return (
-      <div className="space-y-4 rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">
+      <div className="space-y-4 rounded-2xl border border-danger-line bg-danger-soft p-6 text-sm text-danger-ink">
         <p className="font-semibold">Could not load dashboard settings.</p>
         <Link href="/super-admin/dashboards" className="inline-flex items-center gap-1.5 font-bold underline">
           <ArrowLeft className="h-4 w-4" /> Back to Dashboards
@@ -224,7 +224,7 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
               href="/super-admin/dashboards"
               onClick={(e) => handleGuardedLinkClick(e, '/super-admin/dashboards')}
               aria-label="Back to dashboards"
-              className="p-3 bg-white border border-card-border rounded-xl hover:bg-slate-50 text-text-muted hover:text-text-main transition-all shadow-sm"
+              className="p-3 bg-card-bg border border-card-border rounded-xl hover:bg-surface-subtle text-text-muted hover:text-text-main transition-all shadow-sm"
             >
               <ArrowLeft className="h-4.5 w-4.5" />
             </Link>
@@ -244,20 +244,20 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
                     type="text"
                     value={renameDraft}
                     onChange={(e) => setRenameDraft(e.target.value)}
-                    className="rounded-xl border border-indigo-300 bg-white px-3 py-1.5 text-lg font-bold text-text-main min-w-60"
+                    className="rounded-xl border border-accent-line bg-card-bg px-3 py-1.5 text-lg font-bold text-text-main min-w-60"
                     autoFocus
                   />
                   <button
                     type="submit"
                     disabled={renameMutation.isPending || !renameDraft.trim()}
-                    className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-xl bg-accent text-on-accent text-xs font-bold cursor-pointer disabled:opacity-50"
                   >
                     Save
                   </button>
                   <button
                     type="button"
                     onClick={() => setRenaming(false)}
-                    className="px-3 py-1.5 rounded-xl bg-white border border-card-border text-xs font-bold text-text-muted cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-card-bg border border-card-border text-xs font-bold text-text-muted cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -273,7 +273,7 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
                     }}
                     title="Rename dashboard"
                     aria-label="Rename dashboard"
-                    className="p-1.5 rounded-lg text-text-muted hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                    className="p-1.5 rounded-lg text-text-muted hover:text-accent hover:bg-accent-soft cursor-pointer"
                   >
                     <Pencil className="h-4 w-4" />
                   </button>
@@ -287,7 +287,7 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
               type="button"
               disabled={autoGenerateMutation.isPending || !(dashboard?.models && dashboard.models.length > 0)}
               onClick={() => autoGenerateMutation.mutate()}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 px-4 py-2.5 text-xs font-bold text-white shadow-md cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-success hover:bg-success-ink active:scale-95 px-4 py-2.5 text-xs font-bold text-success-on shadow-md cursor-pointer disabled:opacity-50"
             >
               {autoGenerateMutation.isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -300,7 +300,7 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
             <Link
               href={`/admin/dashboard/${dashboardId}`}
               onClick={(e) => handleGuardedLinkClick(e, `/admin/dashboard/${dashboardId}`)}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2.5 text-xs font-bold text-white shadow-md"
+              className="inline-flex items-center gap-2 rounded-xl bg-accent hover:bg-accent-hover px-4 py-2.5 text-xs font-bold text-on-accent shadow-md"
             >
               <ExternalLink className="h-4 w-4" />
               Open Visual Dashboard
@@ -309,9 +309,9 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
         </div>
 
         {bannerMsg && (
-          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-2 font-semibold">
+          <div className="bg-success-soft border border-success-line text-success-ink text-xs p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-2 font-semibold">
             <div className="flex items-center gap-2">
-              <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+              <Check className="h-4 w-4 text-success shrink-0" />
               <span>{bannerMsg}</span>
             </div>
             {lastBackupRevisionId && (
@@ -319,7 +319,7 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
                 type="button"
                 disabled={restoreRevisionMutation.isPending}
                 onClick={() => restoreRevisionMutation.mutate(lastBackupRevisionId)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-emerald-300 px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100 cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-card-bg border border-success-line px-3 py-1.5 text-xs font-bold text-success-ink hover:bg-success-subtle cursor-pointer disabled:opacity-50"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 {restoreRevisionMutation.isPending ? 'Restoring...' : 'Restore Previous Layout'}
@@ -328,9 +328,9 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
           </div>
         )}
         {bannerErr && (
-          <div className="bg-red-50 border border-red-200 text-red-800 text-xs p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-2 font-semibold">
+          <div className="bg-danger-soft border border-danger-line text-danger-ink text-xs p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-2 font-semibold">
             <div className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+              <AlertCircle className="h-4 w-4 text-danger shrink-0" />
               <span>{bannerErr}</span>
             </div>
             {autoGenerateMutation.isError && (
@@ -338,7 +338,7 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
                 type="button"
                 disabled={autoGenerateMutation.isPending}
                 onClick={() => autoGenerateMutation.mutate()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-red-300 px-3 py-1.5 text-xs font-bold text-red-900 hover:bg-red-100 cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-card-bg border border-danger-line px-3 py-1.5 text-xs font-bold text-danger-ink hover:bg-danger-subtle cursor-pointer disabled:opacity-50"
               >
                 Retry Auto-Generate
               </button>
@@ -356,7 +356,7 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
               aria-current={section.active ? 'page' : undefined}
               className={`pb-4 text-sm font-bold tracking-wide border-b-2 transition-all ${
                 section.active
-                  ? 'border-indigo-600 text-indigo-600'
+                  ? 'border-accent text-accent'
                   : 'border-transparent text-text-muted hover:text-text-main'
               }`}
             >

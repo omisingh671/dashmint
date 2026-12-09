@@ -140,7 +140,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
 
   return (
     <div className="space-y-6">
-      <div className="bg-white border border-card-border rounded-2xl p-6.5 shadow-md">
+      <div className="bg-card-bg border border-card-border rounded-2xl p-6.5 shadow-md">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-1">
           <h2 className="text-lg font-bold text-text-main">Add Manual logical relationship</h2>
           <button
@@ -149,7 +149,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
               setShowSuggestions(true);
               refetchSuggestions();
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-750 rounded-xl transition-all cursor-pointer shadow-sm active:scale-95"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold border border-accent-line bg-accent-soft hover:bg-accent-subtle text-accent-ink rounded-xl transition-all cursor-pointer shadow-sm active:scale-95"
           >
             <Sparkles className="h-3.5 w-3.5" /> Auto-Suggest Relations
           </button>
@@ -157,13 +157,13 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
         <p className="text-sm text-text-muted mt-1 mb-6">Overlay logical Joins between tables without creating physical foreign key constraints in the database.</p>
 
         {relationsSuccess && (
-          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm p-4 rounded-xl flex items-center gap-2.5 mb-5">
-            <Check className="h-4.5 w-4.5 text-emerald-600 shrink-0" />
+          <div className="bg-success-soft border border-success-line text-success-ink text-sm p-4 rounded-xl flex items-center gap-2.5 mb-5">
+            <Check className="h-4.5 w-4.5 text-success shrink-0" />
             <span className="font-semibold leading-relaxed">{relationsSuccess}</span>
           </div>
         )}
         {relationsError && (
-          <div className="bg-red-50 border border-red-200 text-red-800 text-sm p-4 rounded-xl leading-relaxed mb-5">
+          <div className="bg-danger-soft border border-danger-line text-danger-ink text-sm p-4 rounded-xl leading-relaxed mb-5">
             {relationsError}
           </div>
         )}
@@ -178,7 +178,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
                 setFromTable(e.target.value);
                 setFromColumn('');
               }}
-              className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-4 text-text-main sm:text-sm"
+              className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-4 text-text-main sm:text-sm"
             >
               <option value="">Select Table</option>
               {dashboard?.models?.filter((m: any) => m.isVisible).map((model: any) => (
@@ -194,7 +194,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
               disabled={!fromTable}
               value={fromColumn}
               onChange={(e) => setFromColumn(e.target.value)}
-              className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-4 text-text-main sm:text-sm disabled:opacity-50"
+              className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-4 text-text-main sm:text-sm disabled:opacity-50"
             >
               <option value="">Select Column</option>
               {dashboard?.models
@@ -215,7 +215,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
                 setToTable(e.target.value);
                 setToColumn('');
               }}
-              className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-4 text-text-main sm:text-sm"
+              className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-4 text-text-main sm:text-sm"
             >
               <option value="">Select Table</option>
               {dashboard?.models?.filter((m: any) => m.isVisible).map((model: any) => (
@@ -231,7 +231,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
               disabled={!toTable}
               value={toColumn}
               onChange={(e) => setToColumn(e.target.value)}
-              className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-4 text-text-main sm:text-sm disabled:opacity-50"
+              className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-4 text-text-main sm:text-sm disabled:opacity-50"
             >
               <option value="">Select Column</option>
               {dashboard?.models
@@ -247,7 +247,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
             <button
               type="submit"
               disabled={createRelationMutation.isPending || !fromColumn || !toColumn}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-5 py-2.5 text-sm font-bold text-white shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 px-5 py-2.5 text-sm font-bold text-on-accent shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
               Create Relationship
@@ -256,7 +256,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
         </form>
       </div>
 
-      <div className="bg-white border border-card-border rounded-2xl p-6.5 shadow-md">
+      <div className="bg-card-bg border border-card-border rounded-2xl p-6.5 shadow-md">
         <h2 className="text-lg font-bold text-text-main mb-4">Active Relationships</h2>
         
         {relations && relations.length > 0 ? (
@@ -272,20 +272,20 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
               </thead>
               <tbody className="divide-y divide-card-border font-medium">
                 {relations.map((rel: any) => (
-                  <tr key={rel.id} className="hover:bg-slate-50 transition-colors">
+                  <tr key={rel.id} className="hover:bg-surface-subtle transition-colors">
                     <td className="py-3.5 font-mono text-xs">
                       <span className="text-text-main font-bold">{rel.fromTable}</span>
                       <span className="text-text-muted">.{rel.fromColumn}</span>
                     </td>
                     <td className="py-3.5 font-mono text-xs">
-                      <span className="text-emerald-700 font-bold">{rel.toTable}</span>
+                      <span className="text-success-ink font-bold">{rel.toTable}</span>
                       <span className="text-text-muted">.{rel.toColumn}</span>
                     </td>
                     <td className="py-3.5">
                       {rel.isManual ? (
-                        <span className="text-[10px] bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded font-bold uppercase tracking-wider">Manual</span>
+                        <span className="text-[10px] bg-warning-soft text-warning-ink border border-warning-line px-2 py-0.5 rounded font-bold uppercase tracking-wider">Manual</span>
                       ) : (
-                        <span className="text-[10px] bg-indigo-50 text-indigo-850 border border-indigo-200 px-2 py-0.5 rounded font-bold uppercase tracking-wider">Database Introspected</span>
+                        <span className="text-[10px] bg-accent-soft text-accent-ink border border-accent-line px-2 py-0.5 rounded font-bold uppercase tracking-wider">Database Introspected</span>
                       )}
                     </td>
                     <td className="py-3.5 text-right">
@@ -304,7 +304,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
                             });
                           }}
                           disabled={deleteRelationMutation.isPending}
-                          className="p-1.5 text-red-650 hover:bg-red-50 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                          className="p-1.5 text-danger hover:bg-danger-soft rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                         >
                           <Trash2 className="h-4.5 w-4.5" />
                         </button>
@@ -316,7 +316,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
             </table>
           </div>
         ) : (
-          <div className="p-12 border border-dashed border-card-border bg-slate-50 rounded-2xl text-center text-text-muted font-medium">
+          <div className="p-12 border border-dashed border-card-border bg-surface-subtle rounded-2xl text-center text-text-muted font-medium">
             No database relationships detected or manually declared yet.
           </div>
         )}
@@ -331,12 +331,12 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
       />
 
       {showSuggestions && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white border border-card-border rounded-2xl w-full max-w-2xl shadow-2xl p-6.5 space-y-5 flex flex-col max-h-[85vh]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim/60 backdrop-blur-xs">
+          <div className="bg-card-bg border border-card-border rounded-2xl w-full max-w-2xl shadow-2xl p-6.5 space-y-5 flex flex-col max-h-[85vh]">
             <div className="flex items-center justify-between border-b border-card-border pb-4">
               <div>
                 <h3 className="text-base font-bold text-text-main flex items-center gap-2">
-                  <span className="p-1.5 bg-indigo-50 border border-indigo-150 text-indigo-650 rounded-lg">✨</span>
+                  <span className="p-1.5 bg-accent-soft border border-accent-line text-accent rounded-lg">✨</span>
                   Auto-Suggest Table Relations
                 </h3>
                 <p className="text-xs text-text-muted mt-1">
@@ -346,7 +346,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
               <button
                 type="button"
                 onClick={() => setShowSuggestions(false)}
-                className="px-3 py-1.5 text-xs font-bold text-text-muted hover:text-text-main border border-card-border rounded-lg bg-white hover:bg-slate-50 transition-all cursor-pointer"
+                className="px-3 py-1.5 text-xs font-bold text-text-muted hover:text-text-main border border-card-border rounded-lg bg-card-bg hover:bg-surface-subtle transition-all cursor-pointer"
               >
                 Close
               </button>
@@ -355,7 +355,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
             <div className="flex-1 overflow-y-auto min-h-62.5 pr-2">
               {loadingSuggestions ? (
                 <div className="flex flex-col items-center justify-center py-16 gap-3 text-text-muted">
-                  <div className="h-7 w-7 animate-spin rounded-full border-3 border-indigo-500 border-t-transparent"></div>
+                  <div className="h-7 w-7 animate-spin rounded-full border-3 border-accent border-t-transparent"></div>
                   <span className="text-xs font-bold tracking-wide">Introspecting schema and identifying relations...</span>
                 </div>
               ) : !suggestions || suggestions.length === 0 ? (
@@ -364,17 +364,17 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between px-3 py-2 bg-slate-50 rounded-xl border border-card-border">
+                  <div className="flex items-center justify-between px-3 py-2 bg-surface-subtle rounded-xl border border-card-border">
                     <label className="flex items-center gap-2 text-xs font-bold text-text-main cursor-pointer select-none">
                       <input
                         type="checkbox"
                         checked={isAllSelected}
                         onChange={(e) => handleSelectAll(e.target.checked)}
-                        className="h-4 w-4 rounded border-card-border text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        className="h-4 w-4 rounded border-card-border text-accent focus:ring-focus cursor-pointer"
                       />
                       Select All Suggestions ({suggestions.length})
                     </label>
-                    <span className="text-xs font-bold text-indigo-650">{selectedCount} selected</span>
+                    <span className="text-xs font-bold text-accent">{selectedCount} selected</span>
                   </div>
 
                   <div className="space-y-2.5 max-h-[45vh] overflow-y-auto pr-1">
@@ -386,15 +386,15 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
                           onClick={() => handleToggleSuggestion(idx)}
                           className={`flex items-center gap-3.5 p-3.5 border rounded-xl shadow-xs transition-all cursor-pointer select-none ${
                             isChecked
-                              ? 'border-indigo-400 bg-indigo-50/20'
-                              : 'border-card-border hover:border-slate-350 hover:bg-slate-50/50 bg-white'
+                              ? 'border-accent-line bg-accent-soft/20'
+                              : 'border-card-border hover:border-line-strong hover:bg-surface-subtle/50 bg-card-bg'
                           }`}
                         >
                           <input
                             type="checkbox"
                             checked={isChecked}
                             onChange={() => {}} // toggled by parent div click
-                            className="h-4 w-4 rounded border-card-border text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                            className="h-4 w-4 rounded border-card-border text-accent focus:ring-focus cursor-pointer shrink-0"
                           />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
@@ -402,8 +402,8 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
                                 <span
                                   className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
                                     sug.confidence === 'high'
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-amber-100 text-amber-800'
+                                      ? 'bg-success-subtle text-success-ink'
+                                      : 'bg-warning-subtle text-warning-ink'
                                   }`}
                                 >
                                   {sug.confidence}
@@ -411,15 +411,15 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
                               )}
                               <span className="text-xs font-black text-text-main font-mono">{sug.fromTable}</span>
                               <span className="text-text-muted text-xs font-mono">.{sug.fromColumn}</span>
-                              <span className="text-indigo-600 text-xs font-bold font-mono">➔</span>
-                              <span className="text-emerald-700 text-xs font-black font-mono">{sug.toTable}</span>
+                              <span className="text-accent text-xs font-bold font-mono">➔</span>
+                              <span className="text-success-ink text-xs font-black font-mono">{sug.toTable}</span>
                               <span className="text-text-muted text-xs font-mono">.{sug.toColumn}</span>
                             </div>
                             <div className="text-[10px] text-text-muted mt-1 font-semibold">
                               {sug.reason || `Links source ${sug.fromDisplayName} to target ${sug.toDisplayName}`}
                             </div>
                             {sug.samplePreview && (
-                              <div className="text-[10px] text-slate-600 mt-1 bg-slate-50 border border-card-border rounded px-2 py-0.5 inline-block">
+                              <div className="text-[10px] text-text-muted mt-1 bg-surface-subtle border border-card-border rounded px-2 py-0.5 inline-block">
                                 Example: <span className="font-mono">{sug.samplePreview.sourceValue}</span> →{' '}
                                 <span className="font-bold text-text-main">{sug.samplePreview.targetLabel}</span>
                               </div>
@@ -437,7 +437,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
               <button
                 type="button"
                 onClick={() => setShowSuggestions(false)}
-                className="px-5 py-2.5 text-xs font-bold text-text-muted hover:text-text-main border border-card-border rounded-xl bg-white hover:bg-slate-50 transition-all cursor-pointer"
+                className="px-5 py-2.5 text-xs font-bold text-text-muted hover:text-text-main border border-card-border rounded-xl bg-card-bg hover:bg-surface-subtle transition-all cursor-pointer"
               >
                 Cancel
               </button>
@@ -445,11 +445,11 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
                 type="button"
                 disabled={selectedCount === 0 || bulkCreateRelationsMutation.isPending}
                 onClick={handleBulkSubmit}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-5 py-2.5 text-xs font-bold text-white shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 px-5 py-2.5 text-xs font-bold text-on-accent shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-50"
               >
                 {bulkCreateRelationsMutation.isPending ? (
                   <>
-                    <div className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent"></div>
+                    <div className="h-3 w-3 animate-spin rounded-full border-2 border-on-accent border-t-transparent"></div>
                     Creating...
                   </>
                 ) : (

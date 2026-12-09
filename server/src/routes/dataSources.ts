@@ -4,7 +4,9 @@ import { GlobalRole, Prisma } from '@prisma/client';
 import prisma from '../lib/prisma.js';
 import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
-import { encrypt } from '../lib/crypto.js';
+import { decrypt, encrypt } from '../lib/crypto.js';
+import { createReadOnlyCustomerConnection } from '../lib/customerMysql.js';
+import { escapeId } from 'mysql2';
 import {
   testMySQLConnection,
   introspectMySQLConnection,
@@ -21,6 +23,7 @@ import {
 } from '../services/relationDiscovery.js';
 import { dbPoolManager } from '../services/query.js';
 import { SourceCompatibilityError } from '../services/sourceCompatibility.js';
+import { verifyCustomSqlConnection } from '../services/customSql.js';
 
 const router = Router();
 
@@ -132,7 +135,8 @@ router.post('/connect', async (req: AuthenticatedRequest, res: Response): Promis
         declaredCount: foreignKeys.length,
         autoLinkedCount: discovery?.autoLinkedCount ?? 0,
         discoveryMode: discovery?.mode ?? 'unavailable',
-        reviewNeeded: discovery?.reviewNeeded ?? []
+        reviewNeeded: discovery?.reviewNeeded ?? [],
+        hiddenSensitiveFields: result.hiddenSensitiveFields ?? []
       }
     });
 
@@ -155,7 +159,7 @@ router.post('/connect', async (req: AuthenticatedRequest, res: Response): Promis
               },
               select: { id: true, name: true, database: true }
             });
-            await writeDataSourceSchema(tx, created.id, models);
+            const { hiddenSensitiveFields } = await writeDataSourceSchema(tx, created.id, models);
             if (foreignKeys.length) {
               await tx.tableRelation.createMany({
                 data: foreignKeys.map(({ fromTable, fromColumn, toTable, toColumn }) =>
@@ -164,7 +168,7 @@ router.post('/connect', async (req: AuthenticatedRequest, res: Response): Promis
               });
             }
             isCancelled();
-            return { created };
+            return { created, hiddenSensitiveFields };
           }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 60000 });
         } catch (error) {
           if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2034' || attempt >= 2) throw error;
@@ -377,38 +381,77 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
       return res.status(404).json({ error: 'Data source not found' });
     }
 
-    await dbPoolManager.closePool(id);
+    const nextHost = host !== undefined ? host : existing.host;
+    const nextPort = port !== undefined ? parseInt(port, 10) : existing.port;
+    const nextUsername = username !== undefined ? username : existing.username;
+    const nextDatabase = database !== undefined ? database : existing.database;
+    const nextSsl = sslEnabled !== undefined ? !!sslEnabled : existing.sslEnabled;
+    const hasNewPassword = password !== undefined && password !== '';
 
-    const updated = await prisma.dataSource.update({
-      where: { id },
-      data: {
-        name: name !== undefined ? name : existing.name,
-        description: description !== undefined ? description : existing.description,
-        host: host !== undefined ? host : existing.host,
-        port: port !== undefined ? parseInt(port, 10) : existing.port,
-        username: username !== undefined ? username : existing.username,
-        password: password !== undefined && password !== '' ? encrypt(password) : existing.password,
-        database: database !== undefined ? database : existing.database,
-        sslEnabled: sslEnabled !== undefined ? !!sslEnabled : existing.sslEnabled,
-        domainHint: domainHint !== undefined ? domainHint : existing.domainHint,
-        currencySymbol: currencySymbol !== undefined ? currencySymbol : existing.currencySymbol
-      },
-      select: {
-        id: true,
-        name: true,
-        description: true,
-        host: true,
-        port: true,
-        username: true,
-        database: true,
-        sslEnabled: true,
-        domainHint: true,
-        currencySymbol: true,
-        lastSyncedAt: true,
-        createdAt: true,
-        updatedAt: true
+    const connectionChanged =
+      nextHost !== existing.host ||
+      nextPort !== existing.port ||
+      nextUsername !== existing.username ||
+      nextDatabase !== existing.database ||
+      nextSsl !== existing.sslEnabled ||
+      hasNewPassword;
+
+    const metadata = { name, description, domainHint, currencySymbol };
+    const select = {
+      id: true, name: true, description: true, host: true, port: true, username: true, database: true,
+      sslEnabled: true, domainHint: true, currencySymbol: true, lastSyncedAt: true, createdAt: true, updatedAt: true
+    } as const;
+    let updated;
+    if (connectionChanged) {
+      if (!Number.isInteger(nextPort) || nextPort < 1 || nextPort > 65535) {
+        return res.status(400).json({ error: 'Valid port number (1-65535) is required' });
       }
-    });
+      const proposed = {
+        host: nextHost, port: nextPort, username: nextUsername,
+        password: hasNewPassword ? password : decrypt(existing.password),
+        database: nextDatabase, sslEnabled: nextSsl
+      };
+      let candidateModels;
+      let connection;
+      try {
+        candidateModels = await introspectMySQLConnection(proposed, false);
+        if (!candidateModels.length) return res.status(400).json({ error: 'The proposed connection has no readable tables. The existing source was kept.' });
+        connection = await createReadOnlyCustomerConnection({
+          host: proposed.host, port: proposed.port, user: proposed.username, password: proposed.password,
+          database: proposed.database, sslEnabled: proposed.sslEnabled, connectTimeout: 8000
+        });
+      } catch (connErr: any) {
+        return res.status(400).json({
+          error: `Connection check failed — existing credentials were kept. ${connErr?.message || 'Unable to reach MySQL server.'}`
+        });
+      }
+      try {
+        const candidate = connection;
+        updated = await prisma.$transaction(async tx => {
+          await tx.dataSource.update({
+            where: { id, updatedAt: existing.updatedAt },
+            data: {
+              ...metadata, host: proposed.host, port: proposed.port, username: proposed.username,
+              password: hasNewPassword ? encrypt(proposed.password) : existing.password,
+              database: proposed.database, sslEnabled: proposed.sslEnabled
+            }
+          });
+          await writeDataSourceSchema(tx, id, candidateModels, {
+            verifySql: sql => verifyCustomSqlConnection(candidate, sql),
+            verifyFields: async (table, fields) => {
+              const projection = fields.length ? fields.map(field => escapeId(field, true)).join(', ') : '*';
+              await candidate.query({ sql: `SELECT ${projection} FROM ${escapeId(table, true)} LIMIT 0`, timeout: 10000 });
+            }
+          });
+          return tx.dataSource.findUniqueOrThrow({ where: { id }, select });
+        }, { maxWait: 10000, timeout: 60000 });
+      } finally {
+        await connection.end().catch(error => console.error('Close source verification connection failed:', error));
+      }
+      await dbPoolManager.closePool(id).catch(error => console.error('Close prior source pool failed:', error));
+    } else {
+      updated = await prisma.dataSource.update({ where: { id }, data: metadata, select });
+    }
 
     await createAuditLog(
       req.user!.id,
@@ -419,6 +462,12 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
 
     return res.json(updated);
   } catch (error) {
+    if (error instanceof SourceCompatibilityError) {
+      return res.status(409).json({ error: error.message, affected: error.affected });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      return res.status(409).json({ error: 'The source changed while this update was being verified. Reload it and retry.' });
+    }
     console.error('Update data source error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -464,7 +513,7 @@ router.post('/:id/introspect', async (req: AuthenticatedRequest, res: Response):
     const t0 = Date.now();
     const parsedModels = await introspectMySQLConnection(dataSource);
     const tMysql = Date.now();
-    await syncDataSourceSchema(id, parsedModels);
+    const syncResult = await syncDataSourceSchema(id, parsedModels, { verifyLiveSql: true });
     const tSync = Date.now();
     await syncMySQLRelations(id, dataSource);
     const tFk = Date.now();
@@ -486,6 +535,7 @@ router.post('/:id/introspect', async (req: AuthenticatedRequest, res: Response):
       success: true,
       tableCount: parsedModels.length,
       models: parsedModels,
+      hiddenSensitiveFields: syncResult.hiddenSensitiveFields,
       autoLinkedCount: discovery.autoLinkedCount,
       discoveryMode: discovery.mode,
       reviewNeeded: discovery.reviewNeeded
@@ -515,7 +565,7 @@ router.post('/:id/upload-schema', async (req: AuthenticatedRequest, res: Respons
     }
 
     const parsedModels = parsePrismaSchemaText(schemaText);
-    await syncDataSourceSchema(id, parsedModels);
+    const syncResult = await syncDataSourceSchema(id, parsedModels);
     const discovery = await autoLinkHighConfidenceRelations(id);
 
     await createAuditLog(
@@ -528,6 +578,7 @@ router.post('/:id/upload-schema', async (req: AuthenticatedRequest, res: Respons
     return res.json({
       success: true,
       models: parsedModels,
+      hiddenSensitiveFields: syncResult.hiddenSensitiveFields,
       autoLinkedCount: discovery.autoLinkedCount,
       reviewNeeded: discovery.reviewNeeded
     });

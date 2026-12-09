@@ -161,7 +161,7 @@ export default function AdminsManagement() {
   if (al) {
     return (
       <div className="flex items-center justify-center p-12">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent"></div>
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-accent border-t-transparent"></div>
       </div>
     );
   }
@@ -178,7 +178,7 @@ export default function AdminsManagement() {
         </div>
         <button
           onClick={openCreateModal}
-          className="flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-600/20 border border-indigo-400/20 transition-all cursor-pointer"
+          className="flex items-center justify-center gap-2 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 px-5 py-3 text-sm font-bold text-on-accent shadow-lg shadow-accent/20 border border-accent-line/20 transition-all cursor-pointer"
         >
           <Plus className="h-4.5 w-4.5" />
           Add Admin Account
@@ -186,10 +186,10 @@ export default function AdminsManagement() {
       </div>
 
       {/* Admins Table */}
-      <div className="bg-white border border-card-border rounded-2xl shadow-md overflow-hidden">
+      <div className="bg-card-bg border border-card-border rounded-2xl shadow-md overflow-hidden">
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-card-border">
-            <thead className="bg-slate-50 border-b border-card-border">
+            <thead className="bg-surface-subtle border-b border-card-border">
               <tr>
                 <th className="px-6 py-4 text-left text-xs font-bold uppercase tracking-wider text-text-muted">Email Address</th>
                 <th className="px-6 py-4 text-left text-xs font-bold uppercase tracking-wider text-text-muted">Assigned Dashboards</th>
@@ -197,10 +197,10 @@ export default function AdminsManagement() {
                 <th className="px-6 py-4 text-right text-xs font-bold uppercase tracking-wider text-text-muted">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-card-border bg-white">
+            <tbody className="divide-y divide-card-border bg-card-bg">
               {admins && admins.length > 0 ? (
                 admins.map((admin: any) => (
-                  <tr key={admin.id} className="hover:bg-slate-50 transition-all duration-150">
+                  <tr key={admin.id} className="hover:bg-surface-subtle transition-all duration-150">
                     <td className="whitespace-nowrap px-6 py-4.5 text-sm font-bold text-text-main">
                       {admin.email}
                     </td>
@@ -210,14 +210,14 @@ export default function AdminsManagement() {
                           {admin.assignments.map((asm: any, idx: number) => (
                             <span
                               key={idx}
-                              className="inline-flex items-center rounded-lg bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-xs font-bold text-indigo-700"
+                              className="inline-flex items-center rounded-lg bg-accent-soft border border-accent-line px-2.5 py-1 text-xs font-bold text-accent-ink"
                             >
                               {asm.dashboard.name}
                             </span>
                           ))}
                         </div>
                       ) : (
-                        <span className="text-xs text-slate-400 italic">None assigned</span>
+                        <span className="text-xs text-text-muted italic">None assigned</span>
                       )}
                     </td>
                     <td className="whitespace-nowrap px-6 py-4.5 text-xs text-text-muted font-mono font-medium">
@@ -226,14 +226,14 @@ export default function AdminsManagement() {
                     <td className="whitespace-nowrap px-6 py-4.5 text-sm font-medium text-right space-x-2">
                       <button
                         onClick={() => openAssignModal(admin)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-750 px-3.5 py-2 text-xs font-bold border border-indigo-150 hover:border-indigo-200 transition-all cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-accent-soft hover:bg-accent-subtle text-accent-ink px-3.5 py-2 text-xs font-bold border border-accent-line hover:border-accent-line transition-all cursor-pointer"
                       >
                         <Shield className="h-3.5 w-3.5" />
                         Manage Access
                       </button>
                       <button
                         onClick={() => openEditModal(admin)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 px-3.5 py-2 text-xs font-bold border border-card-border hover:border-slate-300 transition-all cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-card-bg hover:bg-surface-subtle text-text-main px-3.5 py-2 text-xs font-bold border border-card-border hover:border-line-strong transition-all cursor-pointer"
                       >
                         <Edit2 className="h-3.5 w-3.5" />
                         Edit
@@ -252,7 +252,7 @@ export default function AdminsManagement() {
                             }
                           });
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 px-3.5 py-2 text-xs font-bold border border-rose-200 transition-all cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-danger-soft hover:bg-danger-subtle text-danger px-3.5 py-2 text-xs font-bold border border-danger-line transition-all cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         Delete
@@ -274,11 +274,11 @@ export default function AdminsManagement() {
 
       {/* CREATE / EDIT MODAL */}
       {activeModal && (activeModal === 'create' || activeModal === 'edit') && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-card-border rounded-3xl max-w-md w-full p-7 shadow-2xl relative">
+        <div className="fixed inset-0 bg-scrim/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-card-bg border border-card-border rounded-3xl max-w-md w-full p-7 shadow-2xl relative">
             <button
               onClick={closeModal}
-              className="absolute top-5 right-5 text-text-muted hover:text-text-main p-1 hover:bg-slate-100 rounded-lg transition-all"
+              className="absolute top-5 right-5 text-text-muted hover:text-text-main p-1 hover:bg-surface-hover rounded-lg transition-all"
             >
               <X className="h-5 w-5" />
             </button>
@@ -287,7 +287,7 @@ export default function AdminsManagement() {
             </h2>
 
             {error && (
-              <div className="mb-5 bg-red-50 border border-red-200 text-red-800 text-xs p-3.5 rounded-xl leading-relaxed">
+              <div className="mb-5 bg-danger-soft border border-danger-line text-danger-ink text-xs p-3.5 rounded-xl leading-relaxed">
                 {error}
               </div>
             )}
@@ -302,21 +302,21 @@ export default function AdminsManagement() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="block w-full rounded-xl border border-card-border bg-white py-3 px-4 text-text-main placeholder-slate-400 sm:text-sm"
+                  className="block w-full rounded-xl border border-card-border bg-card-bg py-3 px-4 text-text-main placeholder-slate-400 sm:text-sm"
                   placeholder="admin@company.com"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-2">
-                  Password {activeModal === 'edit' && <span className="text-slate-400 font-normal lowercase">(leave blank to skip)</span>}
+                  Password {activeModal === 'edit' && <span className="text-text-muted font-normal lowercase">(leave blank to skip)</span>}
                 </label>
                 <input
                   type="password"
                   required={activeModal === 'create'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="block w-full rounded-xl border border-card-border bg-white py-3 px-4 text-text-main placeholder-slate-400 sm:text-sm"
+                  className="block w-full rounded-xl border border-card-border bg-card-bg py-3 px-4 text-text-main placeholder-slate-400 sm:text-sm"
                   placeholder="••••••••"
                 />
               </div>
@@ -325,14 +325,14 @@ export default function AdminsManagement() {
                 <button
                   type="button"
                   onClick={closeModal}
-                  className="rounded-xl bg-white border border-card-border px-5 py-2.5 text-sm font-semibold text-text-muted hover:bg-slate-50 hover:text-text-main cursor-pointer transition-all"
+                  className="rounded-xl bg-card-bg border border-card-border px-5 py-2.5 text-sm font-semibold text-text-muted hover:bg-surface-subtle hover:text-text-main cursor-pointer transition-all"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={createMutation.isPending || updateMutation.isPending}
-                  className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-500 cursor-pointer disabled:opacity-50 transition-all active:scale-95"
+                  className="rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-on-accent hover:bg-accent-hover cursor-pointer disabled:opacity-50 transition-all active:scale-95"
                 >
                   {activeModal === 'create' ? 'Create Account' : 'Save Changes'}
                 </button>
@@ -344,21 +344,21 @@ export default function AdminsManagement() {
 
       {/* DASHBOARD ACCESS ASSIGNMENT MODAL */}
       {activeModal === 'assign' && selectedAdmin && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-card-border rounded-3xl max-w-lg w-full p-7 shadow-2xl relative">
+        <div className="fixed inset-0 bg-scrim/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-card-bg border border-card-border rounded-3xl max-w-lg w-full p-7 shadow-2xl relative">
             <button
               onClick={closeModal}
-              className="absolute top-5 right-5 text-text-muted hover:text-text-main p-1 hover:bg-slate-100 rounded-lg transition-all"
+              className="absolute top-5 right-5 text-text-muted hover:text-text-main p-1 hover:bg-surface-hover rounded-lg transition-all"
             >
               <X className="h-5 w-5" />
             </button>
             <h2 className="text-xl font-bold text-text-main">Manage Dashboard Access</h2>
-            <p className="text-sm text-text-muted mt-1 mb-6">Configuring access controls for admin: <span className="font-semibold text-indigo-600">{selectedAdmin.email}</span></p>
+            <p className="text-sm text-text-muted mt-1 mb-6">Configuring access controls for admin: <span className="font-semibold text-accent">{selectedAdmin.email}</span></p>
 
             {/* List active assignments */}
             <div className="mb-6">
               <h3 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-2.5">Assigned Dashboards</h3>
-              <div className="border border-card-border bg-slate-50 rounded-2xl overflow-hidden divide-y divide-card-border">
+              <div className="border border-card-border bg-surface-subtle rounded-2xl overflow-hidden divide-y divide-card-border">
                 {adminAssignments.length > 0 ? (
                   adminAssignments.map((asm: any) => {
                     let perms: any = {};
@@ -369,12 +369,12 @@ export default function AdminsManagement() {
                     return (
                       <div key={asm.id} className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
                         <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                          <Database className="h-4 w-4 text-indigo-600 shrink-0 mt-0.5" />
+                          <Database className="h-4 w-4 text-accent shrink-0 mt-0.5" />
                           <div className="min-w-0 flex-1 space-y-1.5">
                             <span className="block font-bold text-text-main leading-snug wrap-break-word">{asm.dashboard.name}</span>
                             <div className="text-[10px] text-text-muted font-mono flex flex-wrap gap-1.5">
-                              {perms.read && <span className="bg-white px-2 py-0.5 rounded-md text-emerald-700 border border-emerald-200 font-bold">Read</span>}
-                              {perms.export && <span className="bg-white px-2 py-0.5 rounded-md text-indigo-600 border border-indigo-200 font-bold">Export</span>}
+                              {perms.read && <span className="bg-card-bg px-2 py-0.5 rounded-md text-success-ink border border-success-line font-bold">Read</span>}
+                              {perms.export && <span className="bg-card-bg px-2 py-0.5 rounded-md text-accent border border-accent-line font-bold">Export</span>}
                             </div>
                           </div>
                         </div>
@@ -392,7 +392,7 @@ export default function AdminsManagement() {
                               }
                             });
                           }}
-                          className="shrink-0 whitespace-nowrap self-end sm:self-center text-xs font-bold text-rose-600 hover:text-rose-700 px-2.5 py-1.5 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                          className="shrink-0 whitespace-nowrap self-end sm:self-center text-xs font-bold text-danger hover:text-danger-ink px-2.5 py-1.5 hover:bg-danger-soft rounded-lg transition-colors cursor-pointer"
                         >
                           Revoke Access
                         </button>
@@ -412,7 +412,7 @@ export default function AdminsManagement() {
               <h3 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-1">Assign New Dashboard</h3>
               
               {error && (
-                <div className="bg-red-50 border border-red-200 text-red-800 text-xs p-3 rounded-xl">
+                <div className="bg-danger-soft border border-danger-line text-danger-ink text-xs p-3 rounded-xl">
                   {error}
                 </div>
               )}
@@ -426,7 +426,7 @@ export default function AdminsManagement() {
                     value={dashboardId}
                     onChange={(e) => setDashboardId(e.target.value)}
                     required
-                    className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-3.5 text-text-main focus:border-indigo-500 sm:text-sm"
+                    className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-3.5 text-text-main focus:border-accent sm:text-sm"
                   >
                     <option value="">-- Choose Dashboard --</option>
                     {dashboards?.map((db: any) => {
@@ -450,7 +450,7 @@ export default function AdminsManagement() {
                         type="checkbox"
                         checked={canRead}
                         onChange={(e) => setCanRead(e.target.checked)}
-                        className="h-4.5 w-4.5 rounded border-card-border bg-white text-indigo-600 focus:ring-indigo-500"
+                        className="h-4.5 w-4.5 rounded border-card-border bg-card-bg text-accent focus:ring-focus"
                       />
                       Can View Table Data (Read)
                     </label>
@@ -459,7 +459,7 @@ export default function AdminsManagement() {
                         type="checkbox"
                         checked={canExport}
                         onChange={(e) => setCanExport(e.target.checked)}
-                        className="h-4.5 w-4.5 rounded border-card-border bg-white text-indigo-600 focus:ring-indigo-500"
+                        className="h-4.5 w-4.5 rounded border-card-border bg-card-bg text-accent focus:ring-focus"
                       />
                       Can Export CSV (Export)
                     </label>
@@ -471,14 +471,14 @@ export default function AdminsManagement() {
                 <button
                   type="button"
                   onClick={closeModal}
-                  className="rounded-xl bg-white border border-card-border px-5 py-2.5 text-sm font-semibold text-text-muted hover:bg-slate-50 hover:text-text-main cursor-pointer transition-all"
+                  className="rounded-xl bg-card-bg border border-card-border px-5 py-2.5 text-sm font-semibold text-text-muted hover:bg-surface-subtle hover:text-text-main cursor-pointer transition-all"
                 >
                   Done
                 </button>
                 <button
                   type="submit"
                   disabled={assignMutation.isPending || !dashboardId}
-                  className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-500 cursor-pointer disabled:opacity-50 transition-all active:scale-95"
+                  className="rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-on-accent hover:bg-accent-hover cursor-pointer disabled:opacity-50 transition-all active:scale-95"
                 >
                   {assignMutation.isPending ? 'Assigning...' : 'Assign Dashboard'}
                 </button>
