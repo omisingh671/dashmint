@@ -7,30 +7,6 @@ import api from '@/lib/api';
 import { DashboardSummary } from '@/lib/types';
 import type { AssignedReport } from '@/components/ReportViewer';
 
-function ReportLinks({ reports, dashboardId }: { reports: AssignedReport[]; dashboardId?: string }) {
-  if (!reports.length) return null;
-  return (
-    <details className="border-t border-card-border pt-3" open={!dashboardId || undefined}>
-      <summary className="cursor-pointer rounded-sm text-sm font-semibold text-text-main">
-        {reports.length} {reports.length === 1 ? 'report' : 'reports'}
-      </summary>
-      <ul className="mt-2 space-y-1">
-        {reports.map(report => (
-          <li key={report.id}>
-            <Link
-              href={dashboardId ? `/admin/dashboard/${dashboardId}/report/${report.id}` : `/admin/reports/${report.id}`}
-              className="flex items-center justify-between gap-2 rounded-lg px-2 py-2 text-sm text-indigo-700 hover:bg-indigo-50"
-            >
-              <span className="wrap-break-word">{report.name}</span>
-              <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
 export default function AdminOverview() {
   const dashboardsQuery = useQuery<DashboardSummary[]>({
     queryKey: ['assigned-dashboards'],
@@ -43,17 +19,7 @@ export default function AdminOverview() {
   const dashboards = dashboardsQuery.data || [];
   const reports = reportsQuery.data || [];
   const dashboardIds = new Set(dashboards.map(dashboard => dashboard.id));
-  const reportsByDashboard = new Map<string, AssignedReport[]>();
-  const standaloneReports: AssignedReport[] = [];
-  for (const report of reports) {
-    if (!dashboardIds.has(report.dashboardId)) {
-      standaloneReports.push(report);
-      continue;
-    }
-    const assigned = reportsByDashboard.get(report.dashboardId) || [];
-    assigned.push(report);
-    reportsByDashboard.set(report.dashboardId, assigned);
-  }
+  const standaloneReports = reports.filter(report => !dashboardIds.has(report.dashboardId));
 
   if (dashboardsQuery.isPending || reportsQuery.isPending) {
     return (
@@ -88,7 +54,6 @@ export default function AdminOverview() {
             >
               Open dashboard <ArrowRight aria-hidden="true" className="h-4 w-4" />
             </Link>
-            <ReportLinks dashboardId={dashboard.id} reports={reportsByDashboard.get(dashboard.id) || []} />
           </article>
         ))}
         {standaloneReports.length > 0 && (
@@ -97,7 +62,19 @@ export default function AdminOverview() {
               <FileText aria-hidden="true" className="h-10 w-10 shrink-0 rounded-xl bg-indigo-50 p-2.5 text-indigo-600" />
               <h2 className="font-bold text-text-main">Reports shared with you</h2>
             </div>
-            <ReportLinks reports={standaloneReports} />
+            <ul className="space-y-1 border-t border-card-border pt-3">
+              {standaloneReports.map(report => (
+                <li key={report.id}>
+                  <Link
+                    href={`/admin/reports/${report.id}`}
+                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-2 text-sm text-indigo-700 hover:bg-indigo-50"
+                  >
+                    <span className="wrap-break-word">{report.name}</span>
+                    <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
           </article>
         )}
       </div>

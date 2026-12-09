@@ -106,6 +106,12 @@ export interface WidgetQueryResult {
   };
 }
 
+interface WidgetSqlPreview {
+  sql: string;
+  parameters: unknown[];
+  unappliedFilters: string[];
+}
+
 export class WidgetFilterApplicabilityError extends Error {}
 
 function assertSafeAlias(alias: string): string {
@@ -257,7 +263,7 @@ export function executeWidgetQuery(
   config: WidgetQueryConfig,
   runtime: WidgetRuntimeParams = {}
 ) {
-  return runWidgetQuery(dashboardId, config, runtime, false);
+  return runWidgetQuery(dashboardId, config, runtime, 'rows');
 }
 
 export function prepareWidgetCsv(
@@ -265,17 +271,27 @@ export function prepareWidgetCsv(
   config: WidgetQueryConfig,
   runtime: WidgetRuntimeParams = {}
 ) {
-  return runWidgetQuery(dashboardId, config, runtime, true);
+  return runWidgetQuery(dashboardId, config, runtime, 'csv');
 }
 
-function runWidgetQuery(dashboardId: string, config: WidgetQueryConfig, runtime: WidgetRuntimeParams, csv: false): Promise<WidgetQueryResult>;
-function runWidgetQuery(dashboardId: string, config: WidgetQueryConfig, runtime: WidgetRuntimeParams, csv: true): Promise<CsvQuery>;
+export function previewWidgetSql(
+  dashboardId: string,
+  config: WidgetQueryConfig,
+  runtime: WidgetRuntimeParams = {}
+) {
+  return runWidgetQuery(dashboardId, config, runtime, 'sql');
+}
+
+function runWidgetQuery(dashboardId: string, config: WidgetQueryConfig, runtime: WidgetRuntimeParams, mode: 'rows'): Promise<WidgetQueryResult>;
+function runWidgetQuery(dashboardId: string, config: WidgetQueryConfig, runtime: WidgetRuntimeParams, mode: 'csv'): Promise<CsvQuery>;
+function runWidgetQuery(dashboardId: string, config: WidgetQueryConfig, runtime: WidgetRuntimeParams, mode: 'sql'): Promise<WidgetSqlPreview>;
 async function runWidgetQuery(
   dashboardId: string,
   config: WidgetQueryConfig,
   runtime: WidgetRuntimeParams,
-  csv: boolean
-): Promise<WidgetQueryResult | CsvQuery> {
+  mode: 'rows' | 'csv' | 'sql'
+): Promise<WidgetQueryResult | CsvQuery | WidgetSqlPreview> {
+  const csv = mode === 'csv';
   const dashboard = await prisma.dashboard.findUnique({
     where: { id: dashboardId },
     select: { dataSourceId: true, dataSource: { select: { currencySymbol: true } } }
@@ -289,6 +305,7 @@ async function runWidgetQuery(
 
   // Handle Custom Read-Only SQL Widget / KPI pinned by Super Admin
   if (config.customSql && config.customSql.trim()) {
+    if (mode === 'sql') throw new Error('Open the widget’s SQL editor to see its saved statement.');
     if (runtimeFilters.length || config.filters?.length) {
       throw new WidgetFilterApplicabilityError('This SQL widget cannot apply the active filters. Clear those filters to see or export its SQL results.');
     }
@@ -463,6 +480,7 @@ async function runWidgetQuery(
   const dimensions = config.dimensions || [];
   const metrics = config.metrics || [];
   if (dimensions.length === 0 && metrics.length === 0) {
+    if (mode === 'sql') throw new Error('Select at least one field or measure to generate SQL.');
     return { data: [], columns: [], totalCount: 0 };
   }
 
@@ -781,13 +799,14 @@ async function runWidgetQuery(
   const page = Math.max(1, Number(runtime.page || 1));
   const offset = (page - 1) * effectiveLimit;
 
-  const recordsSql = `
-    SELECT ${selectParts.join(', ')}
-    ${sqlFrom}
-    ${whereClause}
-    ${groupByClause}
-    ${orderByClause}
-  `;
+  const recordsSql = [
+    `SELECT ${selectParts.join(', ')}`, sqlFrom, whereClause, groupByClause, orderByClause
+  ].filter(Boolean).join('\n');
+  const pagedSql = `${recordsSql}\nLIMIT ? OFFSET ?`;
+  const pagedParameters = [...params, effectiveLimit, offset];
+  if (mode === 'sql') {
+    return { sql: pagedSql, parameters: pagedParameters, unappliedFilters: [...unappliedFilters] };
+  }
   const mapRow = (row: Record<string, unknown>) => {
     const cleaned: Record<string, any> = {};
     for (const col of columnsMeta) {
@@ -819,7 +838,7 @@ async function runWidgetQuery(
     totalCount = Number((countRes as any)[0]?.total || 0);
   }
 
-  const [rawRows] = await pool.query(`${recordsSql} LIMIT ? OFFSET ?`, [...params, effectiveLimit, offset]);
+  const [rawRows] = await pool.query(pagedSql, pagedParameters);
   const data = (rawRows as Record<string, unknown>[]).map(mapRow);
 
   if (!runtime.includeTotal) {

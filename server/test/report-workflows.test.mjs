@@ -268,6 +268,35 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
     const { data: previewResult } = await superAdmin('POST', '/api/widgets/preview', { body: preview });
     assert.deepEqual(previewResult.data, [{ shipment: 'Shipment 1' }]);
 
+    const kpiPreview = {
+      dashboardId: dashboard.id,
+      presentation: { widgetType: 'kpi' },
+      queryConfig: {
+        baseTable: events,
+        limit: 1,
+        metrics: [{ key: 'total', table: events, field: 'id', function: 'COUNT_DISTINCT' }],
+        filters: [{ table: events, field: 'id', operator: 'greaterThan', value: 50020 }]
+      },
+      runtime: { slicers: [{ table: events, field: 'label', operator: 'in', value: ['Shipment 50025'] }] }
+    };
+    await admin('POST', '/api/widgets/preview/sql', { body: kpiPreview, status: 403 });
+    const { data: generated } = await superAdmin('POST', '/api/widgets/preview/sql', { body: kpiPreview });
+    assert.match(generated.sql, /^SELECT COUNT\(DISTINCT .+\) AS `total`/);
+    assert.match(generated.sql, /\nLIMIT \? OFFSET \?$/);
+    assert.deepEqual(generated.parameters, [50020, 'Shipment 50025', 1, 0]);
+    assert.deepEqual(generated.unappliedFilters, []);
+    const customerUrl = new URL(platformUrl);
+    customerUrl.pathname = '/sample_ecommerce_db';
+    const customer = await mysql.createConnection(customerUrl.href);
+    try {
+      const [rows] = await customer.query(generated.sql, generated.parameters);
+      assert.deepEqual(rows, [{ total: 1 }]);
+      const { data: kpiResult } = await superAdmin('POST', '/api/widgets/preview', { body: kpiPreview });
+      assert.deepEqual(kpiResult.data, rows);
+    } finally {
+      await customer.end();
+    }
+
     const { data: chart } = await saveWidget('Shipments by label', 'bar', {
       baseTable: events, dimensions,
       metrics: [{ key: 'count', table: events, field: 'id', function: 'COUNT' }], limit: 2

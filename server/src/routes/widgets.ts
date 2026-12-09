@@ -3,7 +3,7 @@ import { GlobalRole } from '@prisma/client';
 import { z } from 'zod';
 import { authenticateToken, requireDashboardAccess, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import {
-  executeWidgetQuery, getSlicerDistinctValues, prepareWidgetCsv, WidgetFilterApplicabilityError,
+  executeWidgetQuery, getSlicerDistinctValues, prepareWidgetCsv, previewWidgetSql, WidgetFilterApplicabilityError,
   type WidgetQueryConfig, type WidgetRuntimeParams, type WidgetQueryResult
 } from '../services/biQuery.js';
 import {
@@ -139,6 +139,18 @@ router.post('/preview', author, async (req: AuthenticatedRequest, res: Response)
     return res.json(await executeWidgetQuery(dashboardId, queryConfig, { ...runtime, ...presentation }));
   } catch (error) {
     return failure(req, res, error, 'Could not preview the widget.');
+  }
+});
+
+router.post('/preview/sql', author, async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const parsed = previewRequest.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Fix the widget query configuration before requesting its SQL.' });
+  try {
+    const { dashboardId, queryConfig, presentation, runtime } = parsed.data;
+    const query = await previewWidgetSql(dashboardId, queryConfig, { ...runtime, ...presentation });
+    return res.set('Cache-Control', 'no-store').json(query);
+  } catch (error) {
+    return failure(req, res, error, 'Could not generate SQL for the widget.');
   }
 });
 

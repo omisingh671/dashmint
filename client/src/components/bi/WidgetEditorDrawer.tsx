@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   X,
@@ -20,6 +20,7 @@ import {
   AggFunction,
   DashboardWidgetModel,
   TimeGrain,
+  WidgetFilter,
   WidgetJoin,
   WidgetLayoutConfig,
   WidgetMetric,
@@ -40,6 +41,7 @@ interface WidgetEditorDrawerProps {
   relations: TableRelationMeta[];
   currencySymbol?: string;
   editingWidget: DashboardWidgetModel | null;
+  sqlFilterContext?: { slicers: WidgetFilter[]; crossFilters: WidgetFilter[] };
   defaultOrder: number;
   onSaved: () => void;
 }
@@ -60,6 +62,14 @@ const STYLE_OPTIONS: Array<{ type: WidgetType; label: string; icon: React.Compon
   { type: 'donut', label: 'Donut', icon: PieChart },
   { type: 'table', label: 'Table', icon: TableIcon }
 ];
+
+const QUERY_PANELS = [
+  { id: 'visual', label: 'Visual fields' },
+  { id: 'definition', label: 'Query definition' },
+  { id: 'sql', label: 'Generated SQL' }
+] as const;
+
+type QueryPanel = typeof QUERY_PANELS[number]['id'];
 
 function buildInitialState(
   editingWidget: DashboardWidgetModel | null,
@@ -141,10 +151,14 @@ export default function WidgetEditorDrawer({
   relations,
   currencySymbol = '$',
   editingWidget,
+  sqlFilterContext,
   defaultOrder,
   onSaved
 }: WidgetEditorDrawerProps) {
   const queryClient = useQueryClient();
+  const queryPanelId = useId();
+  const editorBody = useRef<HTMLDivElement>(null);
+  const queryBaseline = useRef<string | null>(null);
   const initial = useMemo(() => buildInitialState(editingWidget, models), [editingWidget, models]);
 
   const [type, setType] = useState<WidgetType>(initial.type);
@@ -152,6 +166,9 @@ export default function WidgetEditorDrawer({
   const [subtitle, setSubtitle] = useState(initial.subtitle);
   const [customSql, setCustomSql] = useState(initial.customSql);
   const isCustomSqlWidget = !!initial.customSql;
+  const hasQueryPanels = !!editingWidget && !isCustomSqlWidget;
+  const [queryPanel, setQueryPanel] = useState<QueryPanel>('visual');
+  const [focusedTab, setFocusedTab] = useState<QueryPanel>('visual');
   const [valueField, setValueField] = useState(initial.rawQueryConfig?.valueField || '');
   const [labelField, setLabelField] = useState(initial.rawQueryConfig?.labelField || '');
   const [currencyCode, setCurrencyCode] = useState(initial.rawQueryConfig?.currencyCode || '');
@@ -453,6 +470,44 @@ export default function WidgetEditorDrawer({
     }
   });
 
+  const sqlPreview = useMutation({
+    mutationFn: async () => {
+      const result = await api.post<{ sql: string; parameters: unknown[]; unappliedFilters: string[] }>(
+        '/widgets/preview/sql',
+        { dashboardId, queryConfig: buildQueryConfig(), presentation: { widgetType: type, format }, runtime: sqlFilterContext }
+      );
+      return result.data;
+    }
+  });
+
+  const selectQueryPanel = (panel: QueryPanel) => {
+    if (panel === queryPanel) return;
+    if (panel === 'visual' && queryText !== null) {
+      if (queryText !== queryBaseline.current &&
+        !window.confirm('Discard edits to the query definition and return to visual fields?')) return;
+      setQueryText(null);
+      queryBaseline.current = null;
+      preview.reset();
+    }
+    if (panel === 'definition' && queryText === null) {
+      try {
+        const definition = JSON.stringify(buildQueryConfig(), null, 2);
+        queryBaseline.current = definition;
+        setQueryText(definition);
+      } catch (error) {
+        setError(error instanceof Error ? error.message : 'Could not open the query definition.');
+        editorBody.current?.scrollTo({ top: 0 });
+        return;
+      }
+    }
+    setError('');
+    setQueryPanel(panel);
+    setFocusedTab(panel);
+    editorBody.current?.scrollTo({ top: 0 });
+    if (panel === 'sql') sqlPreview.mutate();
+    else sqlPreview.reset();
+  };
+
   const saveMutation = useMutation({
     mutationFn: async () => {
       const queryConfig = buildQueryConfig();
@@ -493,6 +548,7 @@ export default function WidgetEditorDrawer({
     },
     onError: (err: unknown) => {
       setError(getApiErrorMessage(err, err instanceof Error ? err.message : 'Failed to save widget'));
+      editorBody.current?.scrollTo({ top: 0 });
     }
   });
 
@@ -506,7 +562,7 @@ export default function WidgetEditorDrawer({
             <h2 className="text-base font-black text-text-main">
               {editingWidget ? 'Edit widget' : 'Add widget'}
             </h2>
-            <p className="text-xs text-text-muted">Configure the visual and the query that supplies its data.</p>
+            <p className="text-xs text-text-muted">{title || 'Configure the visual and its data query.'}</p>
           </div>
           <button
             type="button"
@@ -518,8 +574,47 @@ export default function WidgetEditorDrawer({
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto flex-1 space-y-5" onChangeCapture={() => {
+        {hasQueryPanels && (
+          <div
+            role="tablist"
+            aria-label="Widget editor views"
+            className="flex shrink-0 gap-3 overflow-x-auto border-b border-card-border bg-white px-4 sm:px-6"
+            onBlur={event => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(queryPanel);
+            }}
+            onKeyDown={event => {
+              const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+              if (!keys.includes(event.key)) return;
+              const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+              const index = tabs.findIndex(tab => tab === event.target);
+              const step = event.key === 'ArrowLeft' ? -1 : 1;
+              const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + step + tabs.length) % tabs.length;
+              event.preventDefault();
+              tabs[next]?.focus();
+            }}
+          >
+            {QUERY_PANELS.filter(panel => panel.id !== 'sql' || type === 'kpi').map(panel => (
+              <button
+                key={panel.id}
+                id={`${queryPanelId}-tab-${panel.id}`}
+                type="button"
+                role="tab"
+                aria-selected={queryPanel === panel.id}
+                aria-controls={`${queryPanelId}-panel-${panel.id}`}
+                tabIndex={focusedTab === panel.id ? 0 : -1}
+                onFocus={() => setFocusedTab(panel.id)}
+                onClick={() => selectQueryPanel(panel.id)}
+                className="shrink-0 cursor-pointer whitespace-nowrap border-b-2 border-transparent px-1.5 py-3 text-sm font-semibold text-text-muted hover:bg-slate-50 hover:text-text-main active:bg-indigo-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-700 aria-selected:border-indigo-600 aria-selected:text-indigo-700"
+              >
+                {panel.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div ref={editorBody} className="p-6 overflow-y-auto flex-1 space-y-5" onChangeCapture={() => {
           if (preview.data || preview.error || preview.isPending) preview.reset();
+          if (!sqlPreview.isIdle) sqlPreview.reset();
         }}>
           {error && (
             <div role="alert" className="bg-red-50 border border-red-200 text-red-800 text-xs p-3 rounded-xl flex items-start gap-2">
@@ -528,6 +623,13 @@ export default function WidgetEditorDrawer({
             </div>
           )}
 
+          <div
+            id={hasQueryPanels ? `${queryPanelId}-panel-visual` : undefined}
+            role={hasQueryPanels ? 'tabpanel' : undefined}
+            aria-labelledby={hasQueryPanels ? `${queryPanelId}-tab-visual` : undefined}
+            hidden={queryPanel !== 'visual'}
+            className="space-y-5"
+          >
           {/* 1. Chart Style */}
           <div className="space-y-2">
             <label className="block text-xs font-bold text-text-muted uppercase tracking-wider">
@@ -541,9 +643,11 @@ export default function WidgetEditorDrawer({
                   <button
                     key={opt.type}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => {
                       setType(opt.type);
                       preview.reset();
+                      sqlPreview.reset();
                       if (opt.type === 'kpi') {
                         setColSpan(3);
                         setHeight('sm');
@@ -594,39 +698,8 @@ export default function WidgetEditorDrawer({
             </div>
           </div>
 
-          {/* 3. Custom SQL OR Visual Data Table */}
-          {editingWidget && !isCustomSqlWidget && (
-            <button
-              type="button"
-              aria-pressed={queryText !== null}
-              className="rounded-lg border border-card-border px-3 py-2 text-sm font-semibold text-indigo-700"
-              onClick={() => {
-                setError('');
-                preview.reset();
-                if (queryText !== null) {
-                  if (!window.confirm('Return to the visual fields and discard changes made in the query editor?')) return;
-                  setQueryText(null);
-                  return;
-                }
-                try {
-                  setQueryText(JSON.stringify(buildQueryConfig(), null, 2));
-                } catch (error) {
-                  setError(error instanceof Error ? error.message : 'Could not open the query editor.');
-                }
-              }}
-            >
-              {queryText === null ? 'View and edit query' : 'Use visual fields'}
-            </button>
-          )}
-          {queryText !== null ? (
-            <label className="block space-y-2 text-sm font-semibold">
-              Structured query (JSON)
-              <textarea value={queryText} onChange={event => { setQueryText(event.target.value); preview.reset(); }}
-                rows={14} spellCheck={false}
-                className="w-full rounded-xl border border-card-border bg-slate-950 p-3 font-mono text-xs text-white"
-              />
-            </label>
-          ) : isCustomSqlWidget ? (
+          {/* 3. Custom SQL or visual data fields */}
+          {isCustomSqlWidget ? (
             <div className="space-y-2 p-3.5 rounded-xl bg-slate-50 border border-indigo-200">
               <div className="flex items-center justify-between">
                 <label htmlFor="widget-sql" className="text-xs font-bold text-indigo-900">
@@ -860,7 +933,7 @@ export default function WidgetEditorDrawer({
               </select>
             </div>
 
-            {type !== 'kpi' && queryText === null && (
+            {type !== 'kpi' && (
               <>
                 <div>
                   <label className="block text-[11px] font-bold text-text-muted uppercase tracking-wider mb-1">
@@ -897,7 +970,7 @@ export default function WidgetEditorDrawer({
               </>
             )}
           </div>
-          {queryText === null && (type !== 'table' || format === 'currency') && (
+          {(type !== 'table' || format === 'currency') && (
             <label className="block space-y-1 text-xs font-semibold text-text-main">
               Currency code (optional)
               <input value={currencyCode} onChange={event => setCurrencyCode(event.target.value.toUpperCase())}
@@ -910,20 +983,98 @@ export default function WidgetEditorDrawer({
               </span>
             </label>
           )}
+          </div>
+
+          {hasQueryPanels && (
+            <section
+              id={`${queryPanelId}-panel-definition`}
+              role="tabpanel"
+              aria-labelledby={`${queryPanelId}-tab-definition`}
+              hidden={queryPanel !== 'definition'}
+              className="space-y-2"
+            >
+              <label htmlFor={`${queryPanelId}-definition`} className="block text-sm font-semibold text-text-main">
+                Structured query (JSON)
+              </label>
+              <textarea
+                id={`${queryPanelId}-definition`}
+                value={queryText ?? ''}
+                onChange={event => setQueryText(event.target.value)}
+                rows={14}
+                spellCheck={false}
+                className="w-full rounded-xl border border-card-border bg-slate-950 p-3 font-mono text-xs text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700"
+              />
+            </section>
+          )}
+
+          {hasQueryPanels && type === 'kpi' && (
+            <section
+              id={`${queryPanelId}-panel-sql`}
+              role="tabpanel"
+              aria-labelledby={`${queryPanelId}-tab-sql`}
+              aria-busy={sqlPreview.isPending}
+              hidden={queryPanel !== 'sql'}
+              tabIndex={0}
+              className="space-y-3 rounded-xl border border-card-border bg-slate-50 p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700"
+            >
+              <h3 className="text-sm font-semibold text-text-main">Main KPI value query</h3>
+              {sqlPreview.isPending && (
+                <p className="flex items-center gap-2 text-sm text-text-muted">
+                  <Loader2 aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" /> Generating SQL…
+                </p>
+              )}
+              {sqlPreview.error && (
+                <>
+                  <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
+                    {getApiErrorMessage(sqlPreview.error, sqlPreview.error.message)}
+                  </p>
+                  <button type="button" onClick={() => sqlPreview.mutate()}
+                    className="rounded-lg border border-card-border bg-white px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 active:bg-indigo-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700">
+                    Retry generating SQL
+                  </button>
+                </>
+              )}
+              {sqlPreview.data && (
+                <>
+                  <p className="text-xs text-text-muted">
+                    {sqlFilterContext ? 'Uses the current widget settings and applicable dashboard filters.' : 'Uses the current widget settings.'}
+                  </p>
+                  {sqlPreview.data.unappliedFilters.length > 0 && (
+                    <p className="text-xs text-amber-800">Filters this KPI could not apply: {sqlPreview.data.unappliedFilters.join(', ')}</p>
+                  )}
+                  <pre tabIndex={0} aria-label="SQL statement" className="max-h-60 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-white">
+                    <code>{sqlPreview.data.sql}</code>
+                  </pre>
+                  <p className="text-xs font-semibold">Parameters in placeholder order</p>
+                  <ol className="list-decimal space-y-1 pl-5 text-xs">
+                    {sqlPreview.data.parameters.map((parameter, index) => (
+                      <li key={index}><code className="wrap-break-word">{JSON.stringify(parameter)}</code></li>
+                    ))}
+                  </ol>
+                </>
+              )}
+            </section>
+          )}
+
           {editingWidget && (
             <section className="space-y-2 border-t border-card-border pt-4">
-              <button type="button" disabled={preview.isPending} onClick={() => preview.mutate()}
-                className="rounded-lg border border-card-border bg-white px-3 py-2 text-sm font-semibold text-indigo-700 disabled:opacity-50">
-                {preview.isPending ? 'Running query…' : 'Preview query'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" disabled={preview.isPending} onClick={() => preview.mutate()}
+                  className="inline-flex items-center gap-2 rounded-lg border border-card-border bg-white px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 active:bg-indigo-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:opacity-60">
+                  {preview.isPending && <Loader2 aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" />}
+                  {preview.isPending ? 'Running preview…' : 'Preview query'}
+                </button>
+                <span role="status" className="text-xs text-text-muted">
+                  {preview.data && `${preview.data.data.length} preview ${preview.data.data.length === 1 ? 'row' : 'rows'}`}
+                </span>
+              </div>
               {preview.error && (
                 <p role="alert" className="text-sm text-red-800">
                   {getApiErrorMessage(preview.error, preview.error.message)}
                 </p>
               )}
               {preview.data && (
-                <div role="status" className="overflow-x-auto">
-                  <p className="mb-2 text-xs text-text-muted">{preview.data.data.length} preview rows</p>
+                <div className="overflow-x-auto">
                   {preview.data.data.length > 0 && (
                     <table className="w-full text-left text-xs">
                       <thead><tr>{preview.data.columns.map(col => <th key={col.key} scope="col" className="px-2 py-1">{col.displayName}</th>)}</tr></thead>
@@ -954,8 +1105,8 @@ export default function WidgetEditorDrawer({
             onClick={() => saveMutation.mutate()}
             className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl shadow-sm cursor-pointer disabled:opacity-50"
           >
-            {saveMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {editingWidget ? 'Save widget' : 'Add widget'}
+            {saveMutation.isPending && <Loader2 aria-hidden="true" className="h-3.5 w-3.5 motion-safe:animate-spin" />}
+            {saveMutation.isPending ? 'Saving…' : editingWidget ? 'Save widget' : 'Add widget'}
           </button>
         </div>
       </div>

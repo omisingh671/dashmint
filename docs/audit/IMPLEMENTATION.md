@@ -76,7 +76,7 @@ For tables without a currency column, confirm the default currency in Data Sourc
 
 | Workflow | Behavior |
 | --- | --- |
-| Edit widget | Super admins can edit the stored SQL or structured query, preview up to five rows, and save through the existing widget validation. |
+| Edit widget | Super admins can edit the stored SQL or structured query, preview up to five rows, and save through the existing widget validation. Structured widgets use separate Visual fields and Query definition views. Structured KPI cards also have a Generated SQL view with ordered parameters. Switching between Query definition and Generated SQL keeps the JSON draft. The canvas includes applicable dashboard filter selections, and the Report Builder uses the widget settings. |
 | Report Builder | Back to Reports and KPIs keeps the open report draft available to resume. Switching the builder mode keeps its draft during the visit. Discard is explicit. |
 | Report table | The toolbar offers 10, 25, 50, or 100 rows per page. Changing the selection returns to page one. CSV uses the full filtered result. |
 | Admin home | Assigned reports appear within the corresponding accessible dashboard card. Users with report-only access get a direct report card and retain report-level permissions. |
