@@ -1,6 +1,6 @@
 # Performance and scalability baseline
 
-8 December 2026. Windows host with 22 logical processors and 31.5 GiB RAM, Node 22.13.1 and MySQL 8.4.7. API and customer DB shared the host over loopback. The browser used a Next.js development build. The [raw run](qa/evidence-2026-12-08.json) and [process sample](qa/process-evidence-2026-12-08.json) preserve timing evidence.
+8 December 2026. Windows host with 22 logical processors and 31.5 GiB RAM, Node 22.13.1 and MySQL 8.4.7. API and customer DB shared the host over loopback. The browser used a Next.js development build.
 
 ## Method
 

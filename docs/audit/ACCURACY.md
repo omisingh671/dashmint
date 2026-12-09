@@ -2,7 +2,7 @@
 
 Compare the [golden values](qa/expected.json) to independent [SQL oracles](qa/oracle.sql) before querying Dashmint. Then compare each supported consumer for the same metric, grain, source revision, filter context, currency, time zone and role. Exact IDs and decimal amounts compare as strings after agreed scale normalization. A numeric tolerance applies only to an agreed rounded ratio or a chart coordinate.
 
-**Verified** covers the stated example. **Failed** means the observed result differed. **Partial** means part of the path was checked. **Untested** records missing evidence. **Blocked** identifies a capability or environment prerequisite. The [primary run](qa/evidence-2026-12-08.json) and [lifecycle run](qa/lifecycle-evidence-2026-12-08.json) preserve 42 comparisons. Of these, 30 matched expectations and 12 differed. The primary run also reconciled 16 independent reference values. The [browser observations](BROWSER.md) record separate rendering and role checks.
+**Verified** covers the stated example. **Failed** means the observed result differed. **Partial** means part of the path was checked. **Untested** records missing evidence. **Blocked** identifies a capability or environment prerequisite. The primary and lifecycle runs preserve 42 comparisons. Of these, 30 matched expectations and 12 differed. The primary run also reconciled 16 independent reference values.
 
 ## Executed accuracy checks
 

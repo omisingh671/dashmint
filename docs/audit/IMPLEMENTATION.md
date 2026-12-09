@@ -15,7 +15,7 @@
 
 ## Regression evidence
 
-- The [Phase 1 result](qa/phase-one-evidence-2026-12-08.json) records 36 matching and two failing primary probes, plus 10 matching and two failing lifecycle probes. The remaining failures are CAL-10 (aggregate table row count), LIF-03 (invalid persisted widget), EXT-04 (incompatible refresh) and EXT-06 (incompatible replacement). The original five report workflow tests passed.
+- The Phase 1 run recorded 36 matching and two failing primary probes, plus 10 matching and two failing lifecycle probes. The remaining failures are CAL-10 (aggregate table row count), LIF-03 (invalid persisted widget), EXT-04 (incompatible refresh) and EXT-06 (incompatible replacement). The original five report workflow tests passed.
 - Chrome on the isolated app showed **Unavailable** and **No numeric values available** for UNMAPPED_STATUS. PAID showed **$250.04**. In the generated overview, order SO-105 showed a real **$0**.
 - Before a production rollout, confirm the existing encryption key can decrypt saved source credentials. A deployment currently using a development fallback needs an approved key migration. TLS-enabled sources need a certificate valid for the configured hostname and a chain trusted by the Node process. Verify both in preproduction before changing deployment configuration.
 
@@ -25,7 +25,7 @@ Run the [accuracy and lifecycle fixtures](qa/README.md) with disposable MySQL. F
 
 ## Authoring and source recovery
 
-8 December 2026. [Strict regression evidence](qa/authoring-evidence-2026-12-08.json) records 41 matching primary checks and 14 matching lifecycle checks. The five existing report tests passed.
+8 December 2026. Strict regression checks recorded 41 matching primary checks and 14 matching lifecycle checks. The five existing report tests passed.
 
 | Finding | Implemented behavior | Verified |
 | --- | --- | --- |

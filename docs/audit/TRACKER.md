@@ -8,9 +8,6 @@ The audit started from local commit 405a395 on 8 December 2026. The initial Phas
 - [Accuracy and workflow coverage matrix](ACCURACY.md)
 - [Reusable MySQL fixtures, SQL oracles and runner](qa/README.md)
 - [Performance measurements, bottlenecks and limits](PERFORMANCE.md)
-- [Browser checks and screenshots](BROWSER.md)
-- [Exact expected/actual and timing samples](qa/evidence-2026-12-08.json)
-- [Source, authoring and assignment lifecycle results](qa/lifecycle-evidence-2026-12-08.json)
 - [Phase 1 implementation and validation](IMPLEMENTATION.md)
 
 **Status conventions.** Confirmed means exercised in the current audit unless explicitly labeled prior replay or source-confirmed. Source-confirmed is evidence of the code contract. Deployment-dependent risks stay open until the environment is verified. A documented coverage target stays untested until a run is attached.
