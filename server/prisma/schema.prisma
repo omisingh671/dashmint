@@ -18,39 +18,49 @@ model User {
   globalRole   GlobalRole           @default(ADMIN)
   createdAt    DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
-  assignments  DashboardAssignment[]
-  auditLogs    AuditLog[]
+  assignments       DashboardAssignment[]
+  auditLogs         AuditLog[]
+  reportAssignments ReportAssignment[]
 
   @@map("users")
 }
 
-model Dashboard {
-  id          String                @id @default(uuid())
-  name        String
-  description String?
-  createdAt   DateTime              @default(now())
-  updatedAt   DateTime              @updatedAt
-  connection  DatabaseConnection?
-  assignments DashboardAssignment[]
-  models      SchemaModel[]
+model DataSource {
+  id           String          @id @default(uuid())
+  name         String
+  description  String?
+  host         String
+  port         Int             @default(3306)
+  username     String
+  password     String
+  database     String
+  sslEnabled     Boolean         @default(false)
+  domainHint     String?         @default("auto")
+  currencySymbol String          @default("$")
+  lastSyncedAt   DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  dashboards   Dashboard[]
+  models       SchemaModel[]
+  relations    TableRelation[]
 
-  @@map("dashboards")
+  @@map("data_sources")
 }
 
-model DatabaseConnection {
-  id          String    @id @default(uuid())
-  dashboardId String    @unique
-  dashboard   Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
-  host        String
-  port        Int       @default(3306)
-  username    String
-  password    String
-  database    String
-  sslEnabled  Boolean   @default(false)
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+model Dashboard {
+  id           String                @id @default(uuid())
+  name         String
+  description  String?
+  dataSourceId String?
+  dataSource   DataSource?           @relation(fields: [dataSourceId], references: [id], onDelete: SetNull)
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+  assignments  DashboardAssignment[]
+  reports      Report[]
+  pages        DashboardPage[]
+  revisions    DashboardRevision[]
 
-  @@map("database_connections")
+  @@map("dashboards")
 }
 
 model DashboardAssignment {
@@ -68,17 +78,17 @@ model DashboardAssignment {
 }
 
 model SchemaModel {
-  id          String        @id @default(uuid())
-  dashboardId String
-  dashboard   Dashboard     @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
-  name        String        // Actual database table name
-  displayName String        // User friendly label (singularized/capitalized)
-  isVisible   Boolean       @default(true)
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
-  fields      SchemaField[]
+  id           String        @id @default(uuid())
+  dataSourceId String
+  dataSource   DataSource    @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  name         String        // Actual database table name
+  displayName  String        // User friendly label (singularized/capitalized)
+  isVisible    Boolean       @default(true)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  fields       SchemaField[]
 
-  @@unique([dashboardId, name])
+  @@unique([dataSourceId, name])
   @@map("schema_models")
 }
 
@@ -93,6 +103,8 @@ model SchemaField {
   isNullable    Boolean     @default(true)
   isUnique      Boolean     @default(false)
   isVisible     Boolean     @default(true)
+  semanticRole  String      @default("dimension") // id, date, metric, dimension, text
+  displayFormat String      @default("default")   // default, number, currency, percent, date
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 
@@ -110,4 +122,98 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@map("audit_logs")
+}
+
+model TableRelation {
+  id           String     @id @default(uuid())
+  dataSourceId String
+  dataSource   DataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  fromTable    String     @db.VarChar(64) // e.g., "orders"
+  fromColumn   String     @db.VarChar(64) // e.g., "user_id"
+  toTable      String     @db.VarChar(64) // e.g., "users"
+  toColumn     String     @db.VarChar(64) // e.g., "id"
+  isManual     Boolean    @default(false)
+  confidence   String     @default("high") // high, medium, manual
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([dataSourceId, fromTable, fromColumn, toTable, toColumn])
+  @@map("table_relations")
+}
+
+model Report {
+  id                String             @id @default(uuid())
+  dashboardId       String
+  dashboard         Dashboard          @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  name              String
+  description       String?
+  baseTable         String             // e.g., "orders" or "custom_sql"
+  customSql         String?            @db.Text // Optional Super Admin read-only SELECT query
+  columnsJson       String             @db.Text // JSON: Array<{ table: string, field: string, alias: string }>
+  joinsJson         String             @db.Text // JSON: Array<{ type: 'LEFT'|'INNER', relatedTable: string, fromColumn: string, toColumn: string }>
+  filtersJson       String             @db.Text // JSON: Array<{ table: string, field: string, operator: 'equals'|'contains'|'greaterThan'|'lessThan', value: string }>
+  defaultSortColumn String?
+  defaultSortOrder  String?            @default("ASC")
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  assignments       ReportAssignment[]
+
+  @@map("reports")
+}
+
+model ReportAssignment {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reportId  String
+  report    Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  canExport Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, reportId])
+  @@map("report_assignments")
+}
+
+model DashboardPage {
+  id          String            @id @default(uuid())
+  dashboardId String
+  dashboard   Dashboard         @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  name        String
+  sortOrder   Int               @default(0)
+  slicersJson String            @db.Text // JSON: Array<SlicerConfig>
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  widgets     DashboardWidget[]
+
+  @@map("dashboard_pages")
+}
+
+model DashboardWidget {
+  id               String        @id @default(uuid())
+  pageId           String
+  page             DashboardPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  title            String
+  subtitle         String?
+  type             String        // 'kpi' | 'bar' | 'line' | 'area' | 'donut' | 'table'
+  layoutJson       String        @db.Text // JSON: { colSpan: number, height?: string, order: number }
+  queryConfigJson  String        @db.Text // JSON: WidgetQueryConfig
+  visualConfigJson String        @db.Text // JSON: WidgetVisualConfig
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@map("dashboard_widgets")
+}
+
+model DashboardRevision {
+  id           String    @id @default(uuid())
+  dashboardId  String
+  dashboard    Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  reason       String    @default("auto-generate")
+  snapshotJson String    @db.LongText
+  createdById  String?
+  createdAt    DateTime  @default(now())
+
+  @@index([dashboardId, createdAt])
+  @@map("dashboard_revisions")
 }

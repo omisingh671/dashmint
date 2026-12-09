@@ -1,0 +1,346 @@
+'use client';
+
+import React, { useMemo } from 'react';
+import type { EChartsOption, ECElementEvent } from 'echarts';
+import { AlertCircle, Filter } from 'lucide-react';
+import EChartBox from './EChartBox';
+import {
+  DashboardWidgetModel,
+  TimeGrain,
+  WidgetQueryConfig,
+  WidgetQueryResult,
+  WidgetVisualConfig,
+  formatBiValue,
+  formatCompactNumber,
+  safeParseJson
+} from '@/lib/biTypes';
+import { useBiFilterStore } from '@/store/biFilterStore';
+
+const PALETTE = [
+  '#4f46e5',
+  '#0ea5e9',
+  '#10b981',
+  '#f59e0b',
+  '#8b5cf6',
+  '#ec4899',
+  '#14b8a6',
+  '#f97316'
+];
+
+function chartNumber(value: unknown): number | null {
+  const number = typeof value === 'number' || (typeof value === 'string' && value.trim())
+    ? Number(value)
+    : NaN;
+  return Number.isFinite(number) ? number : null;
+}
+
+interface ChartWidgetProps {
+  widget: DashboardWidgetModel;
+  result?: WidgetQueryResult;
+  isLoading: boolean;
+  height?: number;
+  currencySymbol?: string;
+  interactive?: boolean;
+}
+
+export default function ChartWidget({
+  widget, result, isLoading, height = 280, currencySymbol: defaultCurrency = '$', interactive = true
+}: ChartWidgetProps) {
+  const queryConfig = safeParseJson<WidgetQueryConfig>(widget.queryConfigJson, { baseTable: '' });
+  const visual = safeParseJson<WidgetVisualConfig>(widget.visualConfigJson, {});
+  const crossFilter = useBiFilterStore((s) => s.crossFilter);
+  const toggleCrossFilter = useBiFilterStore((s) => s.toggleCrossFilter);
+  const timeGrainOverrides = useBiFilterStore((s) => s.timeGrainOverrides);
+  const setWidgetTimeGrain = useBiFilterStore((s) => s.setWidgetTimeGrain);
+
+  const dimCol = result?.columns.find(c => c.role === 'dimension') || queryConfig.dimensions?.[0];
+  const metricCols = useMemo(
+    () => result?.columns.filter(c => c.role === 'metric') || [],
+    [result?.columns]
+  );
+  const primaryDimConfig = queryConfig.dimensions?.[0];
+  const canGroupTime = interactive && !queryConfig.customSql &&
+    primaryDimConfig?.timeGrain && primaryDimConfig.timeGrain !== 'none';
+
+  const activeTimeGrain: TimeGrain =
+    timeGrainOverrides[widget.id] || primaryDimConfig?.timeGrain || 'month';
+
+  const code = metricCols[0]?.currencyCode;
+  const currencySymbol = code ? `${code} ` : visual.currencySymbol || defaultCurrency;
+  const metricFormat = code ? 'currency' : metricCols[0]?.groupedCurrency ? 'number' : visual.format || metricCols[0]?.format || 'number';
+
+  const isSourceOfCrossFilter = crossFilter?.sourceWidgetId === widget.id;
+  const rows = result?.data;
+  const hasMissingValues = Boolean(rows?.some(row => metricCols.some(metric => chartNumber(row[metric.key]) === null)));
+  const hasNumericValues = Boolean(rows?.some(row => metricCols.some(metric => chartNumber(row[metric.key]) !== null)));
+
+  const option = useMemo<EChartsOption>(() => {
+    const rows = result?.data || [];
+    const dimKey = primaryDimConfig?.key || dimCol?.key || '';
+    const categories = rows.map(r => {
+      const val = r[dimKey];
+      return val === null || val === undefined || val === '' ? 'Unknown' : String(val);
+    });
+
+    if (widget.type === 'donut') {
+      const mKey = metricCols[0]?.key || queryConfig.metrics?.[0]?.key || '';
+      const pieData = rows.flatMap((r, i) => {
+        const name = categories[i];
+        const value = chartNumber(r[mKey]);
+        if (value === null) return [];
+        const isDimmed =
+          isSourceOfCrossFilter && crossFilter?.value !== name;
+        return [{
+          name,
+          value,
+          displayValue: formatBiValue(r[mKey], metricFormat, currencySymbol),
+          itemStyle: {
+            color: PALETTE[i % PALETTE.length],
+            opacity: isDimmed ? 0.3 : 1
+          }
+        }];
+      });
+
+      return {
+        color: PALETTE,
+        tooltip: {
+          trigger: 'item',
+          renderMode: 'richText',
+          formatter: (params: unknown) => {
+            const p = params as { name: string; data: { displayValue: string }; percent: number };
+            return `${p.name}\n${p.data.displayValue} (${p.percent}%)`;
+          }
+        },
+        legend:
+          visual.showLegend !== false
+            ? {
+                bottom: 0,
+                type: 'scroll',
+                textStyle: { fontSize: 11, color: '#64748b' }
+              }
+            : undefined,
+        series: [
+          {
+            name: widget.title,
+            type: 'pie',
+            radius: ['46%', '72%'],
+            center: ['50%', visual.showLegend !== false ? '44%' : '50%'],
+            avoidLabelOverlap: true,
+            itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 },
+            label: { show: false },
+            data: pieData
+          }
+        ]
+      };
+    }
+
+    const isHorizontal = widget.type === 'bar' && visual.orientation === 'horizontal';
+
+    const series = metricCols.map((mCol, sIdx) => {
+      const seriesColor = PALETTE[sIdx % PALETTE.length];
+      const baseData = rows.map((r, idx) => {
+        const val = chartNumber(r[mCol.key]) ?? '-';
+        if (widget.type === 'bar' && isSourceOfCrossFilter && categories[idx] !== crossFilter?.value) {
+          return { value: val, itemStyle: { opacity: 0.3 } };
+        }
+        return val;
+      });
+      const tooltip = {
+        valueFormatter: (_value: unknown, index: number) =>
+          formatBiValue(
+            rows[index]?.[mCol.key],
+            mCol.currencyCode ? 'currency' : mCol.groupedCurrency ? 'number' : visual.format || mCol.format || 'number',
+            mCol.currencyCode ? `${mCol.currencyCode} ` : currencySymbol
+          )
+      };
+
+      if (widget.type === 'line' || widget.type === 'area') {
+        return {
+          name: mCol.displayName,
+          type: 'line' as const,
+          smooth: true,
+          symbolSize: 6,
+          data: baseData,
+          tooltip,
+          lineStyle: { width: 2.5, color: seriesColor },
+          itemStyle: { color: seriesColor },
+          areaStyle:
+            widget.type === 'area'
+              ? {
+                  color: {
+                    type: 'linear' as const,
+                    x: 0,
+                    y: 0,
+                    x2: 0,
+                    y2: 1,
+                    colorStops: [
+                      { offset: 0, color: `${seriesColor}44` },
+                      { offset: 1, color: `${seriesColor}05` }
+                    ]
+                  }
+                }
+              : undefined
+        };
+      }
+
+      return {
+        name: mCol.displayName,
+        type: 'bar' as const,
+        barMaxWidth: 36,
+        data: baseData,
+        tooltip,
+        itemStyle: {
+          color: seriesColor,
+          borderRadius: isHorizontal ? [0, 6, 6, 0] : [6, 6, 0, 0]
+        }
+      };
+    });
+
+    const categoryAxis = {
+      type: 'category' as const,
+      data: categories,
+      axisLine: { lineStyle: { color: '#e2e8f0' } },
+      axisLabel: {
+        color: '#64748b',
+        fontSize: 11,
+        width: 90,
+        overflow: 'truncate' as const
+      }
+    };
+
+    const valueAxis = {
+      type: 'value' as const,
+      splitLine: { lineStyle: { color: '#f1f5f9' } },
+      axisLabel: {
+        color: '#64748b',
+        fontSize: 11,
+        formatter: (v: number) =>
+          metricFormat === 'currency'
+            ? `${currencySymbol}${formatCompactNumber(v)}`
+            : formatCompactNumber(v)
+      }
+    };
+
+    return {
+      color: PALETTE,
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: widget.type === 'bar' ? 'shadow' : 'line' },
+        valueFormatter: (value: unknown) => formatBiValue(value, metricFormat, currencySymbol)
+      },
+      legend:
+        metricCols.length > 1
+          ? {
+              bottom: 0,
+              textStyle: { fontSize: 11, color: '#64748b' }
+            }
+          : undefined,
+      grid: {
+        top: 14,
+        right: 16,
+        bottom: metricCols.length > 1 ? 36 : 24,
+        left: 12,
+        containLabel: true
+      },
+      xAxis: isHorizontal ? valueAxis : categoryAxis,
+      yAxis: isHorizontal ? categoryAxis : valueAxis,
+      series
+    };
+  }, [
+    result,
+    widget.type,
+    widget.title,
+    primaryDimConfig,
+    dimCol,
+    metricCols,
+    queryConfig.metrics,
+    visual.showLegend,
+    visual.orientation,
+    visual.format,
+    metricFormat,
+    currencySymbol,
+    isSourceOfCrossFilter,
+    crossFilter?.value
+  ]);
+
+  const handlePointClick = (params: ECElementEvent) => {
+    if (!interactive || queryConfig.customSql || !primaryDimConfig) return;
+    // Time-bucket formatted labels (e.g. "2026-06" or "2026-Q2") aren't direct column equals; cross-filter raw categorical dims
+    if (primaryDimConfig.timeGrain && primaryDimConfig.timeGrain !== 'none') return;
+    const clickedVal = params.name;
+    if (!clickedVal || clickedVal === 'Unknown') return;
+
+    toggleCrossFilter({
+      table: primaryDimConfig.table,
+      field: primaryDimConfig.field,
+      value: clickedVal,
+      label: `${primaryDimConfig.label || widget.title}: ${clickedVal}`,
+      sourceWidgetId: widget.id
+    });
+  };
+
+  return (
+    <div className="bg-white border border-card-border rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow h-full flex flex-col">
+      <div className="flex items-start justify-between gap-3 mb-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-black text-text-main tracking-tight truncate">{widget.title}</h3>
+            {isSourceOfCrossFilter && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full shrink-0">
+                <Filter className="h-2.5 w-2.5" /> Filtering
+              </span>
+            )}
+          </div>
+          {widget.subtitle && (
+            <p className="text-[11px] text-text-muted truncate mt-0.5">{widget.subtitle}</p>
+          )}
+        </div>
+
+        {canGroupTime && visual.allowTimeGrainToggle !== false && (
+          <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-card-border shrink-0">
+            {(['day', 'week', 'month'] as TimeGrain[]).map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => setWidgetTimeGrain(widget.id, g)}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold capitalize cursor-pointer transition-all ${
+                  activeTimeGrain === g
+                    ? 'bg-white text-indigo-600 shadow-xs'
+                    : 'text-text-muted hover:text-text-main'
+                }`}
+              >
+                {g}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="flex-1 min-h-0 flex items-center justify-center">
+        {isLoading ? (
+          <div className="w-full h-full min-h-55 flex items-center justify-center">
+            <div className="h-7 w-7 animate-spin rounded-full border-3 border-indigo-500 border-t-transparent" />
+          </div>
+        ) : result?.error ? (
+          <div className="text-center text-xs text-rose-600 space-y-2 p-6">
+            <AlertCircle className="h-6 w-6 mx-auto" />
+            <p className="font-medium">{result.error}</p>
+          </div>
+        ) : !result?.data || result.data.length === 0 ? (
+          <div className="text-center text-xs text-text-muted py-12 font-medium">
+            No data matches the current filters.
+          </div>
+        ) : !hasNumericValues ? (
+          <div className="py-12 text-center text-xs font-medium text-text-muted">
+            No numeric values available.
+          </div>
+        ) : (
+          <EChartBox option={option} height={height} onPointClick={handlePointClick} />
+        )}
+      </div>
+      {!isLoading && !result?.error && hasNumericValues && hasMissingValues && (
+        <p className="mt-2 text-xs text-text-muted">Some values are unavailable.</p>
+      )}
+    </div>
+  );
+}

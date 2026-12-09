@@ -10,7 +10,8 @@
     "prisma:generate": "prisma generate",
     "prisma:db-push": "prisma db push",
     "prisma:studio": "prisma studio",
-    "db:seed": "tsx src/seed.ts"
+    "db:seed": "tsx src/seed.ts",
+    "test:reports": "node --test test/report-workflows.test.mjs"
   },
   "dependencies": {
     "@prisma/adapter-mariadb": "^7.8.0",

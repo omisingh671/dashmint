@@ -1,0 +1,38 @@
+import type { Metadata } from "next";
+import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import "./globals.css";
+import Providers from "../components/providers";
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  variable: "--font-jakarta",
+  subsets: ["latin"],
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
+  subsets: ["latin"],
+});
+
+export const metadata: Metadata = {
+  title: "DashMint - Dynamic Super Admin Dashboard Generator SaaS",
+  description: "DashMint lets you connect MySQL databases, configure visibility, and assign access-controlled dynamic dashboards to team members.",
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html
+      lang="en"
+      className={`${plusJakartaSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
+    >
+      <body className="min-h-full flex flex-col bg-bg-main text-text-main font-sans">
+        <Providers>
+          {children}
+        </Providers>
+      </body>
+    </html>
+  );
+}

@@ -1,0 +1,830 @@
+import prisma from '../lib/prisma.js';
+import {
+  AggFunction,
+  TimeGrain,
+  WidgetFilter,
+  WidgetJoin,
+  WidgetQueryConfig,
+  WidgetQueryResult,
+  executeWidgetQuery,
+  getSlicerDistinctValues
+} from './biQuery.js';
+
+export type WidgetVisualType = 'kpi' | 'bar' | 'line' | 'area' | 'donut' | 'table';
+
+export interface AiWidgetProposal {
+  title: string;
+  subtitle: string;
+  explanation: string;
+  warning?: string;
+  type: WidgetVisualType;
+  layout: { colSpan: number; height: 'sm' | 'md' | 'lg' };
+  queryConfig: WidgetQueryConfig;
+  visualConfig: {
+    format?: 'default' | 'number' | 'currency' | 'percent' | 'date';
+    currencySymbol?: string;
+    showLegend?: boolean;
+    orientation?: 'vertical' | 'horizontal';
+    allowTimeGrainToggle?: boolean;
+  };
+}
+
+interface SchemaFieldNode {
+  name: string;
+  displayName: string;
+  type: string;
+  isPrimaryKey: boolean;
+  isVisible: boolean;
+  semanticRole: string;
+  displayFormat: string;
+}
+
+interface SchemaModelNode {
+  name: string;
+  displayName: string;
+  isVisible: boolean;
+  fields: SchemaFieldNode[];
+}
+
+interface RelationNode {
+  fromTable: string;
+  fromColumn: string;
+  toTable: string;
+  toColumn: string;
+}
+
+const STOPWORDS = new Set([
+  'show', 'me', 'the', 'a', 'an', 'of', 'for', 'in', 'on', 'with', 'as', 'to', 'and',
+  'or', 'is', 'are', 'was', 'were', 'what', 'which', 'give', 'create', 'add', 'build',
+  'make', 'chart', 'graph', 'plot', 'widget', 'card', 'report', 'please', 'can', 'you',
+  'all', 'each', 'every', 'compare', 'vs', 'versus', 'breakdown', 'distribution'
+]);
+
+const METRIC_SYNONYMS: Record<string, string[]> = {
+  revenue: ['finalamount', 'totalamount', 'total_amount', 'amount', 'price', 'total', 'revenue', 'income', 'fee', 'paid'],
+  sales: ['finalamount', 'totalamount', 'amount', 'price', 'total', 'revenue'],
+  earnings: ['finalamount', 'totalamount', 'amount', 'revenue', 'income'],
+  income: ['finalamount', 'totalamount', 'amount', 'revenue', 'income'],
+  spend: ['finalamount', 'totalamount', 'amount', 'cost', 'price'],
+  money: ['finalamount', 'totalamount', 'amount', 'price', 'balance'],
+  balance: ['balance', 'due', 'pending', 'amount'],
+  discount: ['discountamount', 'discount'],
+  duration: ['durationdays', 'nights', 'days', 'hours', 'duration'],
+  stay: ['durationdays', 'nights', 'days'],
+  quantity: ['quantity', 'qty', 'count', 'units']
+};
+
+function tokenize(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9_\s]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length > 1 && !STOPWORDS.has(w));
+}
+
+function matchesToken(name: string, token: string): boolean {
+  const ln = name.toLowerCase();
+  const singular = token.endsWith('s') && token.length > 3 ? token.slice(0, -1) : token;
+  const ies = token.endsWith('ies') && token.length > 4 ? token.slice(0, -3) + 'y' : token;
+  return ln === token || ln === singular || ln === ies || ln.includes(singular) || singular.includes(ln);
+}
+
+function detectTimeGrain(lower: string): TimeGrain | null {
+  if (/\b(daily|per day|by day|day wise|day-wise)\b/.test(lower)) return 'day';
+  if (/\b(weekly|per week|by week|week wise)\b/.test(lower)) return 'week';
+  if (/\b(monthly|per month|by month|month wise|over time|trend|timeline)\b/.test(lower)) return 'month';
+  if (/\b(quarterly|per quarter|by quarter)\b/.test(lower)) return 'quarter';
+  if (/\b(yearly|annual|annually|per year|by year)\b/.test(lower)) return 'year';
+  return null;
+}
+
+function detectVisualType(lower: string, hasGroupBy: boolean, timeGrain: TimeGrain | null): WidgetVisualType {
+  if (/\b(donut|doughnut|pie)\b/.test(lower)) return 'donut';
+  if (/\b(area)\b/.test(lower)) return 'area';
+  if (/\b(line|trend|over time)\b/.test(lower)) return /\bline\b/.test(lower) ? 'line' : 'area';
+  const explicitCountKpi = /\b(total|count|how many|number of)\s+(records|rows)\b/.test(lower) && !/\b(table|list|recent|latest|details)\b/.test(lower);
+  if (/\b(table|list|details|recent|latest)\b/.test(lower) || (/\b(rows|records)\b/.test(lower) && !explicitCountKpi)) return 'table';
+  if (/\b(kpi|single number|stat)\b/.test(lower)) return 'kpi';
+  if (/\b(bar|column|top \d+|bottom \d+)\b/.test(lower)) return 'bar';
+  if (timeGrain) return 'area';
+  if (!hasGroupBy) return 'kpi';
+  return 'bar';
+}
+
+function findJoinPath(
+  baseTable: string,
+  targetTable: string,
+  relations: RelationNode[],
+  validTables: Set<string>
+): WidgetJoin[] | null {
+  if (baseTable === targetTable) return [];
+  const queue: Array<{ table: string; path: WidgetJoin[] }> = [{ table: baseTable, path: [] }];
+  const visited = new Set<string>([baseTable]);
+
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    if (curr.path.length >= 2) continue;
+    for (const rel of relations) {
+      if (rel.fromTable !== curr.table || !validTables.has(rel.toTable)) continue;
+      const step: WidgetJoin = {
+        type: 'LEFT',
+        fromTable: rel.fromTable,
+        fromColumn: rel.fromColumn,
+        relatedTable: rel.toTable,
+        toColumn: rel.toColumn
+      };
+      const nextPath = [...curr.path, step];
+      if (rel.toTable === targetTable) return nextPath;
+      if (!visited.has(rel.toTable)) {
+        visited.add(rel.toTable);
+        queue.push({ table: rel.toTable, path: nextPath });
+      }
+    }
+  }
+  return null;
+}
+
+function pickLabelField(model: SchemaModelNode): SchemaFieldNode | null {
+  const candidates = model.fields.filter(
+    f => f.isVisible && !f.isPrimaryKey && f.semanticRole !== 'id' && f.semanticRole !== 'date' && f.semanticRole !== 'text'
+  );
+  const priority = ['name', 'fullname', 'full_name', 'title', 'email', 'category', 'type', 'label', 'code'];
+  for (const p of priority) {
+    const found = candidates.find(f => f.name.toLowerCase().includes(p));
+    if (found) return found;
+  }
+  return candidates[0] || null;
+}
+
+/**
+ * 100% Free built-in NLP parser that translates plain-English prompts into a validated
+ * WidgetQueryConfig using the DataSource's actual models, semantic roles, and relations.
+ */
+async function parsePromptLocally(
+  dashboardId: string,
+  prompt: string,
+  models: SchemaModelNode[],
+  relations: RelationNode[],
+  currencySymbol: string
+): Promise<AiWidgetProposal> {
+  const lower = prompt.toLowerCase();
+  const tokens = tokenize(prompt);
+  const validTables = new Set(models.map(m => m.name));
+
+  // Detect Top-N & Sort order
+  const topMatch = lower.match(/\b(?:top|best|bottom|lowest|last)\s+(\d{1,2})\b/);
+  const limit = topMatch ? Math.min(50, Math.max(1, parseInt(topMatch[1], 10))) : 10;
+  const isLowest = /\b(bottom|lowest|least|smallest|worst)\b/.test(lower);
+
+  // Detect aggregation
+  let aggFn: AggFunction = 'COUNT';
+  if (/\b(average|avg|mean)\b/.test(lower)) aggFn = 'AVG';
+  else if (/\b(unique|distinct)\b/.test(lower)) aggFn = 'COUNT_DISTINCT';
+  else if (/\b(max|maximum|highest|largest)\b/.test(lower)) aggFn = 'MAX';
+  else if (/\b(min|minimum|lowest|smallest)\b/.test(lower)) aggFn = 'MIN';
+  else if (/\b(sum|total|revenue|sales|earnings|income|amount|price|spend|balance|value)\b/.test(lower)) aggFn = 'SUM';
+
+  // Split around "by / per / across / grouped by" to separate measure/table vs dimension
+  const bySplit = lower.split(/\b(?:grouped\s+by|by|per|across|for\s+each)\b/);
+  const leftText = bySplit[0] || lower;
+  const rightText = bySplit.slice(1).join(' ');
+  const leftTokens = tokenize(leftText);
+  const rightTokens = tokenize(rightText);
+
+  // Score base table primarily from leftTokens (or full tokens)
+  const scoreTable = (m: SchemaModelNode) => {
+    let s = 0;
+    const mName = m.name.toLowerCase();
+    const mDisp = m.displayName.toLowerCase();
+    for (const t of leftTokens) {
+      if (matchesToken(mName, t) || matchesToken(mDisp, t)) s += 10;
+    }
+    for (const f of m.fields) {
+      if (!f.isVisible) continue;
+      for (const t of leftTokens) {
+        if (matchesToken(f.name, t) || matchesToken(f.displayName, t)) s += 4;
+        const syns = METRIC_SYNONYMS[t];
+        if (syns && syns.some(syn => f.name.toLowerCase().includes(syn))) s += 5;
+      }
+    }
+    // Prefer fact-like tables slightly on ties
+    if (m.fields.some(f => f.semanticRole === 'metric' && f.displayFormat === 'currency')) s += 2;
+    if (m.fields.some(f => f.semanticRole === 'date')) s += 1;
+    return s;
+  };
+
+  const rankedTables = [...models].sort((a, b) => scoreTable(b) - scoreTable(a));
+  let baseModel = rankedTables[0];
+  if (!baseModel) {
+    throw new Error('No visible tables found in this dashboard.');
+  }
+
+  // Handle "Top N <DimensionEntity> by <Metric>" where leftTokens name the dimension table
+  // and rightTokens explicitly name a numeric metric on a related fact table.
+  let overrideDimFromLeft: SchemaModelNode | null = null;
+  if (topMatch && bySplit.length >= 2 && rightTokens.length > 0) {
+    let bestRightMetric: { model: SchemaModelNode; field: SchemaFieldNode; score: number } | null = null;
+    for (const m of models) {
+      for (const mf of m.fields.filter(f => f.isVisible && f.semanticRole === 'metric')) {
+        let s = 0;
+        for (const t of rightTokens) {
+          if (matchesToken(mf.name, t) || matchesToken(mf.displayName, t)) s += 10;
+          const syns = METRIC_SYNONYMS[t];
+          if (syns && syns.some(syn => mf.name.toLowerCase().includes(syn))) s += 8;
+        }
+        if (m.name !== baseModel.name && s >= 10 && (!bestRightMetric || s > bestRightMetric.score)) {
+          bestRightMetric = { model: m, field: mf, score: s };
+        }
+      }
+    }
+    if (bestRightMetric) {
+      const joinToEntity = findJoinPath(bestRightMetric.model.name, baseModel.name, relations, validTables);
+      if (joinToEntity) {
+        overrideDimFromLeft = baseModel;
+        baseModel = bestRightMetric.model;
+        if (aggFn === 'COUNT') aggFn = 'SUM';
+      }
+    }
+  }
+
+  // If user asked "Total Records" without naming a specific numeric column/revenue keyword, prefer COUNT(*)
+  if (aggFn === 'SUM' && /\b(records|rows)\b/.test(lower) && !/\b(revenue|sales|amount|price|income|balance|sum)\b/.test(lower)) {
+    aggFn = 'COUNT';
+  }
+
+  // Pick best metric field on baseModel
+  const metricCandidates = baseModel.fields.filter(f => f.isVisible && f.semanticRole === 'metric');
+  let chosenMetricField = baseModel.fields.find(f => f.isPrimaryKey) || baseModel.fields[0];
+
+  const AGG_TOKENS = new Set(['sum', 'total', 'average', 'avg', 'mean', 'count', 'unique', 'distinct', 'max', 'maximum', 'min', 'minimum']);
+
+  if (aggFn !== 'COUNT' && aggFn !== 'COUNT_DISTINCT') {
+    let bestMetricScore = -1;
+    for (const mf of metricCandidates) {
+      const mLower = mf.name.toLowerCase();
+      let ms = mf.displayFormat === 'currency' ? 3 : 1;
+      if (mLower.includes('final') || mLower.includes('net') || mLower.includes('grand')) ms += 2;
+      for (const t of tokens) {
+        if (!AGG_TOKENS.has(t) && (matchesToken(mf.name, t) || matchesToken(mf.displayName, t))) ms += 10;
+        const syns = METRIC_SYNONYMS[t];
+        if (syns && syns.some(syn => mLower.includes(syn))) ms += 8;
+      }
+      if (ms > bestMetricScore) {
+        bestMetricScore = ms;
+        chosenMetricField = mf;
+      }
+    }
+    if (metricCandidates.length === 0) {
+      aggFn = 'COUNT';
+    }
+  } else if (aggFn === 'COUNT_DISTINCT') {
+    const fkOrDim = baseModel.fields.find(
+      f => f.isVisible && !f.isPrimaryKey && rightTokens.every(rt => !matchesToken(f.name, rt)) &&
+      leftTokens.some(lt => matchesToken(f.name, lt))
+    );
+    if (fkOrDim) chosenMetricField = fkOrDim;
+  }
+
+  const timeGrain = detectTimeGrain(lower);
+
+  // Detect dimension (either from Top-N entity, date for timeGrain, rightTokens column, or joined table!)
+  let dimTable = baseModel.name;
+  let dimField = '';
+  let dimLabel = '';
+  let joins: WidgetJoin[] = [];
+
+  if (overrideDimFromLeft) {
+    const path = findJoinPath(baseModel.name, overrideDimFromLeft.name, relations, validTables);
+    const lbl = pickLabelField(overrideDimFromLeft);
+    if (path && lbl) {
+      dimTable = overrideDimFromLeft.name;
+      dimField = lbl.name;
+      dimLabel = overrideDimFromLeft.displayName;
+      joins = path;
+    }
+  }
+
+  if (timeGrain) {
+    const dateField =
+      baseModel.fields.find(
+        f => f.isVisible && f.semanticRole === 'date' && !['updatedat', 'updated_at', 'deletedat'].includes(f.name.toLowerCase())
+      ) || baseModel.fields.find(f => f.isVisible && f.semanticRole === 'date');
+    if (dateField) {
+      dimTable = baseModel.name;
+      dimField = dateField.name;
+      dimLabel = dateField.displayName;
+    }
+  }
+
+  if (!dimField && rightTokens.length > 0) {
+    // 1. Check direct fields on baseModel
+    let bestFieldScore = 0;
+    for (const f of baseModel.fields.filter(fl => fl.isVisible && !fl.isPrimaryKey)) {
+      let fs = f.semanticRole === 'dimension' ? 1 : 0;
+      for (const t of rightTokens) {
+        if (matchesToken(f.name, t) || matchesToken(f.displayName, t)) fs += 10;
+      }
+      if (fs > bestFieldScore) {
+        bestFieldScore = fs;
+        dimTable = baseModel.name;
+        dimField = f.name;
+        dimLabel = f.displayName;
+        joins = [];
+      }
+    }
+
+    // 2. Check linked tables via TableRelation (and check if prompt named a specific field on that linked table, e.g. "customer segment")
+    for (const targetM of models) {
+      if (targetM.name === baseModel.name) continue;
+      let tScore = 0;
+      for (const t of rightTokens) {
+        if (matchesToken(targetM.name, t) || matchesToken(targetM.displayName, t)) tScore += 12;
+      }
+
+      // Check if rightTokens explicitly named a specific column on targetM (e.g. "segment", "city", "category")
+      let bestTargetField: SchemaFieldNode | null = null;
+      let bestTargetFieldScore = 0;
+      for (const tf of targetM.fields.filter(fl => fl.isVisible && !fl.isPrimaryKey)) {
+        let fs = tf.semanticRole === 'dimension' ? 1 : 0;
+        for (const t of rightTokens) {
+          if (matchesToken(tf.name, t) || matchesToken(tf.displayName, t)) fs += 10;
+        }
+        if (fs >= 10 && fs > bestTargetFieldScore) {
+          bestTargetFieldScore = fs;
+          bestTargetField = tf;
+        }
+      }
+
+      const combinedScore = tScore + bestTargetFieldScore;
+      if (combinedScore > bestFieldScore) {
+        const path = findJoinPath(baseModel.name, targetM.name, relations, validTables);
+        const chosenField = bestTargetField || pickLabelField(targetM);
+        if (path && chosenField) {
+          bestFieldScore = combinedScore;
+          dimTable = targetM.name;
+          dimField = chosenField.name;
+          dimLabel = bestTargetField ? `${targetM.displayName} ${chosenField.displayName}` : targetM.displayName;
+          joins = path;
+        }
+      }
+    }
+  }
+
+  const hasGroupBy = !!dimField;
+  const visualType = detectVisualType(lower, hasGroupBy, timeGrain);
+
+  // Detect optional date-range or status filters from prompt
+  const filters: WidgetFilter[] = [];
+  const baseDateField = baseModel.fields.find(
+    f => f.isVisible && f.semanticRole === 'date' && !['updatedat', 'updated_at'].includes(f.name.toLowerCase())
+  );
+  if (baseDateField) {
+    const now = new Date();
+    const to = now.toISOString().slice(0, 10);
+    if (/\blast\s+7\s+days\b/.test(lower)) {
+      filters.push({
+        table: baseModel.name,
+        field: baseDateField.name,
+        operator: 'between',
+        value: new Date(now.getTime() - 7 * 86400000).toISOString().slice(0, 10),
+        valueTo: to
+      });
+    } else if (/\blast\s+30\s+days\b/.test(lower)) {
+      filters.push({
+        table: baseModel.name,
+        field: baseDateField.name,
+        operator: 'between',
+        value: new Date(now.getTime() - 30 * 86400000).toISOString().slice(0, 10),
+        valueTo: to
+      });
+    } else if (/\bthis\s+year\b/.test(lower)) {
+      filters.push({
+        table: baseModel.name,
+        field: baseDateField.name,
+        operator: 'between',
+        value: `${now.getFullYear()}-01-01`,
+        valueTo: to
+      });
+    }
+  }
+
+  // Match distinct categorical/dimension values on baseModel and 1-hop related tables
+  // (e.g. "status = CONFIRMED", "channel = Mobile App", "from VIP customers")
+  const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const candidateFilterModels: Array<{ model: SchemaModelNode; joinPath: WidgetJoin[] }> = [
+    { model: baseModel, joinPath: [] }
+  ];
+  for (const rel of relations.filter(r => r.fromTable === baseModel.name)) {
+    const relModel = models.find(m => m.name === rel.toTable);
+    if (relModel && validTables.has(relModel.name)) {
+      const path = findJoinPath(baseModel.name, relModel.name, relations, validTables);
+      if (path) candidateFilterModels.push({ model: relModel, joinPath: path });
+    }
+  }
+
+  for (const { model: fm, joinPath } of candidateFilterModels.slice(0, 5)) {
+    const dimFilterFields = fm.fields
+      .filter(
+        f =>
+          f.isVisible &&
+          !f.isPrimaryKey &&
+          f.semanticRole === 'dimension' &&
+          !['email', 'phone', 'name', 'full_name', 'title', 'slug'].some(skip => f.name.toLowerCase().includes(skip))
+      )
+      .slice(0, 5);
+
+    for (const df of dimFilterFields) {
+      try {
+        const vals = await getSlicerDistinctValues(dashboardId, fm.name, df.name, '', 30);
+        // Prefer longest matching value first (e.g. "Mobile App" over "App")
+        const sortedVals = [...vals].filter(v => v.length >= 2).sort((a, b) => b.length - a.length);
+        const matchedVal = sortedVals.find(v => {
+          const rx = new RegExp(`\\b${escapeRegExp(v.toLowerCase())}\\b`, 'i');
+          return rx.test(lower);
+        });
+        if (matchedVal) {
+          // Ensure joinPath is included if this filter lives on a related table
+          for (const j of joinPath) {
+            if (!joins.some(ej => ej.relatedTable === j.relatedTable && ej.fromColumn === j.fromColumn)) {
+              joins = [...joins, j];
+            }
+          }
+          filters.push({
+            table: fm.name,
+            field: df.name,
+            operator: 'equals',
+            value: matchedVal
+          });
+          break;
+        }
+      } catch {
+        // Ignore slicer lookup errors
+      }
+    }
+  }
+
+  const hasExplicitFilterPhrase = /\b(where|only|from\s+[a-z0-9_]+|filtered\s+by)\b/.test(lower);
+  const filterWarning =
+    hasExplicitFilterPhrase && filters.length === 0
+      ? 'Could not match a specific filter value from your phrasing — showing unfiltered results.'
+      : undefined;
+
+  const format =
+    aggFn === 'COUNT' || aggFn === 'COUNT_DISTINCT'
+      ? 'number'
+      : chosenMetricField.displayFormat === 'currency'
+        ? 'currency'
+        : chosenMetricField.displayFormat === 'percent'
+          ? 'percent'
+          : 'number';
+
+  const filterSummary =
+    filters.length > 0
+      ? ` · Filtered by ${filters.map(f => `${f.table}.${f.field} = ${f.value}`).join(', ')}`
+      : '';
+
+  if (visualType === 'table') {
+    const tblFields = baseModel.fields
+      .filter(f => f.isVisible && !f.isPrimaryKey && f.semanticRole !== 'text')
+      .slice(0, 5);
+    return {
+      title: `${baseModel.displayName} Records`,
+      subtitle: filters.length > 0 ? 'Filtered table view' : 'Generated from prompt',
+      explanation: `Showing ${tblFields.length} columns from ${baseModel.displayName}${filterSummary}.`,
+      warning: filterWarning,
+      type: 'table',
+      layout: { colSpan: 12, height: 'md' },
+      queryConfig: {
+        baseTable: baseModel.name,
+        joins,
+        dimensions: tblFields.map(f => ({
+          key: `col_${f.name}`,
+          table: baseModel.name,
+          field: f.name,
+          label: f.displayName
+        })),
+        metrics: [],
+        filters,
+        sortBy: baseDateField ? `${baseModel.name}.${baseDateField.name}` : undefined,
+        sortOrder: 'DESC',
+        limit: topMatch ? limit : 20
+      },
+      visualConfig: { currencySymbol }
+    };
+  }
+
+  const metricLabel =
+    aggFn === 'COUNT'
+      ? `Total ${baseModel.displayName}`
+      : aggFn === 'COUNT_DISTINCT'
+        ? `Unique ${chosenMetricField.displayName}`
+        : aggFn === 'AVG'
+          ? `Avg ${chosenMetricField.displayName}`
+          : chosenMetricField.displayName;
+
+  if (visualType === 'kpi' || !dimField) {
+    return {
+      title: metricLabel,
+      subtitle: `${baseModel.displayName} (${aggFn})`,
+      explanation: `Calculated ${aggFn} on ${baseModel.displayName}.${chosenMetricField.name}${filterSummary}.`,
+      warning: filterWarning,
+      type: 'kpi',
+      layout: { colSpan: 4, height: 'sm' },
+      queryConfig: {
+        baseTable: baseModel.name,
+        joins,
+        metrics: [
+          {
+            key: 'metric_val',
+            table: baseModel.name,
+            field: chosenMetricField.name,
+            label: metricLabel,
+            function: aggFn,
+            format
+          }
+        ],
+        filters,
+        ...(baseDateField ? { dateField: { table: baseModel.name, field: baseDateField.name } } : {})
+      },
+      visualConfig: { format, currencySymbol }
+    };
+  }
+
+  const title = timeGrain
+    ? `${metricLabel} Over Time`
+    : `${metricLabel} by ${dimLabel}`;
+
+  return {
+    title,
+    subtitle: joins.length > 0 ? `Joined ${baseModel.displayName} → ${dimLabel}` : `${baseModel.displayName}`,
+    explanation: `${aggFn} of ${chosenMetricField.displayName} grouped by ${dimLabel}${timeGrain ? ` (${timeGrain})` : ''}${filterSummary}.`,
+    warning: filterWarning,
+    type: visualType,
+    layout: { colSpan: visualType === 'donut' ? 4 : 6, height: 'md' },
+    queryConfig: {
+      baseTable: baseModel.name,
+      joins,
+      dimensions: [
+        {
+          key: 'group_key',
+          table: dimTable,
+          field: dimField,
+          label: dimLabel,
+          timeGrain: timeGrain || 'none'
+        }
+      ],
+      metrics: [
+        {
+          key: 'metric_val',
+          table: baseModel.name,
+          field: chosenMetricField.name,
+          label: metricLabel,
+          function: aggFn,
+          format
+        }
+      ],
+      filters,
+      sortBy: timeGrain ? 'group_key' : 'metric_val',
+      sortOrder: timeGrain || isLowest ? 'ASC' : 'DESC',
+      limit: timeGrain ? 50 : limit
+    },
+    visualConfig: {
+      format,
+      currencySymbol,
+      showLegend: true,
+      orientation: visualType === 'bar' ? 'horizontal' : 'vertical',
+      allowTimeGrainToggle: !!timeGrain
+    }
+  };
+}
+
+/**
+ * Optional free-tier LLM call (Gemini Free Tier / Groq Free Tier / Local Ollama)
+ * returning a strict JSON widget proposal grounded in the dashboard schema.
+ */
+async function callFreeLlmIfConfigured(
+  prompt: string,
+  models: SchemaModelNode[],
+  relations: RelationNode[],
+  currencySymbol: string
+): Promise<{ proposal: AiWidgetProposal; provider: string } | null> {
+  const geminiKey = process.env.GEMINI_API_KEY;
+  const groqKey = process.env.GROQ_API_KEY;
+  const ollamaUrl = process.env.OLLAMA_URL;
+
+  if (!geminiKey && !groqKey && !ollamaUrl) {
+    return null;
+  }
+
+  const compactSchema = models.slice(0, 25).map(m => ({
+    table: m.name,
+    label: m.displayName,
+    fields: m.fields.filter(f => f.isVisible).map(f => ({
+      name: f.name,
+      role: f.semanticRole,
+      format: f.displayFormat
+    }))
+  }));
+
+  const systemInstruction = `You are a BI dashboard architect. Given a MySQL schema and a user request, output ONLY valid JSON (no markdown) matching:
+{
+  "title": string,
+  "subtitle": string,
+  "explanation": string,
+  "type": "kpi" | "bar" | "line" | "area" | "donut" | "table",
+  "layout": { "colSpan": 3|4|6|8|12, "height": "sm"|"md"|"lg" },
+  "queryConfig": {
+    "baseTable": string,
+    "joins": [{ "type": "LEFT", "fromTable": string, "fromColumn": string, "relatedTable": string, "toColumn": string }],
+    "dimensions": [{ "key": "group_key", "table": string, "field": string, "label": string, "timeGrain": "none"|"day"|"week"|"month"|"quarter"|"year" }],
+    "metrics": [{ "key": "metric_val", "table": string, "field": string, "label": string, "function": "SUM"|"COUNT"|"COUNT_DISTINCT"|"AVG"|"MIN"|"MAX"|"NONE" }],
+    "filters": [{ "table": string, "field": string, "operator": "equals"|"contains"|"greaterThan"|"lessThan"|"between", "value": any, "valueTo"?: any }],
+    "sortBy": string,
+    "sortOrder": "ASC"|"DESC",
+    "limit": number
+  },
+  "visualConfig": { "format": "default"|"number"|"currency"|"percent"|"date", "currencySymbol": "${currencySymbol}", "orientation": "vertical"|"horizontal", "allowTimeGrainToggle": boolean }
+}
+Use ONLY exact table and field names from the provided schema and relations.`;
+
+  const userMsg = `Schema:\n${JSON.stringify(compactSchema)}\nRelations:\n${JSON.stringify(relations)}\nRequest: ${prompt}`;
+
+  try {
+    let rawJsonText = '';
+    let provider = '';
+
+    if (geminiKey) {
+      provider = 'gemini-free';
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: `${systemInstruction}\n\n${userMsg}` }] }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+          })
+        }
+      );
+      if (resp.ok) {
+        const body = (await resp.json()) as any;
+        rawJsonText = body?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      }
+    } else if (groqKey) {
+      provider = 'groq-free';
+      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${groqKey}`
+        },
+        body: JSON.stringify({
+          model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+          response_format: { type: 'json_object' },
+          temperature: 0.1,
+          messages: [
+            { role: 'system', content: systemInstruction },
+            { role: 'user', content: userMsg }
+          ]
+        })
+      });
+      if (resp.ok) {
+        const body = (await resp.json()) as any;
+        rawJsonText = body?.choices?.[0]?.message?.content || '';
+      }
+    } else if (ollamaUrl) {
+      provider = 'ollama-local';
+      const resp = await fetch(`${ollamaUrl.replace(/\/$/, '')}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: process.env.OLLAMA_MODEL || 'llama3.2',
+          stream: false,
+          format: 'json',
+          messages: [
+            { role: 'system', content: systemInstruction },
+            { role: 'user', content: userMsg }
+          ]
+        })
+      });
+      if (resp.ok) {
+        const body = (await resp.json()) as any;
+        rawJsonText = body?.message?.content || '';
+      }
+    }
+
+    if (!rawJsonText) return null;
+    const cleaned = rawJsonText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    const parsed = JSON.parse(cleaned) as AiWidgetProposal;
+    if (!parsed?.queryConfig?.baseTable || !parsed?.type) return null;
+    return { proposal: parsed, provider };
+  } catch {
+    return null;
+  }
+}
+
+export async function runAiDashboardPrompt(dashboardId: string, prompt: string): Promise<{
+  proposal: AiWidgetProposal;
+  result: WidgetQueryResult;
+  providerUsed: string;
+}> {
+  const dashboard = await prisma.dashboard.findUnique({
+    where: { id: dashboardId },
+    include: {
+      dataSource: {
+        include: {
+          models: {
+            where: { isVisible: true },
+            include: { fields: { where: { isVisible: true } } }
+          },
+          relations: true
+        }
+      }
+    }
+  });
+
+  if (!dashboard?.dataSource) {
+    throw new Error('No database connected to this dashboard');
+  }
+
+  const models = dashboard.dataSource.models as SchemaModelNode[];
+  const relations = dashboard.dataSource.relations as RelationNode[];
+  const currencySymbol = dashboard.dataSource.currencySymbol || '$';
+
+  // Try free LLM first if configured; validate with executeWidgetQuery, fallback cleanly to local NLP
+  const llmRes = await callFreeLlmIfConfigured(prompt, models, relations, currencySymbol);
+  if (llmRes) {
+    try {
+      const result = await executeWidgetQuery(dashboardId, llmRes.proposal.queryConfig, {
+        includeComparison: llmRes.proposal.type === 'kpi'
+      });
+      return { proposal: llmRes.proposal, result, providerUsed: llmRes.provider };
+    } catch {
+      // LLM referenced an invalid column/join; fall back cleanly to deterministic local parser
+    }
+  }
+
+  const localProposal = await parsePromptLocally(dashboardId, prompt, models, relations, currencySymbol);
+  const result = await executeWidgetQuery(dashboardId, localProposal.queryConfig, {
+    includeComparison: localProposal.type === 'kpi'
+  });
+
+  return {
+    proposal: localProposal,
+    result,
+    providerUsed: 'smart-local-engine'
+  };
+}
+
+export async function getStarterPromptsForDashboard(dashboardId: string): Promise<string[]> {
+  const dashboard = await prisma.dashboard.findUnique({
+    where: { id: dashboardId },
+    include: {
+      dataSource: {
+        include: {
+          models: {
+            where: { isVisible: true },
+            include: { fields: { where: { isVisible: true } } }
+          },
+          relations: true
+        }
+      }
+    }
+  });
+
+  if (!dashboard?.dataSource) return [];
+  const models = dashboard.dataSource.models as SchemaModelNode[];
+  const relations = dashboard.dataSource.relations as RelationNode[];
+
+  const fact =
+    models.find(m => m.fields.some(f => f.semanticRole === 'metric' && f.displayFormat === 'currency')) ||
+    models.find(m => m.fields.some(f => f.semanticRole === 'date')) ||
+    models[0];
+
+  if (!fact) return [];
+
+  const metric = fact.fields.find(f => f.semanticRole === 'metric' && f.displayFormat === 'currency') ||
+    fact.fields.find(f => f.semanticRole === 'metric');
+  const dateCol = fact.fields.find(f => f.semanticRole === 'date');
+  const dimCol = fact.fields.find(f => f.semanticRole === 'dimension' && !f.isPrimaryKey);
+  const rel = relations.find(r => r.fromTable === fact.name);
+  const targetModel = rel ? models.find(m => m.name === rel.toTable) : null;
+
+  const prompts: string[] = [];
+  if (metric && dateCol) {
+    prompts.push(`Show monthly ${metric.displayName} trend in ${fact.displayName}`);
+  }
+  if (metric && targetModel) {
+    prompts.push(`Top 5 ${targetModel.displayName} by ${metric.displayName}`);
+  }
+  if (dimCol) {
+    prompts.push(`${fact.displayName} count by ${dimCol.displayName} as donut`);
+  }
+  if (metric) {
+    const totalPrefix = metric.displayName.toLowerCase().startsWith('total') ? '' : 'total ';
+    prompts.push(`What is the ${totalPrefix}${metric.displayName} in ${fact.displayName}`);
+  }
+  prompts.push(`Show recent ${fact.displayName} records table`);
+
+  return prompts.slice(0, 4);
+}

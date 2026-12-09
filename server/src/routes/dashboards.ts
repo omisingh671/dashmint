@@ -1,14 +1,23 @@
 import { Router, Response } from 'express';
 import prisma from '../lib/prisma.js';
-import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
+import { authenticateToken, readDashboardPermissions, requireDashboardAccess, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
 import { GlobalRole } from '@prisma/client';
-import { introspectMySQLConnection, parsePrismaSchemaText, syncDashboardSchema } from '../services/introspect.js';
-
+import {
+  introspectMySQLConnection,
+  parsePrismaSchemaText,
+  PrismaSchemaImportError,
+  syncDataSourceSchema,
+  syncMySQLRelations
+} from '../services/introspect.js';
+import { autoLinkHighConfidenceRelations } from '../services/relationDiscovery.js';
+import { generateAutoDashboard, listDashboardRevisions, restoreDashboardRevision } from '../services/autoDashboard.js';
+import { dbPoolManager } from '../services/query.js';
+import { encrypt } from '../lib/crypto.js';
+import { checkSourceReplacement, SourceCompatibilityError } from '../services/sourceCompatibility.js';
 
 const router = Router();
 
-// Apply auth for all dashboard routes
 router.use(authenticateToken);
 
 // List dashboards (Super Admin sees all, Admin sees assigned only)
@@ -19,17 +28,33 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> =
     if (isSuper) {
       const dashboards = await prisma.dashboard.findMany({
         include: {
-          connection: {
+          dataSource: {
             select: {
+              id: true,
+              name: true,
               host: true,
               port: true,
-              database: true
+              database: true,
+              domainHint: true,
+              lastSyncedAt: true
             }
           }
         },
         orderBy: { createdAt: 'desc' }
       });
-      return res.json(dashboards);
+
+      const formatted = dashboards.map(d => ({
+        ...d,
+        connection: d.dataSource
+          ? {
+              host: d.dataSource.host,
+              port: d.dataSource.port,
+              database: d.dataSource.database
+            }
+          : null
+      }));
+
+      return res.json(formatted);
     } else {
       const dashboards = await prisma.dashboard.findMany({
         where: {
@@ -37,9 +62,23 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> =
             some: { userId: req.user!.id }
           }
         },
+        include: {
+          assignments: { where: { userId: req.user!.id }, select: { permissionsJson: true } },
+          dataSource: {
+            select: {
+              id: true,
+              name: true,
+              database: true,
+              domainHint: true
+            }
+          }
+        },
         orderBy: { createdAt: 'desc' }
       });
-      return res.json(dashboards);
+      return res.json(dashboards.flatMap(({ assignments, ...dashboard }) => {
+        const permission = assignments[0] && readDashboardPermissions(assignments[0].permissionsJson);
+        return permission?.read ? [dashboard] : [];
+      }));
     }
   } catch (error) {
     console.error('Fetch dashboards error:', error);
@@ -47,17 +86,40 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> =
   }
 });
 
-// Create a dashboard (SUPER_ADMIN only)
+// Create a dashboard (SUPER_ADMIN only) - optionally attached to an existing DataSource
 router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
-  const { name, description } = req.body;
+  const { name, description, dataSourceId } = req.body;
 
   if (!name) {
     return res.status(400).json({ error: 'Dashboard name is required' });
   }
 
   try {
+    if (dataSourceId) {
+      const ds = await prisma.dataSource.findUnique({ where: { id: dataSourceId } });
+      if (!ds) {
+        return res.status(404).json({ error: 'Selected data source not found' });
+      }
+    }
+
     const dashboard = await prisma.dashboard.create({
-      data: { name, description }
+      data: {
+        name,
+        description,
+        dataSourceId: dataSourceId || null
+      },
+      include: {
+        dataSource: {
+          select: {
+            id: true,
+            name: true,
+            host: true,
+            port: true,
+            database: true,
+            domainHint: true
+          }
+        }
+      }
     });
 
     await createAuditLog(
@@ -74,43 +136,34 @@ router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Authen
   }
 });
 
-// Get dashboard details (including connection & schema model visibility configuration)
-router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
-  const { id } = req.params;
-  const isSuper = req.user!.globalRole === GlobalRole.SUPER_ADMIN;
+// Get dashboard details (including linked dataSource & schema model visibility configuration)
+router.get('/:dashboardId', requireDashboardAccess('read'), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { dashboardId: id } = req.params;
 
   try {
-    // If not super admin, check if assigned
-    if (!isSuper) {
-      const assignment = await prisma.dashboardAssignment.findUnique({
-        where: {
-          userId_dashboardId: {
-            userId: req.user!.id,
-            dashboardId: id
-          }
-        }
-      });
-      if (!assignment) {
-        return res.status(403).json({ error: 'Forbidden: You do not have access to this dashboard' });
-      }
-    }
-
     const dashboard = await prisma.dashboard.findUnique({
       where: { id },
       include: {
-        connection: {
+        dataSource: {
           select: {
+            id: true,
+            name: true,
+            description: true,
             host: true,
             port: true,
             username: true,
             database: true,
-            sslEnabled: true
-            // omit password for general view. Super Admins can configure it, but we can return fields without returning password unless needed.
-          }
-        },
-        models: {
-          include: {
-            fields: true
+            sslEnabled: true,
+            domainHint: true,
+            currencySymbol: true,
+            lastSyncedAt: true,
+            models: {
+              include: {
+                fields: true
+              },
+              orderBy: { name: 'asc' }
+            },
+            relations: true
           }
         },
         assignments: {
@@ -125,33 +178,67 @@ router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
       return res.status(404).json({ error: 'Dashboard not found' });
     }
 
-    return res.json(dashboard);
+    // Provide backward-compatible connection & models properties alongside dataSource
+    return res.json({
+      ...dashboard,
+      canManageDashboard: req.user!.globalRole === GlobalRole.SUPER_ADMIN,
+      connection: dashboard.dataSource
+        ? {
+            host: dashboard.dataSource.host,
+            port: dashboard.dataSource.port,
+            username: dashboard.dataSource.username,
+            database: dashboard.dataSource.database,
+            sslEnabled: dashboard.dataSource.sslEnabled
+          }
+        : null,
+      models: dashboard.dataSource?.models || []
+    });
   } catch (error) {
     console.error('Fetch dashboard details error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// Update dashboard info (SUPER_ADMIN only)
+// Update dashboard info or switch linked DataSource (SUPER_ADMIN only)
 router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
-  const { name, description } = req.body;
+  const { name, description, dataSourceId } = req.body;
 
   try {
-    const updated = await prisma.dashboard.update({
-      where: { id },
-      data: { name, description }
-    });
+    const existing = await prisma.dashboard.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Dashboard not found' });
+    }
+
+    if (dataSourceId) {
+      const ds = await prisma.dataSource.findUnique({ where: { id: dataSourceId } });
+      if (!ds) {
+        return res.status(404).json({ error: 'Selected data source not found' });
+      }
+    }
+
+    const updated = await prisma.$transaction(async tx => {
+      if (dataSourceId && dataSourceId !== existing.dataSourceId) {
+        await checkSourceReplacement(tx, id, dataSourceId);
+      }
+      return tx.dashboard.update({
+        where: { id },
+        data: { name, description, dataSourceId }
+      });
+    }, { timeout: 60000 });
 
     await createAuditLog(
       req.user!.id,
       'UPDATE_DASHBOARD',
-      `Super admin updated dashboard details for: ${name} (${id})`,
+      `Super admin updated dashboard details for: ${updated.name} (${id})`,
       req.ip
     );
 
     return res.json(updated);
   } catch (error) {
+    if (error instanceof SourceCompatibilityError) {
+      return res.status(409).json({ error: error.message, affected: error.affected });
+    }
     console.error('Update dashboard error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -183,41 +270,59 @@ router.delete('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: A
   }
 });
 
-// Save database connection details (SUPER_ADMIN only)
+// Save database connection details via dashboard (creates or updates linked DataSource)
 router.post('/:id/connection', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
-  const { host, port, username, password, database, sslEnabled } = req.body;
+  const { host, port, username, password, database, sslEnabled, domainHint } = req.body;
 
   if (!host || !port || !username || !database) {
     return res.status(400).json({ error: 'Host, port, username, and database name are required' });
   }
 
   try {
-    const dashboard = await prisma.dashboard.findUnique({ where: { id } });
+    const dashboard = await prisma.dashboard.findUnique({
+      where: { id },
+      include: { dataSource: true }
+    });
     if (!dashboard) {
       return res.status(404).json({ error: 'Dashboard not found' });
     }
 
-    const connection = await prisma.databaseConnection.upsert({
-      where: { dashboardId: id },
-      update: {
-        host,
-        port: parseInt(port),
-        username,
-        password: password !== undefined ? password : '',
-        database,
-        sslEnabled: !!sslEnabled
-      },
-      create: {
-        dashboardId: id,
-        host,
-        port: parseInt(port),
-        username,
-        password: password || '',
-        database,
-        sslEnabled: !!sslEnabled
-      }
-    });
+    let dataSource;
+    if (dashboard.dataSourceId && dashboard.dataSource) {
+      await dbPoolManager.closePool(dashboard.dataSourceId);
+      dataSource = await prisma.dataSource.update({
+        where: { id: dashboard.dataSourceId },
+        data: {
+          host,
+          port: parseInt(port, 10),
+          username,
+          password: password !== undefined && password !== '' ? encrypt(password) : undefined,
+          database,
+          sslEnabled: !!sslEnabled,
+          ...(domainHint ? { domainHint } : {})
+        }
+      });
+    } else {
+      dataSource = await prisma.dataSource.create({
+        data: {
+          name: `${dashboard.name} (${database})`,
+          description: dashboard.description || `Connection for ${database}`,
+          host,
+          port: parseInt(port, 10),
+          username,
+          password: password ? encrypt(password) : '',
+          database,
+          sslEnabled: !!sslEnabled,
+          domainHint: domainHint || 'auto'
+        }
+      });
+
+      await prisma.dashboard.update({
+        where: { id },
+        data: { dataSourceId: dataSource.id }
+      });
+    }
 
     await createAuditLog(
       req.user!.id,
@@ -226,8 +331,7 @@ router.post('/:id/connection', requireGlobalRole([GlobalRole.SUPER_ADMIN]), asyn
       req.ip
     );
 
-    // Omit password from output
-    const { password: _, ...rest } = connection;
+    const { password: _, ...rest } = dataSource;
     return res.json(rest);
   } catch (error) {
     console.error('Save connection details error:', error);
@@ -235,26 +339,28 @@ router.post('/:id/connection', requireGlobalRole([GlobalRole.SUPER_ADMIN]), asyn
   }
 });
 
-// Trigger database schema introspection (SUPER_ADMIN only)
+// Trigger database schema introspection for dashboard's DataSource
 router.post('/:id/introspect', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
 
   try {
     const dashboard = await prisma.dashboard.findUnique({
       where: { id },
-      include: { connection: true }
+      include: { dataSource: true }
     });
 
     if (!dashboard) {
       return res.status(404).json({ error: 'Dashboard not found' });
     }
 
-    if (!dashboard.connection) {
-      return res.status(400).json({ error: 'No database connection configured for this dashboard' });
+    if (!dashboard.dataSource) {
+      return res.status(400).json({ error: 'No data source connected to this dashboard' });
     }
 
-    const parsedModels = await introspectMySQLConnection(dashboard.connection);
-    await syncDashboardSchema(id, parsedModels);
+    const parsedModels = await introspectMySQLConnection(dashboard.dataSource);
+    await syncDataSourceSchema(dashboard.dataSource.id, parsedModels);
+    await syncMySQLRelations(dashboard.dataSource.id, dashboard.dataSource);
+    const discovery = await autoLinkHighConfidenceRelations(dashboard.dataSource.id);
 
     await createAuditLog(
       req.user!.id,
@@ -263,14 +369,22 @@ router.post('/:id/introspect', requireGlobalRole([GlobalRole.SUPER_ADMIN]), asyn
       req.ip
     );
 
-    return res.json({ success: true, models: parsedModels });
+    return res.json({
+      success: true,
+      models: parsedModels,
+      autoLinkedCount: discovery.autoLinkedCount,
+      reviewNeeded: discovery.reviewNeeded
+    });
   } catch (error: any) {
+    if (error instanceof SourceCompatibilityError) {
+      return res.status(409).json({ error: error.message, affected: error.affected });
+    }
     console.error('Database introspection error:', error);
     return res.status(500).json({ error: `Introspection failed: ${error.message || error}` });
   }
 });
 
-// Upload Prisma schema text (SUPER_ADMIN only)
+// Upload Prisma schema text for dashboard's DataSource
 router.post('/:id/upload-schema', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
   const { schemaText } = req.body;
@@ -280,13 +394,36 @@ router.post('/:id/upload-schema', requireGlobalRole([GlobalRole.SUPER_ADMIN]), a
   }
 
   try {
-    const dashboard = await prisma.dashboard.findUnique({ where: { id } });
+    const dashboard = await prisma.dashboard.findUnique({
+      where: { id },
+      include: { dataSource: true }
+    });
     if (!dashboard) {
       return res.status(404).json({ error: 'Dashboard not found' });
     }
 
     const parsedModels = parsePrismaSchemaText(schemaText);
-    await syncDashboardSchema(id, parsedModels);
+    let targetDsId = dashboard.dataSourceId;
+    if (!targetDsId) {
+      const ds = await prisma.dataSource.create({
+        data: {
+          name: `${dashboard.name} (Schema)`,
+          host: 'localhost',
+          port: 3306,
+          username: 'schema_only',
+          password: '',
+          database: dashboard.name.toLowerCase().replace(/[^a-z0-9_]/g, '_') || 'schema_db'
+        }
+      });
+      targetDsId = ds.id;
+      await prisma.dashboard.update({
+        where: { id },
+        data: { dataSourceId: targetDsId }
+      });
+    }
+
+    await syncDataSourceSchema(targetDsId, parsedModels);
+    const discovery = await autoLinkHighConfidenceRelations(targetDsId);
 
     await createAuditLog(
       req.user!.id,
@@ -295,17 +432,26 @@ router.post('/:id/upload-schema', requireGlobalRole([GlobalRole.SUPER_ADMIN]), a
       req.ip
     );
 
-    return res.json({ success: true, models: parsedModels });
+    return res.json({
+      success: true,
+      models: parsedModels,
+      autoLinkedCount: discovery.autoLinkedCount,
+      reviewNeeded: discovery.reviewNeeded
+    });
   } catch (error: any) {
+    if (error instanceof PrismaSchemaImportError) return res.status(400).json({ error: error.message });
+    if (error instanceof SourceCompatibilityError) {
+      return res.status(409).json({ error: error.message, affected: error.affected });
+    }
     console.error('Prisma schema upload parsing error:', error);
     return res.status(500).json({ error: `Schema parsing failed: ${error.message || error}` });
   }
 });
 
-// Update schema visibility / display configurations (SUPER_ADMIN only)
+// Update schema visibility / display configurations for dashboard's DataSource
 router.put('/:id/schema-config', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
-  const { config } = req.body; // config: { models: Array<{ id, isVisible, displayName, fields: Array<{ id, isVisible, displayName }> }> }
+  const { config } = req.body;
 
   if (!config || !Array.isArray(config.models)) {
     return res.status(400).json({ error: 'Invalid configuration format' });
@@ -313,15 +459,16 @@ router.put('/:id/schema-config', requireGlobalRole([GlobalRole.SUPER_ADMIN]), as
 
   try {
     const dashboard = await prisma.dashboard.findUnique({ where: { id } });
-    if (!dashboard) {
-      return res.status(404).json({ error: 'Dashboard not found' });
+    if (!dashboard || !dashboard.dataSourceId) {
+      return res.status(404).json({ error: 'Dashboard or linked data source not found' });
     }
+
+    const dataSourceId = dashboard.dataSourceId;
 
     await prisma.$transaction(async (tx) => {
       for (const modelCfg of config.models) {
-        // Update model visibility
         await tx.schemaModel.update({
-          where: { id: modelCfg.id, dashboardId: id },
+          where: { id: modelCfg.id, dataSourceId },
           data: {
             isVisible: modelCfg.isVisible,
             displayName: modelCfg.displayName
@@ -330,12 +477,13 @@ router.put('/:id/schema-config', requireGlobalRole([GlobalRole.SUPER_ADMIN]), as
 
         if (Array.isArray(modelCfg.fields)) {
           for (const fieldCfg of modelCfg.fields) {
-            // Update field visibility
             await tx.schemaField.update({
               where: { id: fieldCfg.id, schemaModelId: modelCfg.id },
               data: {
                 isVisible: fieldCfg.isVisible,
-                displayName: fieldCfg.displayName
+                displayName: fieldCfg.displayName,
+                ...(fieldCfg.semanticRole ? { semanticRole: fieldCfg.semanticRole } : {}),
+                ...(fieldCfg.displayFormat ? { displayFormat: fieldCfg.displayFormat } : {})
               }
             });
           }
@@ -354,6 +502,47 @@ router.put('/:id/schema-config', requireGlobalRole([GlobalRole.SUPER_ADMIN]), as
   } catch (error) {
     console.error('Save schema config error:', error);
     return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/dashboards/:id/auto-generate - Auto-generate multi-page Power BI dashboard (SUPER_ADMIN only)
+router.post('/:id/auto-generate', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { id } = req.params;
+  const { replaceExisting } = req.body || {};
+
+  try {
+    const result = await generateAutoDashboard(id, req.user!.id, {
+      replaceExisting: !!replaceExisting
+    });
+    return res.status(201).json(result);
+  } catch (error: any) {
+    console.error('Auto-generate dashboard error:', error);
+    return res.status(400).json({ error: error.message || 'Failed to auto-generate dashboard' });
+  }
+});
+
+// GET /api/dashboards/:id/revisions - List saved canvas snapshots for recovery (SUPER_ADMIN only)
+router.get('/:id/revisions', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  try {
+    const revisions = await listDashboardRevisions(req.params.id);
+    return res.json(revisions);
+  } catch (error: any) {
+    console.error('List dashboard revisions error:', error);
+    return res.status(500).json({ error: 'Failed to load dashboard revisions' });
+  }
+});
+
+// POST /api/dashboards/:id/revisions/:revisionId/restore - Restore a saved canvas snapshot (SUPER_ADMIN only)
+router.post('/:id/revisions/:revisionId/restore', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { id, revisionId } = req.params;
+
+  try {
+    const result = await restoreDashboardRevision(id, revisionId, req.user!.id);
+    return res.json(result);
+  } catch (error: any) {
+    console.error('Restore dashboard revision error:', error);
+    const status = /not found/i.test(error?.message || '') ? 404 : 400;
+    return res.status(status).json({ error: error.message || 'Failed to restore dashboard revision' });
   }
 });
 

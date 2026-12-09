@@ -1,0 +1,84 @@
+'use client';
+
+import React from 'react';
+import { TrendingUp, TrendingDown, Minus, AlertCircle } from 'lucide-react';
+import {
+  DashboardWidgetModel,
+  WidgetQueryResult,
+  WidgetVisualConfig,
+  formatBiValue,
+  safeParseJson
+} from '@/lib/biTypes';
+
+interface KpiCardWidgetProps {
+  widget: DashboardWidgetModel;
+  result?: WidgetQueryResult;
+  isLoading: boolean;
+  currencySymbol?: string;
+}
+
+export default function KpiCardWidget({ widget, result, isLoading, currencySymbol = '$' }: KpiCardWidgetProps) {
+  const visual = safeParseJson<WidgetVisualConfig>(widget.visualConfigJson, {});
+  const primaryMetricCol = result?.columns.find(c => c.role === 'metric') || result?.columns[0];
+  const rawValue = primaryMetricCol ? result?.data?.[0]?.[primaryMetricCol.key] : null;
+  const code = primaryMetricCol?.currencyCode;
+  const format = code ? 'currency' : visual.format || primaryMetricCol?.format || 'number';
+  const formattedValue = rawValue == null ? 'Unavailable' : formatBiValue(rawValue, format, code ? `${code} ` : visual.currencySymbol || currencySymbol);
+  const delta = result?.comparison?.deltaPercent ?? null;
+
+  return (
+    <div className="bg-white border border-card-border rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow h-full flex flex-col justify-between">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-text-muted truncate" title={widget.title}>
+            {widget.title}
+          </p>
+          {widget.subtitle && (
+            <p className="text-[11px] text-slate-400 truncate mt-0.5">{widget.subtitle}</p>
+          )}
+        </div>
+      </div>
+
+      {isLoading ? (
+        <div className="mt-4 space-y-2 animate-pulse">
+          <div className="h-9 w-32 bg-slate-200 rounded-lg" />
+          <div className="h-4 w-24 bg-slate-100 rounded" />
+        </div>
+      ) : result?.error ? (
+        <div className="mt-4 flex items-center gap-1.5 text-xs text-rose-600 font-medium">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{result.error}</span>
+        </div>
+      ) : (
+        <div className="mt-3 space-y-2">
+          <div className="text-3xl font-black text-text-main tracking-tight truncate" title={formattedValue}>
+            {formattedValue}
+          </div>
+
+          {delta !== null ? (
+            <div className="flex items-center gap-1.5 text-xs font-bold">
+              {delta > 0 ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <TrendingUp className="h-3 w-3" /> +{delta}%
+                </span>
+              ) : delta < 0 ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                  <TrendingDown className="h-3 w-3" /> {delta}%
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                  <Minus className="h-3 w-3" /> 0%
+                </span>
+              )}
+              <span className="text-[11px] text-text-muted font-medium">vs prior period</span>
+            </div>
+          ) : (
+            <div className="text-[11px] text-text-muted font-medium">
+              {primaryMetricCol?.displayName || 'Metric'}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,283 @@
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import api, { API_BASE_URL } from '@/lib/api';
+import { Download, Search, ChevronUp, ChevronDown, RefreshCw, AlertCircle, Layers } from 'lucide-react';
+import { formatDisplayName } from '@/lib/utils';
+import PaginationBar from '@/components/PaginationBar';
+import TableCellValue from '@/components/TableCellValue';
+import { getApiErrorMessage } from '@/lib/types';
+
+export interface AssignedReport {
+  id: string;
+  dashboardId: string;
+  name: string;
+  description?: string | null;
+  assignments: Array<{ userId: string; canExport: boolean }>;
+}
+
+interface ReportResult {
+  columns: Array<{ name: string; displayName: string; type: string; isPrimaryKey?: boolean }>;
+  data: Array<Record<string, unknown>>;
+  totalCount: number;
+}
+
+export default function ReportViewer({ reportId }: { reportId: string }) {
+  // Search/Sort/Page State
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [sortBy, setSortBy] = useState('');
+  const [sortOrder, setSortOrder] = useState<'ASC' | 'DESC'>('ASC');
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
+
+  // Debounce search input
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1); // reset page on search
+    }, 400);
+
+    return () => clearTimeout(handler);
+  }, [search]);
+
+  const { data: userData } = useQuery({
+    queryKey: ['auth-me'],
+    queryFn: () => api.get<{ user: { id: string; globalRole: string } }>('/auth/me').then(res => res.data)
+  });
+  const user = userData?.user;
+
+  // Fetch Report configuration details
+  const { data: report, isLoading: rl, error: reportError } = useQuery<AssignedReport>({
+    queryKey: ['report-config', reportId],
+    queryFn: () => api.get(`/reports/${reportId}`).then(res => res.data)
+  });
+
+  // Fetch Report dynamic query records using React Query
+  const { data: queryData, isLoading: ql, error, refetch } = useQuery<ReportResult>({
+    queryKey: ['report-records', reportId, page, limit, debouncedSearch, sortBy, sortOrder],
+    queryFn: ({ signal }) =>
+      api
+        .get(`/reports/${reportId}/query`, {
+          signal,
+          params: {
+            page,
+            limit,
+            search: debouncedSearch || undefined,
+            sortBy: sortBy || undefined,
+            sortOrder
+          }
+        })
+        .then(res => res.data),
+    enabled: !!report
+  });
+
+  // Determine export permissions
+  const isSuperAdmin = user?.globalRole === 'SUPER_ADMIN';
+  const myAssignment = report?.assignments.find(a => a.userId === user?.id);
+  const canExport = isSuperAdmin || myAssignment?.canExport === true;
+
+  const handleSort = (columnName: string) => {
+    setPage(1);
+    if (sortBy === columnName) {
+      setSortOrder(prev => (prev === 'ASC' ? 'DESC' : 'ASC'));
+    } else {
+      setSortBy(columnName);
+      setSortOrder('ASC');
+    }
+  };
+
+  const handleExportCSV = () => {
+    if (!canExport) return;
+    
+    // Construct download url with current search and sorting configurations
+    const url = new URL(`${API_BASE_URL}/reports/${reportId}/export`);
+    if (debouncedSearch) url.searchParams.append('search', debouncedSearch);
+    if (sortBy) {
+      url.searchParams.append('sortBy', sortBy);
+      url.searchParams.append('sortOrder', sortOrder);
+    }
+
+    // Trigger browser download natively (this will send cookies automatically)
+    window.open(url.toString(), '_blank', 'noopener');
+  };
+
+  const loading = rl || ql;
+
+  if (reportError || error) {
+    return (
+      <div className="p-8 flex-1 flex flex-col justify-center items-center">
+        <div className="max-w-md bg-red-50 border border-red-200 p-6 rounded-2xl text-center space-y-4">
+          <AlertCircle className="h-10 w-10 text-red-650 mx-auto" />
+          <h2 className="text-lg font-bold text-red-800">Report unavailable</h2>
+          <p role="alert" className="text-red-750 text-sm leading-relaxed">
+            {getApiErrorMessage(reportError || error, 'Could not load the report. Contact your administrator if the problem continues.')}
+          </p>
+          {!reportError && (
+            <button
+              onClick={() => refetch()}
+              className="rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-card-border px-4 py-2 text-xs font-semibold cursor-pointer shadow-sm"
+            >
+              Retry Query
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const columns = queryData?.columns || [];
+  const rows = queryData?.data || [];
+  const totalCount = queryData?.totalCount || 0;
+  const totalPages = Math.ceil(totalCount / limit) || 1;
+
+  return (
+    <div className="p-6 lg:p-10 space-y-6 flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full relative">
+      <div className="absolute top-[10%] right-[10%] w-75 h-75 rounded-full bg-indigo-500/5 blur-[90px] pointer-events-none"></div>
+
+      {/* Title and Actions bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 select-none relative z-10">
+        <div>
+          <h1 className="text-2xl font-black text-text-main tracking-tight flex items-center gap-2">
+            <Layers className="h-6 w-6 text-indigo-600" />
+            {report?.name || 'Loading Report...'}
+          </h1>
+          {report?.description && (
+            <p className="text-xs text-text-muted mt-1 leading-relaxed max-w-2xl font-medium">
+              {report.description}
+            </p>
+          )}
+        </div>
+        
+        {canExport && (
+          <button
+            onClick={handleExportCSV}
+            disabled={rows.length === 0 || search !== debouncedSearch}
+            className="flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-4.5 py-3 text-xs font-bold text-white shadow-lg shadow-indigo-600/10 border border-indigo-400/10 disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer"
+          >
+            <Download className="h-4 w-4" />
+            Export CSV
+          </button>
+        )}
+      </div>
+
+      {/* Query Filters */}
+      <div className="flex flex-col sm:flex-row gap-4 items-center bg-white border border-card-border rounded-2xl p-4.5 relative z-10 shadow-sm">
+        <div className="relative flex-1 w-full">
+          <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none">
+            <Search className="h-4.5 w-4.5 text-text-muted" />
+          </span>
+          <input
+            type="text"
+            aria-label="Search report"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="block w-full rounded-xl border border-card-border bg-white pl-11 pr-4 py-2.5 text-sm text-text-main placeholder-slate-400"
+            placeholder="Quick search on string fields..."
+          />
+        </div>
+        <div className="flex w-full items-center justify-between gap-3 sm:w-auto">
+          <label className="inline-flex shrink-0 items-center gap-2 text-sm font-medium text-text-muted">
+            Rows per page
+            <select
+              value={limit}
+              onChange={(event) => {
+                setLimit(Number(event.target.value));
+                setPage(1);
+              }}
+              className="rounded-lg border border-card-border bg-white px-2 py-2 font-semibold text-text-main"
+            >
+              {[10, 25, 50, 100].map(size => <option key={size} value={size}>{size}</option>)}
+            </select>
+          </label>
+          <button
+            onClick={() => refetch()}
+            aria-label="Refresh report rows"
+            className="p-3 bg-white hover:bg-slate-50 text-text-muted hover:text-text-main rounded-xl border border-card-border cursor-pointer transition-all active:scale-95 shadow-sm"
+          >
+            <RefreshCw aria-hidden="true" className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Data Table Container */}
+      <div className="bg-white border border-card-border rounded-2xl flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full shadow-md overflow-hidden relative z-10">
+        {loading && (
+          <div role="status" aria-label="Loading report rows" className="absolute inset-x-0 top-0 bottom-16 pointer-events-none bg-white/50 backdrop-blur-[2px] flex items-center justify-center z-20">
+            <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent"></div>
+          </div>
+        )}
+
+        <div className="flex-1 overflow-auto min-h-0 w-full" aria-busy={loading}>
+          <table className="min-w-full divide-y divide-card-border">
+            <thead className="bg-slate-50 select-none border-b border-card-border">
+              <tr>
+                {columns.map(col => (
+                  <th
+                    key={col.name}
+                    scope="col"
+                    aria-sort={sortBy === col.name ? (sortOrder === 'ASC' ? 'ascending' : 'descending') : undefined}
+                    className="px-6 py-4.5 text-left text-xs font-extrabold normal-case tracking-wider text-text-muted"
+                  >
+                    <button type="button" onClick={() => handleSort(col.name)} className="flex items-center gap-1.5 cursor-pointer hover:text-text-main">
+                      <span>{formatDisplayName(col.displayName)}</span>
+                      {sortBy === col.name ? (
+                        sortOrder === 'ASC' ? <ChevronUp className="h-3.5 w-3.5 text-indigo-600" /> : <ChevronDown className="h-3.5 w-3.5 text-indigo-600" />
+                      ) : (
+                        <div className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100" />
+                      )}
+                    </button>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-card-border bg-white">
+              {rows.length > 0 ? (
+                rows.map((row, rIdx) => (
+                  <tr key={rIdx} className="hover:bg-slate-50 transition-colors">
+                    {columns.map(col => {
+                      const value = row[col.name];
+                      let displayVal = String(value === null || value === undefined ? '-' : value);
+                      
+                      // Format date strings
+                      if (typeof value === 'string' && /date|timestamp/i.test(col.type)) {
+                        const date = new Date(value);
+                        if (!Number.isNaN(date.getTime())) displayVal = date.toLocaleString();
+                      }
+
+                      return (
+                        <td key={col.name} className="px-6 py-4 text-sm text-text-main font-medium whitespace-nowrap">
+                          <TableCellValue
+                            value={displayVal}
+                            columnLabel={formatDisplayName(col.displayName)}
+                            isPrimaryKey={col.isPrimaryKey}
+                          />
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={columns.length || 1} className="p-16 text-center text-text-muted text-sm font-medium">
+                    {loading ? 'Fetching report records...' : 'No records found matching report criteria.'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pagination footer */}
+        <PaginationBar
+          page={page}
+          totalPages={totalPages}
+          totalCount={queryData?.totalCount}
+          loading={loading}
+          onPageChange={setPage}
+        />
+      </div>
+    </div>
+  );
+}

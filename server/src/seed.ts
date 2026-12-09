@@ -2,6 +2,9 @@ import bcrypt from 'bcryptjs';
 import prisma from './lib/prisma.js';
 
 async function main() {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('The demo seed is available only in development or test environments.');
+  }
   const email = 'super@dashmint.com';
   const existingUser = await prisma.user.findUnique({
     where: { email }
