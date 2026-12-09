@@ -350,6 +350,15 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
               <span className="text-text-muted">Hidden Tables</span>
               <span>{schemaModels.filter((m) => !m.isVisible).length}</span>
             </div>
+            <div className="flex justify-between pt-3">
+              <span className="text-text-muted">Hidden Columns</span>
+              <span>
+                {schemaModels.reduce(
+                  (sum, m) => sum + (m.fields || []).filter((f) => !f.isVisible).length,
+                  0
+                )}
+              </span>
+            </div>
           </div>
 
           <div className="pt-4 border-t border-card-border">

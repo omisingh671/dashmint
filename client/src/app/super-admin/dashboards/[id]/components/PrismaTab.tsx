@@ -27,9 +27,18 @@ export default function PrismaTab({ dashboardId, refetch }: PrismaTabProps) {
   }, [isDirty, resetPrismaDraft, setDirtyState]);
 
   const uploadPrismaMutation = useMutation({
-    mutationFn: (text: string) => api.post(`/dashboards/${dashboardId}/upload-schema`, { schemaText: text }),
-    onSuccess: () => {
-      setPrismaSuccess('Prisma schema parsed and synchronized successfully.');
+    mutationFn: (text: string) =>
+      api.post<{ hiddenSensitiveFields?: Array<{ table: string; field: string }> }>(
+        `/dashboards/${dashboardId}/upload-schema`,
+        { schemaText: text }
+      ),
+    onSuccess: (res) => {
+      const hidden = res.data?.hiddenSensitiveFields || [];
+      setPrismaSuccess(
+        hidden.length > 0
+          ? `Prisma schema parsed and synchronized. ${hidden.length} sensitive column(s) (${hidden.slice(0, 3).map(h => `${h.table}.${h.field}`).join(', ')}) were hidden by default for review.`
+          : 'Prisma schema parsed and synchronized successfully.'
+      );
       setPrismaError('');
       setSchemaText('');
       refetch();

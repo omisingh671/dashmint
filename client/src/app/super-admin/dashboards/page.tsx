@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import api from '@/lib/api';
-import { Plus, Edit2, Trash2, Database, ArrowRight, X } from 'lucide-react';
+import { Plus, Edit2, Trash2, Database, ArrowRight, ExternalLink, X } from 'lucide-react';
 import { DashboardSummary, DataSourceSummary, getApiErrorMessage } from '@/lib/types';
 import ConfirmationModal from '@/components/ConfirmationModal';
 
@@ -179,16 +179,19 @@ export default function DashboardsManagement() {
                 )}
               </div>
 
-              <div className="border-t border-card-border pt-5 flex items-center justify-between mt-auto">
+              <div className="border-t border-card-border pt-5 flex flex-wrap items-center justify-between gap-2 mt-auto">
                 <div className="flex gap-2">
                   <button
+                    type="button"
                     onClick={() => openEditModal(db)}
-                    className="p-2.5 bg-white hover:bg-slate-50 text-slate-655 border border-card-border hover:border-slate-300 rounded-xl hover:text-slate-800 transition-all cursor-pointer"
+                    className="p-2.5 bg-white hover:bg-slate-50 text-slate-600 border border-card-border hover:border-slate-300 rounded-xl hover:text-slate-800 transition-all cursor-pointer"
                     title="Edit name/description"
+                    aria-label={`Edit ${db.name}`}
                   >
                     <Edit2 className="h-4 w-4" />
                   </button>
                   <button
+                    type="button"
                     onClick={() => {
                       setConfirmConfig({
                         isOpen: true,
@@ -204,18 +207,28 @@ export default function DashboardsManagement() {
                     }}
                     className="p-2.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 hover:text-rose-700 rounded-xl transition-all cursor-pointer"
                     title="Delete dashboard"
+                    aria-label={`Delete ${db.name}`}
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
-                
-                <Link
-                  href={`/super-admin/dashboards/${db.id}`}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white px-4 py-2.5 text-xs font-bold shadow-md shadow-indigo-600/10 border border-indigo-400/10 transition-all"
-                >
-                  Configure
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Link
+                    href={`/admin/dashboard/${db.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-slate-50 border border-card-border px-3.5 py-2.5 text-xs font-bold text-text-main hover:text-indigo-600 transition-all"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Open Dashboard
+                  </Link>
+                  <Link
+                    href={`/super-admin/dashboards/${db.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white px-4 py-2.5 text-xs font-bold shadow-md shadow-indigo-600/10 border border-indigo-400/10 transition-all"
+                  >
+                    Configure
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
               </div>
             </div>
           ))

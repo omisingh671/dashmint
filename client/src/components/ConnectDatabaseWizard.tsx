@@ -26,7 +26,13 @@ interface ConnectDatabaseWizardProps {
 
 type WizardSource = Pick<DataSourceSummary, 'id' | 'name' | 'database'>;
 type SavedConnection = WizardSource & { tableCount: number; relationCount: number; ready: boolean };
-type ScanSummary = { tableCount: number; linkCount: number; discoveryMode: string };
+type HiddenSensitiveField = { table: string; field: string };
+type ScanSummary = {
+  tableCount: number;
+  linkCount: number;
+  discoveryMode: string;
+  hiddenSensitiveFields?: HiddenSensitiveField[];
+};
 type ScannedConnection = {
   source: WizardSource;
   scan: {
@@ -35,6 +41,7 @@ type ScannedConnection = {
     autoLinkedCount: number;
     discoveryMode: string;
     reviewNeeded: RelationSuggestionItem[];
+    hiddenSensitiveFields?: HiddenSensitiveField[];
   };
 };
 
@@ -187,7 +194,8 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
       showScannedSource(source, {
         tableCount: scan.tableCount,
         linkCount: scan.declaredCount + scan.autoLinkedCount,
-        discoveryMode: scan.discoveryMode
+        discoveryMode: scan.discoveryMode,
+        hiddenSensitiveFields: scan.hiddenSensitiveFields
       }, scan.reviewNeeded);
     },
     onError: (err: unknown, signal) => {
@@ -588,6 +596,25 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
                 <p role="status" className="text-xs text-amber-900">
                   The database is saved with its declared foreign keys. Additional link suggestions are unavailable right now.
                 </p>
+              )}
+
+              {(scanSummary?.hiddenSensitiveFields?.length ?? 0) > 0 && (
+                <div role="status" className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 text-xs text-amber-950 space-y-1">
+                  <p className="font-bold">
+                    {scanSummary!.hiddenSensitiveFields!.length} sensitive column
+                    {scanSummary!.hiddenSensitiveFields!.length === 1 ? ' was' : 's were'} hidden by default
+                  </p>
+                  <p className="text-amber-800">
+                    Review or expose fields like{' '}
+                    <span className="font-mono font-semibold">
+                      {scanSummary!.hiddenSensitiveFields!.slice(0, 3).map(f => `${f.table}.${f.field}`).join(', ')}
+                    </span>
+                    {scanSummary!.hiddenSensitiveFields!.length > 3
+                      ? ` and ${scanSummary!.hiddenSensitiveFields!.length - 3} more`
+                      : ''}{' '}
+                    in Data Model → Visible Tables before sharing.
+                  </p>
+                </div>
               )}
 
               {reviewSuggestions.length > 0 ? (

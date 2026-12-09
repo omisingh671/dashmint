@@ -157,6 +157,13 @@ export default function PowerBiCanvas({
 
   const lastSyncedQueryRef = useRef<string | null>(null);
   const lastSyncedDashRef = useRef<string | null>(null);
+  const pageTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  useEffect(() => {
+    if (!activePage?.id) return;
+    const el = pageTabRefs.current[activePage.id];
+    el?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+  }, [activePage?.id]);
 
   useEffect(() => {
     const queryStr = searchParams.toString();
@@ -478,8 +485,8 @@ export default function PowerBiCanvas({
     return (
       <div key={w.id} className={`${spanClass} relative group`}>
         {editMode && isSuperAdmin && (
-          <div className="mb-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 text-white flex items-center justify-between gap-2 text-[11px] shadow-md">
-            <div className="flex items-center gap-1">
+          <div className="mb-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 text-white flex flex-wrap items-center justify-between gap-1.5 text-[11px] shadow-md">
+            <div className="flex flex-wrap items-center gap-1 min-w-0">
               <button
                 type="button"
                 disabled={idx === 0}
@@ -618,7 +625,11 @@ export default function PowerBiCanvas({
 
       {/* Top Page Tabs Bar (Above the Fold) */}
       {pages.length > 0 && (
-        <div className="mx-4 sm:mx-6 lg:mx-10 mb-5 bg-white border border-card-border rounded-2xl px-3 sm:px-4 py-2 flex items-center gap-2 overflow-x-auto shadow-xs">
+        <div
+          tabIndex={0}
+          aria-label="Dashboard pages"
+          className="mx-4 sm:mx-6 lg:mx-10 mb-5 bg-white border border-card-border rounded-2xl px-3 sm:px-4 py-2 flex items-center gap-2 overflow-x-auto shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+        >
           <span className="text-[10px] font-extrabold uppercase tracking-widest text-text-muted pr-1.5 shrink-0">
             Pages
           </span>
@@ -627,7 +638,11 @@ export default function PowerBiCanvas({
             return (
               <div key={p.id} className="inline-flex items-center shrink-0">
                 <button
+                  ref={(el) => {
+                    pageTabRefs.current[p.id] = el;
+                  }}
                   type="button"
+                  aria-current={active ? 'page' : undefined}
                   onClick={() => handleSelectPage(p)}
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
                     active

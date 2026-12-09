@@ -3,9 +3,30 @@ import { widgetQueryConfigSchema } from '../lib/widgetConfig.js';
 import { verifyCustomSqlSource } from './customSql.js';
 
 type FieldRef = { table: string; field?: string };
-type SourceModel = { name: string; isVisible?: boolean; fields: { name: string; isVisible?: boolean }[] };
+type SourceModel = { name: string; isVisible?: boolean; fields: { name: string; type?: string; isVisible?: boolean }[] };
 type Asset = { kind: 'report' | 'widget' | 'page'; id: string; title: string; refs: FieldRef[]; sql?: string };
 type Conflict = Pick<Asset, 'kind' | 'id' | 'title'> & { missing?: string[]; reason?: string };
+
+function typeCategory(rawType?: string): 'numeric' | 'date' | 'boolean' | 'binary' | 'text' | null {
+  if (!rawType) return null;
+  const t = rawType.toLowerCase().trim();
+  if (t === 'boolean' || t === 'bool' || t === 'tinyint(1)') return 'boolean';
+  if (['date', 'datetime', 'timestamp', 'time', 'year'].some(k => t.includes(k))) return 'date';
+  if (['int', 'bigint', 'smallint', 'mediumint', 'tinyint', 'decimal', 'numeric', 'float', 'double', 'real'].some(k => t.includes(k))) {
+    return 'numeric';
+  }
+  if (['blob', 'binary', 'varbinary', 'bytes'].some(k => t.includes(k))) return 'binary';
+  return 'text';
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function sqlReferencesIdentifier(sql: string, identifier: string): boolean {
+  const escaped = escapeRegExp(identifier);
+  return new RegExp(`(?:\`|\\b)${escaped}(?:\`|\\b)`, 'i').test(sql);
+}
 
 export class SourceCompatibilityError extends Error {
   constructor(public readonly affected: Conflict[]) {
@@ -105,26 +126,137 @@ async function savedAssets(tx: Prisma.TransactionClient, where: Prisma.Dashboard
   return assets;
 }
 
-function checkReferences(assets: Asset[], isMissing: (ref: FieldRef) => boolean) {
+function checkReferences(
+  assets: Asset[],
+  isMissing: (ref: FieldRef) => boolean,
+  incompatibleTypeLabels?: Map<string, string>
+) {
   const affected: Conflict[] = [];
   for (const { kind, id, title, refs } of assets) {
     const missing = [...new Set(refs.filter(isMissing).map(ref => ref.field ? `${ref.table}.${ref.field}` : ref.table))];
-    if (missing.length) affected.push({ kind, id, title, missing });
+    const typeChanges = incompatibleTypeLabels
+      ? [...new Set(
+          refs
+            .filter(ref => ref.field)
+            .map(ref => `${ref.table}.${ref.field}`)
+            .filter(key => incompatibleTypeLabels.has(key))
+            .map(key => `${key} (${incompatibleTypeLabels.get(key)})`)
+        )]
+      : [];
+    const combined = [...missing, ...typeChanges];
+    if (combined.length) affected.push({ kind, id, title, missing: combined });
   }
   if (affected.length) throw new SourceCompatibilityError(affected);
 }
 
 export async function checkSourceRefresh(
-  tx: Prisma.TransactionClient, dataSourceId: string, currentModels: SourceModel[], scannedModels: SourceModel[]
+  tx: Prisma.TransactionClient,
+  dataSourceId: string,
+  currentModels: SourceModel[],
+  scannedModels: SourceModel[],
+  options: { verifyLiveSql?: boolean } = {}
 ) {
   const current = catalog(currentModels);
   const scanned = catalog(scannedModels);
-  const removed = [...current].some(([table, fields]) =>
-    [...fields].some(field => !hasField(scanned, { table, field }))
+  const currentTypes = new Map(
+    currentModels
+      .filter(m => m.isVisible !== false)
+      .map(m => [m.name, new Map(m.fields.filter(f => f.isVisible !== false).map(f => [f.name, typeCategory(f.type)]))])
   );
-  if (!removed) return;
+  const scannedTypes = new Map(
+    scannedModels
+      .filter(m => m.isVisible !== false)
+      .map(m => [m.name, new Map(m.fields.filter(f => f.isVisible !== false).map(f => [f.name, typeCategory(f.type)]))])
+  );
+
+  const removedTables: string[] = [];
+  const removedFields: Array<{ table: string; field: string }> = [];
+  const incompatibleTypeLabels = new Map<string, string>();
+
+  for (const [table, fields] of current) {
+    if (!scanned.has(table)) {
+      removedTables.push(table);
+      continue;
+    }
+    for (const field of fields) {
+      if (!hasField(scanned, { table, field })) {
+        removedFields.push({ table, field });
+        continue;
+      }
+      const prevCat = currentTypes.get(table)?.get(field);
+      const nextCat = scannedTypes.get(table)?.get(field);
+      if (prevCat && nextCat && prevCat !== nextCat) {
+        incompatibleTypeLabels.set(`${table}.${field}`, `type changed from ${prevCat} to ${nextCat}`);
+      }
+    }
+  }
+
+  if (removedTables.length === 0 && removedFields.length === 0 && incompatibleTypeLabels.size === 0 && !options.verifyLiveSql) {
+    return;
+  }
+
   const assets = await savedAssets(tx, { dataSourceId });
-  checkReferences(assets, ref => hasField(current, ref) && !hasField(scanned, ref));
+  checkReferences(
+    assets,
+    ref => hasField(current, ref) && !hasField(scanned, ref),
+    incompatibleTypeLabels
+  );
+
+  const sqlAffected: Conflict[] = [];
+  const checkedSql = new Map<string, boolean>();
+  for (const asset of assets) {
+    if (!asset.sql) continue;
+    const impacted: string[] = [];
+    for (const table of removedTables) {
+      if (sqlReferencesIdentifier(asset.sql, table)) {
+        impacted.push(table);
+      }
+    }
+    for (const { table, field } of removedFields) {
+      if (sqlReferencesIdentifier(asset.sql, table) && sqlReferencesIdentifier(asset.sql, field)) {
+        impacted.push(`${table}.${field}`);
+      }
+    }
+    for (const [key, detail] of incompatibleTypeLabels.entries()) {
+      const [table, field] = key.split('.');
+      if (sqlReferencesIdentifier(asset.sql, table) && sqlReferencesIdentifier(asset.sql, field)) {
+        impacted.push(`${key} (${detail})`);
+      }
+    }
+    if (impacted.length > 0) {
+      sqlAffected.push({
+        id: asset.id,
+        kind: asset.kind,
+        title: asset.title,
+        missing: [...new Set(impacted)],
+        reason: 'Saved SQL references removed or incompatibly changed schema objects.'
+      });
+      continue;
+    }
+
+    if (options.verifyLiveSql) {
+      if (!checkedSql.has(asset.sql)) {
+        try {
+          await verifyCustomSqlSource(dataSourceId, asset.sql);
+          checkedSql.set(asset.sql, true);
+        } catch {
+          checkedSql.set(asset.sql, false);
+        }
+      }
+      if (!checkedSql.get(asset.sql)) {
+        sqlAffected.push({
+          id: asset.id,
+          kind: asset.kind,
+          title: asset.title,
+          reason: 'Saved SQL could not be prepared against the updated database schema.'
+        });
+      }
+    }
+  }
+
+  if (sqlAffected.length > 0) {
+    throw new SourceCompatibilityError(sqlAffected);
+  }
 }
 
 export async function checkSourceReplacement(tx: Prisma.TransactionClient, dashboardId: string, dataSourceId: string) {

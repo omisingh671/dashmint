@@ -8,7 +8,8 @@ import {
   parsePrismaSchemaText,
   PrismaSchemaImportError,
   syncDataSourceSchema,
-  syncMySQLRelations
+  syncMySQLRelations,
+  testMySQLConnection
 } from '../services/introspect.js';
 import { autoLinkHighConfidenceRelations } from '../services/relationDiscovery.js';
 import { generateAutoDashboard, listDashboardRevisions, restoreDashboardRevision } from '../services/autoDashboard.js';
@@ -288,16 +289,59 @@ router.post('/:id/connection', requireGlobalRole([GlobalRole.SUPER_ADMIN]), asyn
       return res.status(404).json({ error: 'Dashboard not found' });
     }
 
+    const portNum = parseInt(port, 10);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      return res.status(400).json({ error: 'Valid port number (1-65535) is required' });
+    }
+
+    const hasNewPassword = password !== undefined && password !== '';
+    if (!hasNewPassword && !dashboard.dataSource) {
+      return res.status(400).json({ error: 'Password is required for a new database connection' });
+    }
+
+    try {
+      await testMySQLConnection(
+        {
+          host,
+          port: portNum,
+          username,
+          password: hasNewPassword ? password : dashboard.dataSource!.password,
+          database,
+          sslEnabled: !!sslEnabled
+        },
+        !hasNewPassword
+      );
+    } catch (connErr: any) {
+      return res.status(400).json({
+        error: `Connection check failed — existing settings were kept. ${connErr?.message || 'Unable to connect to MySQL.'}`
+      });
+    }
+
     let dataSource;
     if (dashboard.dataSourceId && dashboard.dataSource) {
+      if (database !== dashboard.dataSource.database) {
+        const candidateModels = await introspectMySQLConnection(
+          {
+            host,
+            port: portNum,
+            username,
+            password: hasNewPassword ? password : dashboard.dataSource.password,
+            database,
+            sslEnabled: !!sslEnabled
+          },
+          !hasNewPassword
+        );
+        await syncDataSourceSchema(dashboard.dataSourceId, candidateModels);
+      }
+
       await dbPoolManager.closePool(dashboard.dataSourceId);
       dataSource = await prisma.dataSource.update({
         where: { id: dashboard.dataSourceId },
         data: {
           host,
-          port: parseInt(port, 10),
+          port: portNum,
           username,
-          password: password !== undefined && password !== '' ? encrypt(password) : undefined,
+          password: hasNewPassword ? encrypt(password) : undefined,
           database,
           sslEnabled: !!sslEnabled,
           ...(domainHint ? { domainHint } : {})
@@ -309,9 +353,9 @@ router.post('/:id/connection', requireGlobalRole([GlobalRole.SUPER_ADMIN]), asyn
           name: `${dashboard.name} (${database})`,
           description: dashboard.description || `Connection for ${database}`,
           host,
-          port: parseInt(port, 10),
+          port: portNum,
           username,
-          password: password ? encrypt(password) : '',
+          password: encrypt(password),
           database,
           sslEnabled: !!sslEnabled,
           domainHint: domainHint || 'auto'
@@ -334,6 +378,9 @@ router.post('/:id/connection', requireGlobalRole([GlobalRole.SUPER_ADMIN]), asyn
     const { password: _, ...rest } = dataSource;
     return res.json(rest);
   } catch (error) {
+    if (error instanceof SourceCompatibilityError) {
+      return res.status(409).json({ error: error.message, affected: error.affected });
+    }
     console.error('Save connection details error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -358,7 +405,7 @@ router.post('/:id/introspect', requireGlobalRole([GlobalRole.SUPER_ADMIN]), asyn
     }
 
     const parsedModels = await introspectMySQLConnection(dashboard.dataSource);
-    await syncDataSourceSchema(dashboard.dataSource.id, parsedModels);
+    const syncResult = await syncDataSourceSchema(dashboard.dataSource.id, parsedModels, { verifyLiveSql: true });
     await syncMySQLRelations(dashboard.dataSource.id, dashboard.dataSource);
     const discovery = await autoLinkHighConfidenceRelations(dashboard.dataSource.id);
 
@@ -372,6 +419,7 @@ router.post('/:id/introspect', requireGlobalRole([GlobalRole.SUPER_ADMIN]), asyn
     return res.json({
       success: true,
       models: parsedModels,
+      hiddenSensitiveFields: syncResult.hiddenSensitiveFields,
       autoLinkedCount: discovery.autoLinkedCount,
       reviewNeeded: discovery.reviewNeeded
     });
@@ -422,7 +470,7 @@ router.post('/:id/upload-schema', requireGlobalRole([GlobalRole.SUPER_ADMIN]), a
       });
     }
 
-    await syncDataSourceSchema(targetDsId, parsedModels);
+    const syncResult = await syncDataSourceSchema(targetDsId, parsedModels);
     const discovery = await autoLinkHighConfidenceRelations(targetDsId);
 
     await createAuditLog(
@@ -435,6 +483,7 @@ router.post('/:id/upload-schema', requireGlobalRole([GlobalRole.SUPER_ADMIN]), a
     return res.json({
       success: true,
       models: parsedModels,
+      hiddenSensitiveFields: syncResult.hiddenSensitiveFields,
       autoLinkedCount: discovery.autoLinkedCount,
       reviewNeeded: discovery.reviewNeeded
     });

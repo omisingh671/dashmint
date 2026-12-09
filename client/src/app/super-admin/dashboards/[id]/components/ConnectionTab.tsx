@@ -74,9 +74,17 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
   });
 
   const introspectMutation = useMutation({
-    mutationFn: () => api.post(`/dashboards/${dashboardId}/introspect`),
-    onSuccess: () => {
-      setConnSuccess('Live introspection sync completed successfully. Tables & relations synchronized.');
+    mutationFn: () =>
+      api.post<{ hiddenSensitiveFields?: Array<{ table: string; field: string }> }>(
+        `/dashboards/${dashboardId}/introspect`
+      ),
+    onSuccess: (res) => {
+      const hidden = res.data?.hiddenSensitiveFields || [];
+      setConnSuccess(
+        hidden.length > 0
+          ? `Live introspection sync completed. ${hidden.length} sensitive column(s) (${hidden.slice(0, 3).map(h => `${h.table}.${h.field}`).join(', ')}) were hidden by default — review them in Data Model.`
+          : 'Live introspection sync completed successfully. Tables & relations synchronized.'
+      );
       setConnError('');
       queryClient.invalidateQueries({ queryKey: ['relations', dashboardId] });
       queryClient.invalidateQueries({ queryKey: ['data-sources'] });

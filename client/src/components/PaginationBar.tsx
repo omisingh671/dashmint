@@ -7,18 +7,24 @@ interface PaginationBarProps {
   page: number;
   totalPages: number;
   totalCount?: number;
+  pageSize?: number;
+  pageSizeOptions?: number[];
   loading?: boolean;
   compact?: boolean;
   onPageChange: (nextPage: number) => void;
+  onPageSizeChange?: (nextPageSize: number) => void;
 }
 
 export default function PaginationBar({
   page,
   totalPages,
   totalCount,
+  pageSize = 10,
+  pageSizeOptions = [10, 15, 25, 50, 100],
   loading = false,
   compact = false,
-  onPageChange
+  onPageChange,
+  onPageSizeChange
 }: PaginationBarProps) {
   const safeTotalPages = Math.max(1, totalPages || 1);
   const [isEditing, setIsEditing] = useState(false);
@@ -35,63 +41,85 @@ export default function PaginationBar({
   };
 
   return (
-    <nav aria-label="Table pagination"
+    <nav
+      aria-label="Table pagination"
       className={`border-t border-card-border bg-slate-50 flex flex-wrap items-center justify-between gap-3 select-none ${
         compact ? 'px-5 py-3 text-xs' : 'px-4 sm:px-6 py-4 text-xs'
       }`}
     >
-      {loading && totalCount === undefined ? (
-        <p role="status" className="text-text-muted">Loading rows…</p>
-      ) : (
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          commitDraft();
-        }}
-        className="flex flex-wrap items-center gap-1.5 text-text-muted font-medium"
-      >
-        <span>{compact ? 'Page' : 'Showing page'}</span>
-        <input
-          type="text"
-          inputMode="numeric"
-          aria-label="Current page number"
-          disabled={loading || safeTotalPages <= 1}
-          value={isEditing ? draftPage : String(page)}
-          onFocus={(e) => {
-            setIsEditing(true);
-            setDraftPage(String(page));
-            e.currentTarget.select();
-          }}
-          onChange={(e) => {
-            const digitsOnly = e.target.value.replace(/[^0-9]/g, '');
-            setDraftPage(digitsOnly);
-          }}
-          onBlur={commitDraft}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              setIsEditing(false);
-              e.currentTarget.blur();
-            }
-          }}
-          className="w-12 text-center font-bold text-text-main bg-white px-1.5 py-1 rounded-lg border border-card-border focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60 tabular-nums"
-        />
-        <span>
-          of <span className="font-bold text-text-main">{safeTotalPages}</span>
-          {typeof totalCount === 'number' && !compact && (
-            <span className="ml-1">({totalCount} total rows)</span>
-          )}
-        </span>
-        {isEditing && draftPage !== String(page) && (
-          <button
-            type="submit"
-            onMouseDown={(e) => e.preventDefault()}
-            className="ml-1 px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold cursor-pointer"
-          >
-            Go
-          </button>
+      <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-text-muted font-medium">
+        {onPageSizeChange && (
+          <label className="inline-flex items-center gap-1.5">
+            <span>Page Size</span>
+            <select
+              aria-label="Page size"
+              disabled={loading}
+              value={pageSize}
+              onChange={(e) => onPageSizeChange(Number(e.target.value))}
+              className="rounded-lg border border-card-border bg-white px-2 py-1 font-bold text-text-main focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60 cursor-pointer tabular-nums"
+            >
+              {pageSizeOptions.map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
-      </form>
-      )}
+
+        {loading && totalCount === undefined ? (
+          <p role="status" className="text-text-muted">Loading rows…</p>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              commitDraft();
+            }}
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <span>{compact ? 'Page' : 'Showing'}</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label="Current page number"
+              disabled={loading || safeTotalPages <= 1}
+              value={isEditing ? draftPage : String(page)}
+              onFocus={(e) => {
+                setIsEditing(true);
+                setDraftPage(String(page));
+                e.currentTarget.select();
+              }}
+              onChange={(e) => {
+                const digitsOnly = e.target.value.replace(/[^0-9]/g, '');
+                setDraftPage(digitsOnly);
+              }}
+              onBlur={commitDraft}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setIsEditing(false);
+                  e.currentTarget.blur();
+                }
+              }}
+              className="w-12 text-center font-bold text-text-main bg-white px-1.5 py-1 rounded-lg border border-card-border focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60 tabular-nums"
+            />
+            <span>
+              of <span className="font-bold text-text-main">{safeTotalPages}</span>
+              {typeof totalCount === 'number' && !compact && (
+                <span className="ml-1.5">({totalCount} total rows)</span>
+              )}
+            </span>
+            {isEditing && draftPage !== String(page) && (
+              <button
+                type="submit"
+                onMouseDown={(e) => e.preventDefault()}
+                className="ml-1 px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold cursor-pointer"
+              >
+                Go
+              </button>
+            )}
+          </form>
+        )}
+      </div>
 
       <div className="flex items-center gap-1.5 sm:gap-2">
         {!compact && (
@@ -114,7 +142,7 @@ export default function PaginationBar({
             compact ? 'rounded-lg px-3 py-1.5' : 'rounded-xl px-3.5 sm:px-4 py-2 sm:py-2.5'
           }`}
         >
-          Previous
+          Prev
         </button>
         <button
           type="button"

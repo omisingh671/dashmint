@@ -132,7 +132,8 @@ router.post('/connect', async (req: AuthenticatedRequest, res: Response): Promis
         declaredCount: foreignKeys.length,
         autoLinkedCount: discovery?.autoLinkedCount ?? 0,
         discoveryMode: discovery?.mode ?? 'unavailable',
-        reviewNeeded: discovery?.reviewNeeded ?? []
+        reviewNeeded: discovery?.reviewNeeded ?? [],
+        hiddenSensitiveFields: result.hiddenSensitiveFields ?? []
       }
     });
 
@@ -155,7 +156,7 @@ router.post('/connect', async (req: AuthenticatedRequest, res: Response): Promis
               },
               select: { id: true, name: true, database: true }
             });
-            await writeDataSourceSchema(tx, created.id, models);
+            const { hiddenSensitiveFields } = await writeDataSourceSchema(tx, created.id, models);
             if (foreignKeys.length) {
               await tx.tableRelation.createMany({
                 data: foreignKeys.map(({ fromTable, fromColumn, toTable, toColumn }) =>
@@ -164,7 +165,7 @@ router.post('/connect', async (req: AuthenticatedRequest, res: Response): Promis
               });
             }
             isCancelled();
-            return { created };
+            return { created, hiddenSensitiveFields };
           }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 60000 });
         } catch (error) {
           if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2034' || attempt >= 2) throw error;
@@ -377,6 +378,59 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
       return res.status(404).json({ error: 'Data source not found' });
     }
 
+    const nextHost = host !== undefined ? host : existing.host;
+    const nextPort = port !== undefined ? parseInt(port, 10) : existing.port;
+    const nextUsername = username !== undefined ? username : existing.username;
+    const nextDatabase = database !== undefined ? database : existing.database;
+    const nextSsl = sslEnabled !== undefined ? !!sslEnabled : existing.sslEnabled;
+    const hasNewPassword = password !== undefined && password !== '';
+
+    const connectionChanged =
+      nextHost !== existing.host ||
+      nextPort !== existing.port ||
+      nextUsername !== existing.username ||
+      nextDatabase !== existing.database ||
+      nextSsl !== existing.sslEnabled ||
+      hasNewPassword;
+
+    if (connectionChanged) {
+      if (!Number.isInteger(nextPort) || nextPort < 1 || nextPort > 65535) {
+        return res.status(400).json({ error: 'Valid port number (1-65535) is required' });
+      }
+      try {
+        await testMySQLConnection(
+          {
+            host: nextHost,
+            port: nextPort,
+            username: nextUsername,
+            password: hasNewPassword ? password : existing.password,
+            database: nextDatabase,
+            sslEnabled: nextSsl
+          },
+          !hasNewPassword
+        );
+      } catch (connErr: any) {
+        return res.status(400).json({
+          error: `Connection check failed — existing credentials were kept. ${connErr?.message || 'Unable to reach MySQL server.'}`
+        });
+      }
+
+      if (nextDatabase !== existing.database) {
+        const candidateModels = await introspectMySQLConnection(
+          {
+            host: nextHost,
+            port: nextPort,
+            username: nextUsername,
+            password: hasNewPassword ? password : existing.password,
+            database: nextDatabase,
+            sslEnabled: nextSsl
+          },
+          !hasNewPassword
+        );
+        await syncDataSourceSchema(id, candidateModels);
+      }
+    }
+
     await dbPoolManager.closePool(id);
 
     const updated = await prisma.dataSource.update({
@@ -384,12 +438,12 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
       data: {
         name: name !== undefined ? name : existing.name,
         description: description !== undefined ? description : existing.description,
-        host: host !== undefined ? host : existing.host,
-        port: port !== undefined ? parseInt(port, 10) : existing.port,
-        username: username !== undefined ? username : existing.username,
-        password: password !== undefined && password !== '' ? encrypt(password) : existing.password,
-        database: database !== undefined ? database : existing.database,
-        sslEnabled: sslEnabled !== undefined ? !!sslEnabled : existing.sslEnabled,
+        host: nextHost,
+        port: nextPort,
+        username: nextUsername,
+        password: hasNewPassword ? encrypt(password) : existing.password,
+        database: nextDatabase,
+        sslEnabled: nextSsl,
         domainHint: domainHint !== undefined ? domainHint : existing.domainHint,
         currencySymbol: currencySymbol !== undefined ? currencySymbol : existing.currencySymbol
       },
@@ -419,6 +473,9 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
 
     return res.json(updated);
   } catch (error) {
+    if (error instanceof SourceCompatibilityError) {
+      return res.status(409).json({ error: error.message, affected: error.affected });
+    }
     console.error('Update data source error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -464,7 +521,7 @@ router.post('/:id/introspect', async (req: AuthenticatedRequest, res: Response):
     const t0 = Date.now();
     const parsedModels = await introspectMySQLConnection(dataSource);
     const tMysql = Date.now();
-    await syncDataSourceSchema(id, parsedModels);
+    const syncResult = await syncDataSourceSchema(id, parsedModels, { verifyLiveSql: true });
     const tSync = Date.now();
     await syncMySQLRelations(id, dataSource);
     const tFk = Date.now();
@@ -486,6 +543,7 @@ router.post('/:id/introspect', async (req: AuthenticatedRequest, res: Response):
       success: true,
       tableCount: parsedModels.length,
       models: parsedModels,
+      hiddenSensitiveFields: syncResult.hiddenSensitiveFields,
       autoLinkedCount: discovery.autoLinkedCount,
       discoveryMode: discovery.mode,
       reviewNeeded: discovery.reviewNeeded
@@ -515,7 +573,7 @@ router.post('/:id/upload-schema', async (req: AuthenticatedRequest, res: Respons
     }
 
     const parsedModels = parsePrismaSchemaText(schemaText);
-    await syncDataSourceSchema(id, parsedModels);
+    const syncResult = await syncDataSourceSchema(id, parsedModels);
     const discovery = await autoLinkHighConfidenceRelations(id);
 
     await createAuditLog(
@@ -528,6 +586,7 @@ router.post('/:id/upload-schema', async (req: AuthenticatedRequest, res: Respons
     return res.json({
       success: true,
       models: parsedModels,
+      hiddenSensitiveFields: syncResult.hiddenSensitiveFields,
       autoLinkedCount: discovery.autoLinkedCount,
       reviewNeeded: discovery.reviewNeeded
     });

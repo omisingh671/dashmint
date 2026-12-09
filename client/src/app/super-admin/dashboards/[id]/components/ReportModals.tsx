@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
 import { Eye, Search } from 'lucide-react';
 import TableCellValue from '@/components/TableCellValue';
 import { formatDisplayName } from '@/lib/utils';
 import { AdminUserSummary, getApiErrorMessage } from '@/lib/types';
+import { useDialogFocus } from '@/lib/useDialogFocus';
 import { ReportRecord, ReportSuggestionItem } from './reportPresetMapper';
 
 interface AssignmentUpdateState {
@@ -32,13 +33,24 @@ export function ReportAssignmentsModal({
   onClose,
   isSaving
 }: ReportAssignmentsModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useDialogFocus(Boolean(report), onClose, dialogRef);
+
   if (!report) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-      <div className="bg-white border border-card-border rounded-2xl w-full max-w-lg shadow-2xl p-6.5 space-y-5 flex flex-col max-h-[85vh]">
+    <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="bg-white border border-card-border rounded-2xl w-full max-w-lg shadow-2xl p-6.5 space-y-5 flex flex-col max-h-[85vh] focus:outline-none"
+      >
         <div>
-          <h3 className="text-base font-bold text-text-main">Delegate report assignments</h3>
+          <h3 id={titleId} className="text-base font-bold text-text-main">Delegate report assignments</h3>
           <p className="text-xs text-text-muted mt-0.5">
             Admins open &ldquo;{report.name}&rdquo; from Assigned reports. Manage dashboard access separately in Admin Users.
           </p>
@@ -137,14 +149,25 @@ export function ReportPreviewModal({
   error,
   onClose
 }: ReportPreviewModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useDialogFocus(Boolean(report), onClose, dialogRef);
+
   if (!report) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-      <div className="bg-white border border-card-border rounded-2xl w-full max-w-5xl shadow-2xl p-6.5 space-y-5 flex flex-col max-h-[85vh]">
-        <div className="flex items-center justify-between border-b border-card-border pb-4">
-          <div>
-            <h3 className="text-base font-bold text-text-main flex items-center gap-2">
+    <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="bg-white border border-card-border rounded-2xl w-full max-w-5xl shadow-2xl p-6.5 space-y-5 flex flex-col max-h-[85vh] focus:outline-none"
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-card-border pb-4">
+          <div className="min-w-0">
+            <h3 id={titleId} className="text-base font-bold text-text-main flex items-center gap-2">
               <span className="p-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg">
                 <Eye className="h-4 w-4" />
               </span>
@@ -265,6 +288,9 @@ export function ReportSuggestionsModal({
 }: ReportSuggestionsModalProps) {
   const [search, setSearch] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | 'joined' | 'agg' | 'list'>('all');
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useDialogFocus(isOpen, onClose, dialogRef);
 
   const filteredSuggestions = useMemo(() => {
     const list = suggestions || [];
@@ -287,11 +313,18 @@ export function ReportSuggestionsModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-      <div className="bg-white border border-card-border rounded-2xl w-full max-w-4xl shadow-2xl p-6.5 space-y-4 flex flex-col max-h-[85vh]">
-        <div className="flex items-center justify-between border-b border-card-border pb-4">
+    <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="bg-white border border-card-border rounded-2xl w-full max-w-4xl shadow-2xl p-6.5 space-y-4 flex flex-col max-h-[85vh] focus:outline-none"
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-card-border pb-4">
           <div>
-            <h3 className="text-base font-bold text-text-main">Auto-Suggested Reports</h3>
+            <h3 id={titleId} className="text-base font-bold text-text-main">Auto-Suggested Reports</h3>
             <p className="text-xs text-text-muted mt-1">
               Curated joined, summary, and overview reports ranked across your tables.
             </p>

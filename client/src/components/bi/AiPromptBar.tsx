@@ -77,6 +77,7 @@ export default function AiPromptBar({
   const [prompt, setPrompt] = useState('');
   const [preview, setPreview] = useState<AiPromptResponse | null>(null);
   const [pinnedNotice, setPinnedNotice] = useState<string | null>(null);
+  const [mobileExpanded, setMobileExpanded] = useState(false);
 
   const { data: suggestionsData } = useQuery<{ prompts: string[] }>({
     queryKey: ['ai-suggestions', dashboardId],
@@ -163,9 +164,27 @@ export default function AiPromptBar({
   return (
     <div className="space-y-3">
       {/* Compact AI Prompt Bar */}
-      <div className="bg-white border border-indigo-200/80 rounded-2xl p-3.5 shadow-xs bg-linear-to-r from-indigo-50/50 via-white to-violet-50/40">
-        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-          <div className="flex items-center gap-2 shrink-0">
+      <div className="bg-white border border-indigo-200/80 rounded-2xl p-3 sm:p-3.5 shadow-xs bg-linear-to-r from-indigo-50/50 via-white to-violet-50/40">
+        <div className="flex sm:hidden items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-indigo-600 text-white text-[11px] font-bold tracking-wide shadow-xs">
+            <Sparkles className="h-3.5 w-3.5" />
+            {isSuperAdmin ? 'AI Builder' : 'Ask Your Data'}
+          </span>
+          <button
+            type="button"
+            aria-expanded={mobileExpanded}
+            onClick={() => setMobileExpanded(prev => !prev)}
+            className="text-xs font-bold text-indigo-700 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 cursor-pointer"
+          >
+            {mobileExpanded ? 'Hide AI Bar' : 'Ask AI'}
+          </button>
+        </div>
+
+        <form
+          onSubmit={handleSubmit}
+          className={`${mobileExpanded ? 'mt-2.5 flex' : 'hidden sm:flex'} flex-col sm:flex-row sm:items-center gap-2.5`}
+        >
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-indigo-600 text-white text-[11px] font-bold tracking-wide shadow-xs">
               <Sparkles className="h-3.5 w-3.5" />
               {isSuperAdmin ? 'AI Builder' : 'Ask Your Data'}
@@ -217,7 +236,7 @@ export default function AiPromptBar({
 
         {/* Starter Prompt Chips */}
         {starterPrompts.length > 0 && (
-          <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
+          <div className={`${mobileExpanded ? 'flex' : 'hidden sm:flex'} mt-2.5 items-center gap-1.5 flex-wrap`}>
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1 inline-flex items-center gap-1 shrink-0">
               <Wand2 className="h-3 w-3 text-indigo-500" />
               Try:
