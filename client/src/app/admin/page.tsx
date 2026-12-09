@@ -24,24 +24,24 @@ export default function AdminOverview() {
   if (dashboardsQuery.isPending || reportsQuery.isPending) {
     return (
       <div role="status" aria-label="Loading dashboards and reports" className="flex flex-1 items-center justify-center p-12">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-accent border-t-transparent" />
       </div>
     );
   }
 
-  const cardClass = 'space-y-4 rounded-2xl border border-card-border bg-white p-5 shadow-sm sm:p-6';
+  const cardClass = 'space-y-4 rounded-2xl border border-card-border bg-card-bg p-5 shadow-sm sm:p-6';
 
   return (
     <div className="flex-1 space-y-6 p-4 sm:p-8 lg:p-12">
       <h1 className="text-2xl font-black tracking-tight text-text-main sm:text-3xl">Your dashboards and reports</h1>
       {(dashboardsQuery.isError || reportsQuery.isError) && (
-        <p role="alert" className="text-sm text-red-700">Some assignments could not be loaded. Refresh the page to try again.</p>
+        <p role="alert" className="text-sm text-danger-ink">Some assignments could not be loaded. Refresh the page to try again.</p>
       )}
       <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2 xl:grid-cols-3">
         {dashboards.map(dashboard => (
           <article key={dashboard.id} className={cardClass}>
             <div className="flex items-start gap-3">
-              <Database aria-hidden="true" className="h-10 w-10 shrink-0 rounded-xl bg-indigo-50 p-2.5 text-indigo-600" />
+              <Database aria-hidden="true" className="h-10 w-10 shrink-0 rounded-xl bg-accent-soft p-2.5 text-accent" />
               <div className="min-w-0">
                 <h2 className="wrap-break-word font-bold leading-tight text-text-main">{dashboard.name}</h2>
                 {dashboard.description && <p className="mt-1 text-sm text-text-muted">{dashboard.description}</p>}
@@ -50,7 +50,7 @@ export default function AdminOverview() {
             <Link
               href={`/admin/dashboard/${dashboard.id}`}
               aria-label={`Open dashboard: ${dashboard.name}`}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-bold text-white hover:bg-indigo-500"
+              className="inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-bold text-on-accent hover:bg-accent-hover"
             >
               Open dashboard <ArrowRight aria-hidden="true" className="h-4 w-4" />
             </Link>
@@ -59,7 +59,7 @@ export default function AdminOverview() {
         {standaloneReports.length > 0 && (
           <article className={cardClass}>
             <div className="flex items-center gap-3">
-              <FileText aria-hidden="true" className="h-10 w-10 shrink-0 rounded-xl bg-indigo-50 p-2.5 text-indigo-600" />
+              <FileText aria-hidden="true" className="h-10 w-10 shrink-0 rounded-xl bg-accent-soft p-2.5 text-accent" />
               <h2 className="font-bold text-text-main">Reports shared with you</h2>
             </div>
             <ul className="space-y-1 border-t border-card-border pt-3">
@@ -67,7 +67,7 @@ export default function AdminOverview() {
                 <li key={report.id}>
                   <Link
                     href={`/admin/reports/${report.id}`}
-                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-2 text-sm text-indigo-700 hover:bg-indigo-50"
+                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-2 text-sm text-accent-ink hover:bg-accent-soft"
                   >
                     <span className="wrap-break-word">{report.name}</span>
                     <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />

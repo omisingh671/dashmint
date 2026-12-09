@@ -7,16 +7,39 @@ type SourceModel = { name: string; isVisible?: boolean; fields: { name: string; 
 type Asset = { kind: 'report' | 'widget' | 'page'; id: string; title: string; refs: FieldRef[]; sql?: string };
 type Conflict = Pick<Asset, 'kind' | 'id' | 'title'> & { missing?: string[]; reason?: string };
 
-function typeCategory(rawType?: string): 'numeric' | 'date' | 'boolean' | 'binary' | 'text' | null {
+export interface SourceRefreshOptions {
+  verifyLiveSql?: boolean;
+  verifySql?: (sql: string) => Promise<void>;
+  verifyFields?: (table: string, fields: string[]) => Promise<void>;
+}
+
+function typeCategory(rawType?: string) {
   if (!rawType) return null;
   const t = rawType.toLowerCase().trim();
   if (t === 'boolean' || t === 'bool' || t === 'tinyint(1)') return 'boolean';
   if (['date', 'datetime', 'timestamp', 'time', 'year'].some(k => t.includes(k))) return 'date';
-  if (['int', 'bigint', 'smallint', 'mediumint', 'tinyint', 'decimal', 'numeric', 'float', 'double', 'real'].some(k => t.includes(k))) {
-    return 'numeric';
-  }
+  if (/^(float|double|real)\b/.test(t)) return 'approximate numeric';
+  if (/^(int|integer|bigint|smallint|mediumint|tinyint|decimal|numeric)\b/.test(t)) return 'exact numeric';
   if (['blob', 'binary', 'varbinary', 'bytes'].some(k => t.includes(k))) return 'binary';
   return 'text';
+}
+
+function compareFieldTypes(current: SourceModel[], candidate: SourceModel[]) {
+  const originalTypes = new Map<string, string | undefined>(current.filter(m => m.isVisible !== false).flatMap(model =>
+    model.fields.filter(field => field.isVisible !== false)
+      .map(field => [`${model.name}.${field.name}`, field.type] as const)
+  ));
+  const changes = new Map<string, string>();
+  for (const model of candidate.filter(m => m.isVisible !== false)) {
+    for (const field of model.fields.filter(f => f.isVisible !== false)) {
+      const key = `${model.name}.${field.name}`;
+      const oldType = originalTypes.get(key);
+      if (oldType && field.type && typeCategory(oldType) !== typeCategory(field.type)) {
+        changes.set(key, `type changed from ${oldType} to ${field.type}`);
+      }
+    }
+  }
+  return changes;
 }
 
 function escapeRegExp(value: string): string {
@@ -154,24 +177,15 @@ export async function checkSourceRefresh(
   dataSourceId: string,
   currentModels: SourceModel[],
   scannedModels: SourceModel[],
-  options: { verifyLiveSql?: boolean } = {}
+  options: SourceRefreshOptions = {}
 ) {
   const current = catalog(currentModels);
   const scanned = catalog(scannedModels);
-  const currentTypes = new Map(
-    currentModels
-      .filter(m => m.isVisible !== false)
-      .map(m => [m.name, new Map(m.fields.filter(f => f.isVisible !== false).map(f => [f.name, typeCategory(f.type)]))])
-  );
-  const scannedTypes = new Map(
-    scannedModels
-      .filter(m => m.isVisible !== false)
-      .map(m => [m.name, new Map(m.fields.filter(f => f.isVisible !== false).map(f => [f.name, typeCategory(f.type)]))])
-  );
 
   const removedTables: string[] = [];
   const removedFields: Array<{ table: string; field: string }> = [];
-  const incompatibleTypeLabels = new Map<string, string>();
+  const incompatibleTypeLabels = compareFieldTypes(currentModels, scannedModels);
+  const verifySql = options.verifySql ?? (options.verifyLiveSql ? (sql: string) => verifyCustomSqlSource(dataSourceId, sql) : undefined);
 
   for (const [table, fields] of current) {
     if (!scanned.has(table)) {
@@ -183,15 +197,10 @@ export async function checkSourceRefresh(
         removedFields.push({ table, field });
         continue;
       }
-      const prevCat = currentTypes.get(table)?.get(field);
-      const nextCat = scannedTypes.get(table)?.get(field);
-      if (prevCat && nextCat && prevCat !== nextCat) {
-        incompatibleTypeLabels.set(`${table}.${field}`, `type changed from ${prevCat} to ${nextCat}`);
-      }
     }
   }
 
-  if (removedTables.length === 0 && removedFields.length === 0 && incompatibleTypeLabels.size === 0 && !options.verifyLiveSql) {
+  if (removedTables.length === 0 && removedFields.length === 0 && incompatibleTypeLabels.size === 0 && !verifySql && !options.verifyFields) {
     return;
   }
 
@@ -202,10 +211,35 @@ export async function checkSourceRefresh(
     incompatibleTypeLabels
   );
 
-  const sqlAffected: Conflict[] = [];
+  const affected: Conflict[] = [];
   const checkedSql = new Map<string, boolean>();
+  const checkedFields = new Map<string, boolean>();
   for (const asset of assets) {
-    if (!asset.sql) continue;
+    if (!asset.sql) {
+      if (!options.verifyFields) continue;
+      const tables = new Map<string, Set<string>>();
+      for (const ref of asset.refs) {
+        const fields = tables.get(ref.table) ?? new Set<string>();
+        if (ref.field) fields.add(ref.field);
+        tables.set(ref.table, fields);
+      }
+      const inaccessible: string[] = [];
+      for (const [table, fields] of tables) {
+        const columns = [...fields].sort();
+        const key = JSON.stringify([table, columns]);
+        if (!checkedFields.has(key)) {
+          try {
+            await options.verifyFields(table, columns);
+            checkedFields.set(key, true);
+          } catch {
+            checkedFields.set(key, false);
+          }
+        }
+        if (!checkedFields.get(key)) inaccessible.push(table);
+      }
+      if (inaccessible.length) affected.push({ id: asset.id, kind: asset.kind, title: asset.title, missing: inaccessible, reason: 'The proposed connection cannot read saved fields.' });
+      continue;
+    }
     const impacted: string[] = [];
     for (const table of removedTables) {
       if (sqlReferencesIdentifier(asset.sql, table)) {
@@ -224,7 +258,7 @@ export async function checkSourceRefresh(
       }
     }
     if (impacted.length > 0) {
-      sqlAffected.push({
+      affected.push({
         id: asset.id,
         kind: asset.kind,
         title: asset.title,
@@ -234,17 +268,17 @@ export async function checkSourceRefresh(
       continue;
     }
 
-    if (options.verifyLiveSql) {
+    if (verifySql) {
       if (!checkedSql.has(asset.sql)) {
         try {
-          await verifyCustomSqlSource(dataSourceId, asset.sql);
+          await verifySql(asset.sql);
           checkedSql.set(asset.sql, true);
         } catch {
           checkedSql.set(asset.sql, false);
         }
       }
       if (!checkedSql.get(asset.sql)) {
-        sqlAffected.push({
+        affected.push({
           id: asset.id,
           kind: asset.kind,
           title: asset.title,
@@ -254,18 +288,21 @@ export async function checkSourceRefresh(
     }
   }
 
-  if (sqlAffected.length > 0) {
-    throw new SourceCompatibilityError(sqlAffected);
+  if (affected.length > 0) {
+    throw new SourceCompatibilityError(affected);
   }
 }
 
 export async function checkSourceReplacement(tx: Prisma.TransactionClient, dashboardId: string, dataSourceId: string) {
   const assets = await savedAssets(tx, { id: dashboardId });
-  const candidate = catalog(await tx.schemaModel.findMany({
-    where: { dataSourceId },
-    select: { name: true, isVisible: true, fields: { select: { name: true, isVisible: true } } }
-  }));
-  checkReferences(assets, ref => !hasField(candidate, ref));
+  const dashboard = await tx.dashboard.findUnique({ where: { id: dashboardId }, select: { dataSourceId: true } });
+  const select = { name: true, isVisible: true, fields: { select: { name: true, type: true, isVisible: true } } } as const;
+  const [original, replacement] = await Promise.all([
+    dashboard?.dataSourceId ? tx.schemaModel.findMany({ where: { dataSourceId: dashboard.dataSourceId }, select }) : [],
+    tx.schemaModel.findMany({ where: { dataSourceId }, select })
+  ]);
+  const candidate = catalog(replacement);
+  checkReferences(assets, ref => !hasField(candidate, ref), compareFieldTypes(original, replacement));
 
   const checked = new Map<string, boolean>();
   const affected: Conflict[] = [];

@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import type { RowDataPacket } from 'mysql2/promise';
 import { decrypt } from '../lib/crypto.js';
 import { createReadOnlyCustomerConnection } from '../lib/customerMysql.js';
-import { checkSourceRefresh } from './sourceCompatibility.js';
+import { checkSourceRefresh, type SourceRefreshOptions } from './sourceCompatibility.js';
 
 export type SemanticRole = 'id' | 'date' | 'metric' | 'dimension' | 'text';
 export type DisplayFormat = 'default' | 'number' | 'currency' | 'percent' | 'date';
@@ -65,7 +65,9 @@ const SENSITIVE_FIELD_PATTERNS = [
   /(?:^|_)e?mail(?:_?address)?(?:_|$)/i,
   /(?:^|_)(?:street|home|mailing|billing)_?address(?:_|$)/i,
   /(?:^|_)address(?:_?line\d*)?(?:_|$)/i,
+  /(?:^|_)(?:first|last|full|middle|given|family)_?name(?:_|$)/i,
   /(?:^|_)(?:base_?)?salary(?:_|$)/i,
+  /(?:^|_)(?:gross|net|take_?home)_?pay(?:_|$)/i,
   /(?:^|_)wage(?:s)?(?:_|$)/i,
   /compensation/i,
   /bank_?account/i,
@@ -480,7 +482,7 @@ export function parsePrismaSchemaText(schemaText: unknown): ParsedModel[] {
 export async function syncDataSourceSchema(
   dataSourceId: string,
   parsedModels: ParsedModel[],
-  options: { verifyLiveSql?: boolean } = {}
+  options: SourceRefreshOptions = {}
 ) {
   return prisma.$transaction(
     tx => writeDataSourceSchema(tx, dataSourceId, parsedModels, options),
@@ -492,7 +494,7 @@ export async function writeDataSourceSchema(
   tx: Prisma.TransactionClient,
   dataSourceId: string,
   parsedModels: ParsedModel[],
-  options: { verifyLiveSql?: boolean } = {}
+  options: SourceRefreshOptions = {}
 ) {
   const existingModels = await tx.schemaModel.findMany({
     where: { dataSourceId },

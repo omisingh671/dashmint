@@ -65,7 +65,7 @@ test('auto-generate snapshots existing pages and restore recovers customized lay
   const actorId = superUser?.id || 'test-actor';
 
   // Seed a customized page & widget
-  await prisma.dashboardPage.create({
+  const originalPage = await prisma.dashboardPage.create({
     data: {
       dashboardId,
       name: 'Custom Executive View',
@@ -80,7 +80,8 @@ test('auto-generate snapshots existing pages and restore recovers customized lay
           visualConfigJson: '{"format":"currency"}'
         }
       }
-    }
+    },
+    include: { widgets: true }
   });
 
   // Regenerate with replaceExisting: true -> should save a revision of Custom Executive View
@@ -113,5 +114,9 @@ test('auto-generate snapshots existing pages and restore recovers customized lay
   });
   assert.equal(pagesAfterRestore.length, 1);
   assert.equal(pagesAfterRestore[0].name, 'Custom Executive View');
+  assert.equal(pagesAfterRestore[0].id, originalPage.id);
   assert.equal(pagesAfterRestore[0].widgets[0].title, 'Handcrafted Revenue KPI');
+  assert.equal(pagesAfterRestore[0].widgets[0].id, originalPage.widgets[0].id);
+  assert.equal(pagesAfterRestore[0].widgets[0].layoutJson, originalPage.widgets[0].layoutJson);
+  assert.equal(pagesAfterRestore[0].widgets[0].queryConfigJson, originalPage.widgets[0].queryConfigJson);
 });

@@ -43,7 +43,7 @@ export default function PaginationBar({
   return (
     <nav
       aria-label="Table pagination"
-      className={`border-t border-card-border bg-slate-50 flex flex-wrap items-center justify-between gap-3 select-none ${
+      className={`border-t border-card-border bg-surface-subtle flex flex-wrap items-center justify-between gap-3 select-none ${
         compact ? 'px-5 py-3 text-xs' : 'px-4 sm:px-6 py-4 text-xs'
       }`}
     >
@@ -56,7 +56,7 @@ export default function PaginationBar({
               disabled={loading}
               value={pageSize}
               onChange={(e) => onPageSizeChange(Number(e.target.value))}
-              className="rounded-lg border border-card-border bg-white px-2 py-1 font-bold text-text-main focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60 cursor-pointer tabular-nums"
+              className="rounded-lg border border-card-border bg-card-bg px-2 py-1 font-bold text-text-main focus:border-accent focus:ring-2 focus:ring-focus/20 focus:outline-none disabled:opacity-60 cursor-pointer tabular-nums"
             >
               {pageSizeOptions.map((size) => (
                 <option key={size} value={size}>
@@ -100,7 +100,7 @@ export default function PaginationBar({
                   e.currentTarget.blur();
                 }
               }}
-              className="w-12 text-center font-bold text-text-main bg-white px-1.5 py-1 rounded-lg border border-card-border focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60 tabular-nums"
+              className="w-12 text-center font-bold text-text-main bg-card-bg px-1.5 py-1 rounded-lg border border-card-border focus:border-accent focus:ring-2 focus:ring-focus/20 focus:outline-none disabled:opacity-60 tabular-nums"
             />
             <span>
               of <span className="font-bold text-text-main">{safeTotalPages}</span>
@@ -112,7 +112,7 @@ export default function PaginationBar({
               <button
                 type="submit"
                 onMouseDown={(e) => e.preventDefault()}
-                className="ml-1 px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold cursor-pointer"
+                className="ml-1 px-2 py-1 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11px] font-bold cursor-pointer"
               >
                 Go
               </button>
@@ -129,7 +129,7 @@ export default function PaginationBar({
             disabled={page <= 1 || loading}
             aria-label="First page"
             title="First page"
-            className="rounded-xl bg-white border border-card-border p-2 sm:p-2.5 text-text-muted hover:text-text-main hover:border-slate-300 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-all shadow-xs"
+            className="rounded-xl bg-card-bg border border-card-border p-2 sm:p-2.5 text-text-muted hover:text-text-main hover:border-line-strong disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-all shadow-xs"
           >
             <ChevronsLeft className="h-3.5 w-3.5" />
           </button>
@@ -138,7 +138,7 @@ export default function PaginationBar({
           type="button"
           onClick={() => onPageChange(Math.max(1, page - 1))}
           disabled={page <= 1 || loading}
-          className={`bg-white border border-card-border font-bold text-text-muted hover:text-text-main hover:border-slate-300 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-all active:scale-95 shadow-xs ${
+          className={`bg-card-bg border border-card-border font-bold text-text-muted hover:text-text-main hover:border-line-strong disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-all active:scale-95 shadow-xs ${
             compact ? 'rounded-lg px-3 py-1.5' : 'rounded-xl px-3.5 sm:px-4 py-2 sm:py-2.5'
           }`}
         >
@@ -148,7 +148,7 @@ export default function PaginationBar({
           type="button"
           onClick={() => onPageChange(Math.min(safeTotalPages, page + 1))}
           disabled={page >= safeTotalPages || loading}
-          className={`bg-white border border-card-border font-bold text-text-muted hover:text-text-main hover:border-slate-300 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-all active:scale-95 shadow-xs ${
+          className={`bg-card-bg border border-card-border font-bold text-text-muted hover:text-text-main hover:border-line-strong disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-all active:scale-95 shadow-xs ${
             compact ? 'rounded-lg px-3 py-1.5' : 'rounded-xl px-3.5 sm:px-4 py-2 sm:py-2.5'
           }`}
         >
@@ -161,7 +161,7 @@ export default function PaginationBar({
             disabled={page >= safeTotalPages || loading}
             aria-label="Last page"
             title="Last page"
-            className="rounded-xl bg-white border border-card-border p-2 sm:p-2.5 text-text-muted hover:text-text-main hover:border-slate-300 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-all shadow-xs"
+            className="rounded-xl bg-card-bg border border-card-border p-2 sm:p-2.5 text-text-muted hover:text-text-main hover:border-line-strong disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-all shadow-xs"
           >
             <ChevronsRight className="h-3.5 w-3.5" />
           </button>

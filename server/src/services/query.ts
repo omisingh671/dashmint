@@ -58,8 +58,8 @@ class ConnectionPoolManager {
   async closePool(dataSourceId: string) {
     const pool = this.pools.get(dataSourceId);
     if (pool) {
-      await pool.promise.end();
       this.pools.delete(dataSourceId);
+      await pool.promise.end();
     }
   }
 

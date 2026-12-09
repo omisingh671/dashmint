@@ -109,10 +109,10 @@ function DynamicTableContent({ dashboardId, tableName }: { dashboardId: string; 
   if (isError) {
     return (
       <div className="p-8 flex-1 flex flex-col justify-center items-center">
-        <div className="max-w-md bg-red-50 border border-red-200 p-6 rounded-2xl text-center space-y-4">
-          <AlertCircle className="h-10 w-10 text-red-600 mx-auto" />
-          <h2 className="text-lg font-bold text-red-800">Database Query Failure</h2>
-          <p role="alert" className="text-red-700 text-sm leading-relaxed">
+        <div className="max-w-md bg-danger-soft border border-danger-line p-6 rounded-2xl text-center space-y-4">
+          <AlertCircle className="h-10 w-10 text-danger mx-auto" />
+          <h2 className="text-lg font-bold text-danger-ink">Database Query Failure</h2>
+          <p role="alert" className="text-danger-ink text-sm leading-relaxed">
             {getApiErrorMessage(
               error,
               'Could not query data from the database. Verify connection parameters or column configurations.'
@@ -121,7 +121,7 @@ function DynamicTableContent({ dashboardId, tableName }: { dashboardId: string; 
           <button
             type="button"
             onClick={() => refetch()}
-            className="rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-card-border px-4 py-2 text-xs font-semibold cursor-pointer shadow-sm"
+            className="rounded-lg bg-card-bg hover:bg-surface-subtle text-text-main border border-card-border px-4 py-2 text-xs font-semibold cursor-pointer shadow-sm"
           >
             Retry Query
           </button>
@@ -137,17 +137,17 @@ function DynamicTableContent({ dashboardId, tableName }: { dashboardId: string; 
 
   return (
     <div className="p-6 lg:p-10 space-y-6 flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full relative">
-      <div className="absolute top-[10%] right-[10%] w-75 h-75 rounded-full bg-indigo-500/5 blur-[90px] pointer-events-none" />
+      <div className="absolute top-[10%] right-[10%] w-75 h-75 rounded-full bg-accent/5 blur-[90px] pointer-events-none" />
 
       <div className="select-none relative z-10">
         <h1 className="text-2xl font-black text-text-main tracking-tight">{friendlyTableName}</h1>
         <p className="text-xs text-text-muted font-mono mt-1 flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-indigo-600" />
+          <span className="h-1.5 w-1.5 rounded-full bg-accent" />
           Physical Name: {tableName}
         </p>
       </div>
 
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white border border-card-border rounded-2xl p-3.5 sm:p-4 relative z-10 shadow-sm">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-card-bg border border-card-border rounded-2xl p-3.5 sm:p-4 relative z-10 shadow-sm">
         <div className="relative w-full sm:max-w-md">
           <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none">
             <Search className="h-4 w-4 text-text-muted" />
@@ -157,7 +157,7 @@ function DynamicTableContent({ dashboardId, tableName }: { dashboardId: string; 
             aria-label={`Search ${friendlyTableName}`}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="block w-full rounded-xl border border-card-border bg-white pl-10 pr-9 py-2 text-sm text-text-main placeholder-slate-400"
+            className="block w-full rounded-xl border border-card-border bg-card-bg pl-10 pr-9 py-2 text-sm text-text-main placeholder-slate-400"
             placeholder="Quick search on string fields..."
           />
           {search && (
@@ -188,9 +188,9 @@ function DynamicTableContent({ dashboardId, tableName }: { dashboardId: string; 
             onClick={() => refetch()}
             aria-label="Refresh table rows"
             title="Re-fetch latest rows from database"
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-bold text-text-main border border-card-border shadow-xs transition-all active:scale-95 cursor-pointer disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-card-bg hover:bg-surface-subtle px-3.5 py-2 text-xs font-bold text-text-main border border-card-border shadow-xs transition-all active:scale-95 cursor-pointer disabled:opacity-60"
           >
-            <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 text-indigo-600 ${isFetching ? 'animate-spin' : ''}`} />
+            <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 text-accent ${isFetching ? 'animate-spin' : ''}`} />
             {isFetching ? 'Refreshing...' : 'Refresh'}
           </button>
 
@@ -199,7 +199,7 @@ function DynamicTableContent({ dashboardId, tableName }: { dashboardId: string; 
               type="button"
               onClick={handleExportCSV}
               disabled={rows.length === 0}
-              className="flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-indigo-600/10 border border-indigo-400/10 disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer"
+              className="flex items-center justify-center gap-2 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 px-4 py-2 text-xs font-bold text-on-accent shadow-lg shadow-accent/10 border border-accent-line/10 disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer"
             >
               <Download className="h-4 w-4" />
               Export CSV
@@ -208,14 +208,14 @@ function DynamicTableContent({ dashboardId, tableName }: { dashboardId: string; 
         </div>
       </div>
 
-      <div className="bg-white border border-card-border rounded-2xl flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full shadow-md overflow-hidden relative z-10">
+      <div className="bg-card-bg border border-card-border rounded-2xl flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full shadow-md overflow-hidden relative z-10">
         {loading && (
           <div
             role="status"
             aria-label="Loading table rows"
-            className="absolute inset-x-0 top-0 bottom-16 pointer-events-none bg-white/50 backdrop-blur-[2px] flex items-center justify-center z-20"
+            className="absolute inset-x-0 top-0 bottom-16 pointer-events-none bg-card-bg/50 backdrop-blur-[2px] flex items-center justify-center z-20"
           >
-            <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
+            <div className="h-8 w-8 animate-spin rounded-full border-4 border-accent border-t-transparent" />
           </div>
         )}
 
@@ -223,10 +223,10 @@ function DynamicTableContent({ dashboardId, tableName }: { dashboardId: string; 
           tabIndex={0}
           aria-label={`${friendlyTableName} records table`}
           aria-busy={loading}
-          className="flex-1 overflow-x-auto min-h-0 w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          className="flex-1 overflow-x-auto min-h-0 w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           <table className="min-w-full divide-y divide-card-border">
-            <thead className="bg-slate-50 select-none border-b border-card-border">
+            <thead className="bg-surface-subtle select-none border-b border-card-border">
               <tr>
                 {columns.length > 0 && (
                   <th
@@ -253,9 +253,9 @@ function DynamicTableContent({ dashboardId, tableName }: { dashboardId: string; 
                       <span>{formatDisplayName(col.displayName)}</span>
                       {sortBy === col.name ? (
                         sortOrder === 'ASC' ? (
-                          <ChevronUp aria-hidden="true" className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                          <ChevronUp aria-hidden="true" className="h-3.5 w-3.5 text-accent shrink-0" />
                         ) : (
-                          <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                          <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 text-accent shrink-0" />
                         )
                       ) : (
                         <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
@@ -265,10 +265,10 @@ function DynamicTableContent({ dashboardId, tableName }: { dashboardId: string; 
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-card-border bg-white">
+            <tbody className="divide-y divide-card-border bg-card-bg">
               {rows.length > 0 ? (
                 rows.map((row, rIdx) => (
-                  <tr key={rIdx} className="hover:bg-slate-50 transition-colors">
+                  <tr key={rIdx} className="hover:bg-surface-subtle transition-colors">
                     <td className="px-6 py-4 text-sm text-text-muted font-semibold whitespace-nowrap tabular-nums">
                       {(page - 1) * limit + rIdx + 1}
                     </td>

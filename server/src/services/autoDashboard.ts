@@ -694,6 +694,7 @@ function buildWidgetsForFactPage(
 }
 
 interface DashboardSnapshotWidget {
+  id?: string;
   title: string;
   subtitle: string | null;
   type: string;
@@ -703,6 +704,7 @@ interface DashboardSnapshotWidget {
 }
 
 interface DashboardSnapshotPage {
+  id?: string;
   name: string;
   sortOrder: number;
   slicersJson: string;
@@ -727,10 +729,12 @@ async function snapshotDashboardPages(
 
   const snapshot: { pages: DashboardSnapshotPage[] } = {
     pages: existingPages.map((p) => ({
+      id: p.id,
       name: p.name,
       sortOrder: p.sortOrder,
       slicersJson: p.slicersJson,
       widgets: p.widgets.map((w) => ({
+        id: w.id,
         title: w.title,
         subtitle: w.subtitle,
         type: w.type,
@@ -977,11 +981,13 @@ export async function restoreDashboardRevision(dashboardId: string, revisionId: 
       const created = await tx.dashboardPage.create({
         data: {
           dashboardId,
+          id: p.id,
           name: p.name,
           sortOrder: p.sortOrder ?? idx,
           slicersJson: p.slicersJson || '[]',
           widgets: {
             create: (p.widgets || []).map((w) => ({
+              id: w.id,
               title: w.title,
               subtitle: w.subtitle ?? null,
               type: w.type,

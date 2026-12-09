@@ -55,7 +55,7 @@ function DataModelContent() {
       <div
         role="navigation"
         aria-label="Data model sections"
-        className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl border border-card-border bg-white p-1.5 shadow-xs"
+        className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl border border-card-border bg-card-bg p-1.5 shadow-xs"
       >
         {subSections.map((sec) => {
           const isCurrent = activeSection === sec.id;
@@ -67,8 +67,8 @@ function DataModelContent() {
               aria-current={isCurrent ? 'page' : undefined}
               className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
                 isCurrent
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-text-muted hover:bg-slate-50 hover:text-text-main'
+                  ? 'bg-accent text-on-accent shadow-xs'
+                  : 'text-text-muted hover:bg-surface-subtle hover:text-text-main'
               }`}
             >
               {sec.icon}
@@ -95,7 +95,7 @@ export default function DashboardDataModelPage() {
   return (
     <Suspense
       fallback={
-        <div className="bg-white border border-card-border rounded-2xl p-8 text-sm text-text-muted">
+        <div className="bg-card-bg border border-card-border rounded-2xl p-8 text-sm text-text-muted">
           Loading Data Model…
         </div>
       }

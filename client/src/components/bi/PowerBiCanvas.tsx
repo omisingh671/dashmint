@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import {
@@ -33,8 +33,9 @@ import {
   safeParseJson
 } from '@/lib/biTypes';
 import { SchemaModelMeta, TableRelationMeta, getApiErrorMessage } from '@/lib/types';
-import { buildDashboardUrlQuery, parseDashboardUrlParams } from '@/lib/biUrlState';
+import { buildDashboardHistoryState, buildDashboardUrlQuery, parseDashboardUrlParams, readDashboardHistoryFilters } from '@/lib/biUrlState';
 import { useBiFilterStore } from '@/store/biFilterStore';
+import { AdminViewerContext } from '@/app/admin/AdminViewerContext';
 import KpiCardWidget from './KpiCardWidget';
 import ChartWidget from './ChartWidget';
 import TableWidget from './TableWidget';
@@ -87,6 +88,9 @@ interface DashboardRevisionSummary {
   widgetCount: number;
 }
 
+type ViewerFilters = Pick<ReturnType<typeof useBiFilterStore.getState>,
+  'dateRange' | 'dropdownSelections' | 'crossFilter' | 'timeGrainOverrides'>;
+
 export default function PowerBiCanvas({
   dashboardId,
   dashboardName,
@@ -103,6 +107,8 @@ export default function PowerBiCanvas({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
+  const viewerId = useContext(AdminViewerContext);
+  const viewerScope = viewerId ? `${viewerId}:${dashboardId}` : null;
   const [editMode, setEditMode] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -149,34 +155,61 @@ export default function PowerBiCanvas({
 
   const activeDashboardId = useBiFilterStore((s) => s.activeDashboardId);
   const hydrateForDashboard = useBiFilterStore((s) => s.hydrateForDashboard);
-  const clearCrossFilter = useBiFilterStore((s) => s.clearCrossFilter);
   const dateRange = useBiFilterStore((s) => s.dateRange);
   const dropdownSelections = useBiFilterStore((s) => s.dropdownSelections);
   const crossFilter = useBiFilterStore((s) => s.crossFilter);
   const timeGrainOverrides = useBiFilterStore((s) => s.timeGrainOverrides);
 
-  const lastSyncedQueryRef = useRef<string | null>(null);
-  const lastSyncedDashRef = useRef<string | null>(null);
+  const pageRailRef = useRef<HTMLDivElement>(null);
   const pageTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useEffect(() => {
     if (!activePage?.id) return;
-    const el = pageTabRefs.current[activePage.id];
-    el?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+    const rail = pageRailRef.current;
+    const tab = pageTabRefs.current[activePage.id];
+    if (!rail || !tab) return;
+
+    const revealActivePage = () => {
+      const left = rail.getBoundingClientRect().left + rail.clientLeft;
+      const right = left + rail.clientWidth;
+      const tabBounds = tab.getBoundingClientRect();
+      if (tabBounds.left < left) rail.scrollLeft += tabBounds.left - left;
+      else if (tabBounds.right > right) rail.scrollLeft += Math.ceil(tabBounds.right - right);
+    };
+
+    revealActivePage();
+    const observer = new ResizeObserver(revealActivePage);
+    observer.observe(rail);
+    observer.observe(tab);
+    return () => observer.disconnect();
   }, [activePage?.id]);
 
-  useEffect(() => {
-    const queryStr = searchParams.toString();
-    if (
-      lastSyncedDashRef.current === dashboardId &&
-      lastSyncedQueryRef.current === queryStr &&
-      activeDashboardId === dashboardId
-    ) {
-      return;
+  const pushViewerEntry = useCallback((page: DashboardPageModel, filters: ViewerFilters) => {
+    if (!viewerScope) return;
+    const hasPrivateFilters = filters.crossFilter || Object.values(filters.dropdownSelections).some(values => values.length > 0);
+    const key = hasPrivateFilters
+      ? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+      : undefined;
+    const pageSlicers = safeParseJson<SlicerConfig[]>(page.slicersJson, []);
+    const nextQuery = buildDashboardUrlQuery({
+      pageId: page.id,
+      defaultPageId: pages[0]?.id || '',
+      defaultPreset: pageSlicers.find(s => s.type === 'dateRange')?.defaultPreset || 'all',
+      dateRange: filters.dateRange,
+      privateFilterKey: key,
+      timeGrainOverrides: filters.timeGrainOverrides
+    });
+    const state = key ? buildDashboardHistoryState(viewerScope, key, {
+      dropdownSelections: filters.dropdownSelections, crossFilter: filters.crossFilter
+    }) : null;
+    const href = nextQuery ? `${pathname}?${nextQuery}` : pathname;
+    if (href !== `${window.location.pathname}${window.location.search}`) {
+      window.history.pushState(state, '', href);
     }
-    lastSyncedDashRef.current = dashboardId;
-    lastSyncedQueryRef.current = queryStr;
+  }, [pages, pathname, viewerScope]);
 
+  useEffect(() => {
+    if (!viewerScope) return;
     const hydratedDateRange = urlState.datePreset
       ? {
           preset: urlState.datePreset,
@@ -186,47 +219,32 @@ export default function PowerBiCanvas({
         }
       : undefined;
 
+    const privateFilters = readDashboardHistoryFilters(window.history.state, viewerScope, urlState.privateFilterKey);
     hydrateForDashboard(
-      dashboardId,
+      viewerScope,
       {
         dateRange: hydratedDateRange,
-        dropdownSelections: urlState.dropdownSelections,
-        crossFilter: urlState.crossFilter,
+        ...privateFilters,
         timeGrainOverrides: urlState.timeGrainOverrides
       },
       defaultDatePreset
     );
-  }, [dashboardId, searchParams, urlState, defaultDatePreset, hydrateForDashboard, activeDashboardId]);
-
-  useEffect(() => {
-    if (activeDashboardId !== dashboardId || !activePage) return;
-    const nextQuery = buildDashboardUrlQuery({
-      pageId: activePage.id,
-      defaultPageId: pages[0]?.id || '',
-      defaultPreset: defaultDatePreset,
-      dateRange,
-      dropdownSelections,
-      crossFilter,
-      timeGrainOverrides
+    if (searchParams.has('dd') || searchParams.has('cf')) {
+      const cleaned = new URLSearchParams(searchParams.toString());
+      cleaned.delete('dd');
+      cleaned.delete('cf');
+      window.history.replaceState(privateFilters ? { dashmintFilters: window.history.state.dashmintFilters } : null, '', cleaned.size ? `${pathname}?${cleaned}` : pathname);
+    }
+    return useBiFilterStore.subscribe((state, previous) => {
+      if (window.location.pathname !== pathname || state.activeDashboardId !== viewerScope ||
+          previous.activeDashboardId !== viewerScope) return;
+      if (state.dateRange === previous.dateRange && state.dropdownSelections === previous.dropdownSelections &&
+          state.crossFilter === previous.crossFilter && state.timeGrainOverrides === previous.timeGrainOverrides) return;
+      const currentPageId = new URLSearchParams(window.location.search).get('page');
+      const currentPage = pages.find(page => page.id === currentPageId) ?? pages[0];
+      if (currentPage) pushViewerEntry(currentPage, state);
     });
-    if (nextQuery === searchParams.toString()) return;
-    lastSyncedQueryRef.current = nextQuery;
-    const nextUrl = nextQuery ? `${pathname}?${nextQuery}` : pathname;
-    router.push(nextUrl, { scroll: false });
-  }, [
-    activeDashboardId,
-    dashboardId,
-    activePage,
-    pages,
-    defaultDatePreset,
-    dateRange,
-    dropdownSelections,
-    crossFilter,
-    timeGrainOverrides,
-    searchParams,
-    pathname,
-    router
-  ]);
+  }, [viewerScope, urlState, searchParams, defaultDatePreset, hydrateForDashboard, pathname, pages, pushViewerEntry]);
 
   const runtimeSlicers = useMemo<WidgetFilter[]>(() => {
     const list: WidgetFilter[] = [];
@@ -315,7 +333,7 @@ export default function PowerBiCanvas({
       api
         .post<{ results: Record<string, WidgetQueryResult> }>('/widgets/query-batch', batchPayload)
         .then(r => r.data),
-    enabled: !!activePage && widgets.length > 0 && activeDashboardId === dashboardId,
+    enabled: !!viewerScope && !!activePage && widgets.length > 0 && activeDashboardId === viewerScope,
     placeholderData: keepPreviousData
   });
 
@@ -339,22 +357,9 @@ export default function PowerBiCanvas({
       if (!existsOnTarget) {
         setFilterNotice(`Chart filter (${crossFilter.label}) was cleared when switching to ${nextPage.name}.`);
         nextCrossFilter = null;
-        clearCrossFilter();
       }
     }
-    const targetSlicers = safeParseJson<SlicerConfig[]>(nextPage.slicersJson, []);
-    const targetDefaultPreset = targetSlicers.find(s => s.type === 'dateRange')?.defaultPreset || 'all';
-    const nextQuery = buildDashboardUrlQuery({
-      pageId: nextPage.id,
-      defaultPageId: pages[0]?.id || '',
-      defaultPreset: targetDefaultPreset,
-      dateRange,
-      dropdownSelections,
-      crossFilter: nextCrossFilter,
-      timeGrainOverrides
-    });
-    lastSyncedQueryRef.current = nextQuery;
-    router.push(nextQuery ? `${pathname}?${nextQuery}` : pathname, { scroll: false });
+    pushViewerEntry(nextPage, { ...useBiFilterStore.getState(), crossFilter: nextCrossFilter });
   };
 
   const reorderMutation = useMutation({
@@ -469,6 +474,13 @@ export default function PowerBiCanvas({
   };
 
   const resultsMap = batchRes?.results || {};
+  const privateFilterNotice = urlState.privateFilterKey && activeDashboardId === viewerScope &&
+    !crossFilter && !Object.values(dropdownSelections).some(values => values.length)
+    ? 'The private filters for this link are unavailable in this tab.'
+    : null;
+  const missingPageNotice = urlState.pageId && activePage?.id !== urlState.pageId
+    ? 'The linked page is unavailable. Showing the first dashboard page.'
+    : null;
 
   const renderWidget = (w: DashboardWidgetModel, idx: number) => {
     const layout = safeParseJson<WidgetLayoutConfig>(w.layoutJson, {
@@ -485,14 +497,14 @@ export default function PowerBiCanvas({
     return (
       <div key={w.id} className={`${spanClass} relative group`}>
         {editMode && isSuperAdmin && (
-          <div className="mb-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 text-white flex flex-wrap items-center justify-between gap-1.5 text-[11px] shadow-md">
+          <div className="mb-1.5 px-2.5 py-1.5 rounded-xl bg-inverse text-on-inverse flex flex-wrap items-center justify-between gap-1.5 text-[11px] shadow-md">
             <div className="flex flex-wrap items-center gap-1 min-w-0">
               <button
                 type="button"
                 disabled={idx === 0}
                 onClick={() => handleMoveWidget(idx, -1)}
                 title="Move earlier"
-                className="p-1 rounded hover:bg-slate-700 disabled:opacity-30 cursor-pointer"
+                className="p-1 rounded hover:bg-inverse-hover disabled:opacity-30 cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
               </button>
@@ -501,18 +513,18 @@ export default function PowerBiCanvas({
                 disabled={idx === widgets.length - 1}
                 onClick={() => handleMoveWidget(idx, 1)}
                 title="Move later"
-                className="p-1 rounded hover:bg-slate-700 disabled:opacity-30 cursor-pointer"
+                className="p-1 rounded hover:bg-inverse-hover disabled:opacity-30 cursor-pointer"
               >
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
-              <span className="text-slate-500 px-1">|</span>
+              <span className="text-text-muted px-1">|</span>
               {WIDTH_LABELS.map(wl => (
                 <button
                   key={wl.span}
                   type="button"
                   onClick={() => handleChangeSpan(w, wl.span)}
                   className={`px-1.5 py-0.5 rounded font-bold cursor-pointer ${
-                    layout.colSpan === wl.span ? 'bg-indigo-500 text-white' : 'text-slate-300 hover:bg-slate-700'
+                    layout.colSpan === wl.span ? 'bg-accent text-on-accent' : 'text-inverse-muted hover:bg-inverse-hover'
                   }`}
                 >
                   {wl.label}
@@ -527,7 +539,7 @@ export default function PowerBiCanvas({
                   setEditingWidget(w);
                   setDrawerOpen(true);
                 }}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 font-bold cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-accent hover:bg-accent-hover font-bold cursor-pointer"
               >
                 <Pencil className="h-3 w-3" /> Edit
               </button>
@@ -544,7 +556,7 @@ export default function PowerBiCanvas({
                     }
                   })
                 }
-                className="p-1 rounded hover:bg-rose-600 text-rose-300 hover:text-white cursor-pointer"
+                className="p-1 rounded hover:bg-danger text-danger-bright hover:text-on-accent cursor-pointer"
                 title="Delete widget"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -555,7 +567,7 @@ export default function PowerBiCanvas({
 
         <div role="status">
           {result?.unappliedFilters?.length ? (
-            <p className="mb-1.5 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <p className="mb-1.5 rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning-ink">
               Filters not applied to {w.title}: {result.unappliedFilters.join(', ')}
             </p>
           ) : null}
@@ -585,11 +597,11 @@ export default function PowerBiCanvas({
       {/* Top Canvas Header */}
       <div className="px-4 sm:px-6 lg:px-10 pt-5 sm:pt-7 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-indigo-600 mb-1">
+          <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-accent mb-1">
             <BarChart3 className="h-3.5 w-3.5" />
             <span>Interactive BI Dashboard</span>
             {databaseName && (
-              <span className="font-mono text-slate-400 normal-case">· {databaseName}</span>
+              <span className="font-mono text-text-muted normal-case">· {databaseName}</span>
             )}
           </div>
           <h1 className="text-2xl lg:text-3xl font-black text-text-main tracking-tight">{dashboardName}</h1>
@@ -602,8 +614,8 @@ export default function PowerBiCanvas({
               onClick={() => setEditMode(prev => !prev)}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs cursor-pointer border transition-all ${
                 editMode
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-600'
+                  ? 'bg-inverse text-on-inverse border-sidebar-border'
+                  : 'bg-accent hover:bg-accent-hover text-on-accent border-accent'
               }`}
             >
               {editMode ? <Eye className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
@@ -615,9 +627,9 @@ export default function PowerBiCanvas({
             type="button"
             onClick={() => refetch()}
             title="Refresh dashboard data"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-card-border text-xs font-bold text-text-main shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-card-bg hover:bg-surface-subtle border border-card-border text-xs font-bold text-text-main shadow-xs cursor-pointer"
           >
-            <RefreshCw className={`h-3.5 w-3.5 text-indigo-600 ${isFetching ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 text-accent ${isFetching ? 'animate-spin' : ''}`} />
             Refresh
           </button>
         </div>
@@ -626,9 +638,10 @@ export default function PowerBiCanvas({
       {/* Top Page Tabs Bar (Above the Fold) */}
       {pages.length > 0 && (
         <div
+          ref={pageRailRef}
           tabIndex={0}
           aria-label="Dashboard pages"
-          className="mx-4 sm:mx-6 lg:mx-10 mb-5 bg-white border border-card-border rounded-2xl px-3 sm:px-4 py-2 flex items-center gap-2 overflow-x-auto shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          className="mx-4 sm:mx-6 lg:mx-10 mb-5 bg-card-bg border border-card-border rounded-2xl px-3 sm:px-4 py-2 flex items-center gap-2 overflow-x-auto shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           <span className="text-[10px] font-extrabold uppercase tracking-widest text-text-muted pr-1.5 shrink-0">
             Pages
@@ -646,8 +659,8 @@ export default function PowerBiCanvas({
                   onClick={() => handleSelectPage(p)}
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
                     active
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                      : 'bg-slate-50 text-text-muted border-card-border hover:text-text-main hover:bg-slate-100'
+                      ? 'bg-accent text-on-accent border-accent shadow-xs'
+                      : 'bg-surface-subtle text-text-muted border-card-border hover:text-text-main hover:bg-surface-hover'
                   }`}
                 >
                   {p.name}
@@ -666,7 +679,7 @@ export default function PowerBiCanvas({
                         }
                       })
                     }
-                    className="ml-1 p-1 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                    className="ml-1 p-1 text-danger hover:bg-danger-soft rounded-lg cursor-pointer"
                     title="Delete page"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -681,7 +694,7 @@ export default function PowerBiCanvas({
               type="button"
               onClick={() => createPageMutation.mutate(`Page ${pages.length + 1}`)}
               disabled={createPageMutation.isPending}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-text-main cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-surface-hover hover:bg-surface-hover text-xs font-bold text-text-main cursor-pointer shrink-0"
             >
               <Plus className="h-3.5 w-3.5" /> Add Page
             </button>
@@ -691,8 +704,8 @@ export default function PowerBiCanvas({
 
       {/* Super Admin Edit Toolbar */}
       {editMode && isSuperAdmin && activePage && (
-        <div className="mx-4 sm:mx-6 lg:mx-10 mb-4 px-4 py-3 rounded-2xl bg-indigo-50/80 border border-indigo-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs font-bold text-indigo-950">
+        <div className="mx-4 sm:mx-6 lg:mx-10 mb-4 px-4 py-3 rounded-2xl bg-accent-soft/80 border border-accent-line flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs font-bold text-accent-ink">
             Edit Mode Active — Resize cards, reorder, tweak metrics in plain English, or adjust filters.
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -702,14 +715,14 @@ export default function PowerBiCanvas({
                 setEditingWidget(null);
                 setDrawerOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-accent hover:bg-accent-hover text-on-accent text-xs font-bold cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" /> Add Widget
             </button>
             <button
               type="button"
               onClick={() => setPageModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-indigo-200 text-indigo-800 text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-card-bg hover:bg-surface-subtle border border-accent-line text-accent-ink text-xs font-bold cursor-pointer"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" /> Page & Filters
             </button>
@@ -729,7 +742,7 @@ export default function PowerBiCanvas({
                   }
                 })
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-card-bg hover:bg-success-soft border border-success-line text-success-ink text-xs font-bold cursor-pointer disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
               {regenerateMutation.isPending ? 'Generating...' : 'Re-Generate'}
@@ -751,7 +764,7 @@ export default function PowerBiCanvas({
                     }
                   })
                 }
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white hover:bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-card-bg hover:bg-warning-soft border border-warning-line text-warning-ink text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 {restoreRevisionMutation.isPending ? 'Restoring...' : 'Restore Previous'}
@@ -765,9 +778,9 @@ export default function PowerBiCanvas({
       {(generationNotice || generationError) && (
         <div className="mx-4 sm:mx-6 lg:mx-10 mb-4 space-y-2">
           {generationNotice && (
-            <div role="status" className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-2xl px-4 py-3 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+            <div role="status" className="bg-success-soft border border-success-line text-success-ink rounded-2xl px-4 py-3 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+                <Check className="h-4 w-4 text-success shrink-0" />
                 <span>{generationNotice}</span>
               </div>
               <div className="flex items-center gap-2">
@@ -776,7 +789,7 @@ export default function PowerBiCanvas({
                     type="button"
                     disabled={restoreRevisionMutation.isPending}
                     onClick={() => restoreRevisionMutation.mutate(lastBackupRevisionId)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-emerald-300 font-bold text-emerald-900 hover:bg-emerald-100 cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-card-bg border border-success-line font-bold text-success-ink hover:bg-success-subtle cursor-pointer disabled:opacity-50"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     {restoreRevisionMutation.isPending ? 'Restoring...' : 'Restore Previous Layout'}
@@ -786,7 +799,7 @@ export default function PowerBiCanvas({
                   type="button"
                   onClick={() => setGenerationNotice('')}
                   aria-label="Dismiss notice"
-                  className="p-1 text-emerald-700 hover:text-emerald-950 cursor-pointer"
+                  className="p-1 text-success-ink hover:text-success-ink cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -794,9 +807,9 @@ export default function PowerBiCanvas({
             </div>
           )}
           {generationError && (
-            <div role="alert" className="bg-red-50 border border-red-200 text-red-900 rounded-2xl px-4 py-3 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+            <div role="alert" className="bg-danger-soft border border-danger-line text-danger-ink rounded-2xl px-4 py-3 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+                <AlertCircle className="h-4 w-4 text-danger shrink-0" />
                 <span>{generationError}</span>
               </div>
               <div className="flex items-center gap-2">
@@ -805,7 +818,7 @@ export default function PowerBiCanvas({
                     type="button"
                     disabled={regenerateMutation.isPending}
                     onClick={() => regenerateMutation.mutate()}
-                    className="px-3 py-1 rounded-lg bg-white border border-red-300 font-bold text-red-900 hover:bg-red-100 cursor-pointer disabled:opacity-50"
+                    className="px-3 py-1 rounded-lg bg-card-bg border border-danger-line font-bold text-danger-ink hover:bg-danger-subtle cursor-pointer disabled:opacity-50"
                   >
                     Retry
                   </button>
@@ -814,7 +827,7 @@ export default function PowerBiCanvas({
                   type="button"
                   onClick={() => setGenerationError('')}
                   aria-label="Dismiss error"
-                  className="p-1 text-red-700 hover:text-red-950 cursor-pointer"
+                  className="p-1 text-danger-ink hover:text-danger-ink cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -843,8 +856,8 @@ export default function PowerBiCanvas({
           pageId={activePage.id}
           slicers={slicers}
           hasPageCrossFilter={runtimeCrossFilters.length > 0}
-          filterNotice={filterNotice}
-          onDismissNotice={() => setFilterNotice(null)}
+          filterNotice={missingPageNotice || filterNotice || privateFilterNotice}
+          onDismissNotice={!missingPageNotice && filterNotice ? () => setFilterNotice(null) : undefined}
           onResetNotice={(msg) => setFilterNotice(msg)}
         />}
 
@@ -853,8 +866,8 @@ export default function PowerBiCanvas({
             {widgets.map((w, idx) => renderWidget(w, idx))}
           </div>
         ) : (
-          <div className="bg-white border border-dashed border-card-border rounded-3xl p-14 text-center space-y-3">
-            <Layers className="h-8 w-8 text-indigo-400 mx-auto" />
+          <div className="bg-card-bg border border-dashed border-card-border rounded-3xl p-14 text-center space-y-3">
+            <Layers className="h-8 w-8 text-accent mx-auto" />
             <p className="text-sm font-bold text-text-main">This page has no widgets yet</p>
             {isSuperAdmin && (
               <button
@@ -864,7 +877,7 @@ export default function PowerBiCanvas({
                   setEditingWidget(null);
                   setDrawerOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-on-accent text-xs font-bold cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" /> Add First Widget
               </button>

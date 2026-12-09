@@ -370,6 +370,29 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
     await admin('GET', `/api/reports/${report.id}/export`, { status: 403 });
   });
 
+  await t.test('credential updates preserve saved reports when the proposed reader has narrower access', async () => {
+    const narrowerAccount = mysql.escape(`review_${suffix}`) + "@'127.0.0.1'";
+    await db.query(`CREATE USER ${narrowerAccount} IDENTIFIED BY ?`, [fixturePassword]);
+    try {
+      await db.query(`GRANT SELECT ON sample_ecommerce_db.categories TO ${narrowerAccount}`);
+      const original = await superAdmin('GET', `/api/data-sources/${source.id}`);
+      const update = await superAdmin('PUT', `/api/data-sources/${source.id}`, {
+        status: 409, body: { username: `review_${suffix}`, password: fixturePassword }
+      });
+      assert.ok(update.data.affected.some(asset => asset.id === report.id));
+      const after = await superAdmin('GET', `/api/data-sources/${source.id}`);
+      assert.equal(after.data.username, original.data.username);
+      assert.deepEqual(after.data.models.map(model => model.name), original.data.models.map(model => model.name));
+      const reportQuery = await superAdmin('GET', `/api/reports/${report.id}/query?limit=1&sortBy=${events}.id`);
+      assert.equal(reportQuery.data.data[0][`${events}.label`], 'Shipment 1');
+      await superAdmin('PUT', `/api/data-sources/${source.id}`, { body: { password: fixturePassword } });
+      const compatible = await superAdmin('GET', `/api/reports/${report.id}/query?limit=1&sortBy=${events}.id`);
+      assert.deepEqual(compatible.data.data, reportQuery.data.data);
+    } finally {
+      await db.query(`DROP USER ${narrowerAccount}`);
+    }
+  });
+
   // Leave a report-only recipient in the disposable instance for the browser walkthrough.
   const { data: assignments } = await superAdmin('GET', '/api/assignments');
   const dashboardGrant = assignments.find(row => row.userId === account.id && row.dashboardId === dashboard.id);

@@ -13,7 +13,7 @@ export default function DashboardReportBuilderPage() {
   return (
     <Suspense
       fallback={
-        <div className="bg-white border border-card-border rounded-2xl p-8 text-sm text-text-muted">
+        <div className="bg-card-bg border border-card-border rounded-2xl p-8 text-sm text-text-muted">
           Loading Report Builder…
         </div>
       }

@@ -41,13 +41,13 @@ export default function LoginPage() {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 lg:px-8 bg-bg-main relative overflow-hidden">
       {/* Background Orbs */}
-      <div className="absolute top-[20%] left-[10%] w-87.5 h-87.5 rounded-full bg-indigo-500/5 blur-[100px] pointer-events-none"></div>
-      <div className="absolute bottom-[20%] right-[10%] w-87.5 h-87.5 rounded-full bg-indigo-550/5 blur-[100px] pointer-events-none"></div>
+      <div className="absolute top-[20%] left-[10%] w-87.5 h-87.5 rounded-full bg-accent/5 blur-[100px] pointer-events-none"></div>
+      <div className="absolute bottom-[20%] right-[10%] w-87.5 h-87.5 rounded-full bg-accent/5 blur-[100px] pointer-events-none"></div>
 
       <div className="sm:mx-auto sm:w-full sm:max-w-sm z-10 text-center">
-        <div className="inline-flex h-12 w-12 bg-linear-to-tr from-indigo-600 to-indigo-400 rounded-2xl items-center justify-center font-black text-xl text-white shadow-lg shadow-indigo-600/20 mb-4">D</div>
+        <div className="inline-flex h-12 w-12 bg-linear-to-tr from-accent to-accent rounded-2xl items-center justify-center font-black text-xl text-on-accent shadow-lg shadow-accent/20 mb-4">D</div>
         <h1 className="text-center text-4xl font-black tracking-tight text-text-main sm:text-5xl">
-          Dash<span className="text-indigo-600">Mint</span>
+          Dash<span className="text-accent">Mint</span>
         </h1>
         <p className="mt-2.5 text-center text-sm text-text-muted font-medium">
           The ultimate dashboard generator engine
@@ -56,11 +56,11 @@ export default function LoginPage() {
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md z-10 w-full">
         <div className="bg-card-bg border border-card-border p-8 rounded-2xl shadow-2xl relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-1 bg-linear-to-r from-indigo-550 to-indigo-400"></div>
+          <div className="absolute top-0 left-0 right-0 h-1 bg-linear-to-r from-accent to-accent"></div>
           <h2 className="text-2xl font-bold text-text-main mb-6">Welcome Back</h2>
           
           {error && (
-            <div className="mb-6 bg-red-50 border border-red-200 text-red-800 text-sm p-4 rounded-xl flex items-start gap-2.5">
+            <div className="mb-6 bg-danger-soft border border-danger-line text-danger-ink text-sm p-4 rounded-xl flex items-start gap-2.5">
               <span className="mt-0.5 text-lg">⚠️</span>
               <span className="leading-relaxed">{error}</span>
             </div>
@@ -79,7 +79,7 @@ export default function LoginPage() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="block w-full rounded-xl border border-card-border bg-white py-3 px-4 text-text-main placeholder-slate-400 shadow-sm sm:text-sm"
+                className="block w-full rounded-xl border border-card-border bg-card-bg py-3 px-4 text-text-main placeholder-slate-400 shadow-sm sm:text-sm"
                 placeholder="name@company.com"
               />
             </div>
@@ -98,7 +98,7 @@ export default function LoginPage() {
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="block w-full rounded-xl border border-card-border bg-white py-3 px-4 text-text-main placeholder-slate-400 shadow-sm sm:text-sm"
+                className="block w-full rounded-xl border border-card-border bg-card-bg py-3 px-4 text-text-main placeholder-slate-400 shadow-sm sm:text-sm"
                 placeholder="••••••••"
               />
             </div>
@@ -107,7 +107,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className="flex w-full justify-center rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-98 py-3.5 text-sm font-bold text-white shadow-lg shadow-indigo-600/20 hover:shadow-indigo-600/30 border border-indigo-400/20 disabled:opacity-50 transition-all duration-200 cursor-pointer"
+                className="flex w-full justify-center rounded-xl bg-accent hover:bg-accent-hover active:scale-98 py-3.5 text-sm font-bold text-on-accent shadow-lg shadow-accent/20 hover:shadow-accent/30 border border-accent-line/20 disabled:opacity-50 transition-all duration-200 cursor-pointer"
               >
                 {loading ? 'Signing in...' : 'Sign in to Dashboard'}
               </button>
@@ -116,8 +116,8 @@ export default function LoginPage() {
 
           {process.env.NODE_ENV === 'development' && (
             <div className="mt-8 border-t border-card-border pt-5 text-center">
-              <span className="text-xs text-text-muted font-medium inline-block bg-slate-50 px-3 py-1.5 border border-card-border rounded-lg">
-                🔑 Demo credentials: <span className="text-indigo-600 font-semibold font-mono">super@dashmint.com</span> / <span className="text-indigo-600 font-semibold font-mono">adminpassword</span>
+              <span className="text-xs text-text-muted font-medium inline-block bg-surface-subtle px-3 py-1.5 border border-card-border rounded-lg">
+                🔑 Demo credentials: <span className="text-accent font-semibold font-mono">super@dashmint.com</span> / <span className="text-accent font-semibold font-mono">adminpassword</span>
               </span>
             </div>
           )}

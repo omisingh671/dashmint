@@ -2,15 +2,16 @@ import { DatePreset, TimeGrain } from '@/lib/biTypes';
 import type { CrossFilterState, DateRangeState } from '@/store/biFilterStore';
 
 const VALID_DATE_PRESETS = new Set<DatePreset>(['all', '7d', '30d', '90d', 'ytd', 'custom']);
-const VALID_TIME_GRAINS = new Set<TimeGrain>(['none', 'day', 'week', 'month', 'quarter', 'year']);
+const VALID_TIME_GRAINS = new Set<TimeGrain>(['day', 'week', 'month']);
+const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const HISTORY_KEY = /^[\da-f]{32}$/i;
 
 export interface ParsedDashboardUrlState {
   pageId: string;
   datePreset: DatePreset | null;
   dateFrom: string;
   dateTo: string;
-  dropdownSelections: Record<string, string[]>;
-  crossFilter: CrossFilterState | null;
+  privateFilterKey?: string;
   timeGrainOverrides: Record<string, TimeGrain>;
 }
 
@@ -27,42 +28,9 @@ export function parseDashboardUrlParams(params: Pick<URLSearchParams, 'get'>): P
   const pageId = params.get('page') || '';
   const drParam = params.get('dr');
   const datePreset = drParam && VALID_DATE_PRESETS.has(drParam as DatePreset) ? (drParam as DatePreset) : null;
-  const dateFrom = params.get('from') || '';
-  const dateTo = params.get('to') || '';
-
-  const dropdownSelections: Record<string, string[]> = {};
-  const rawDropdowns = safeJsonParse<unknown>(params.get('dd'));
-  if (rawDropdowns && typeof rawDropdowns === 'object' && !Array.isArray(rawDropdowns)) {
-    for (const [key, val] of Object.entries(rawDropdowns)) {
-      if (Array.isArray(val)) {
-        const clean = val.filter((item): item is string => typeof item === 'string' && item.length > 0);
-        if (clean.length > 0) {
-          dropdownSelections[key] = clean;
-        }
-      }
-    }
-  }
-
-  let crossFilter: CrossFilterState | null = null;
-  const rawCf = safeJsonParse<unknown>(params.get('cf'));
-  if (rawCf && typeof rawCf === 'object' && !Array.isArray(rawCf)) {
-    const cf = rawCf as Record<string, unknown>;
-    if (
-      typeof cf.table === 'string' &&
-      typeof cf.field === 'string' &&
-      typeof cf.value === 'string' &&
-      typeof cf.label === 'string' &&
-      typeof cf.sourceWidgetId === 'string'
-    ) {
-      crossFilter = {
-        table: cf.table,
-        field: cf.field,
-        value: cf.value,
-        label: cf.label,
-        sourceWidgetId: cf.sourceWidgetId
-      };
-    }
-  }
+  const from = params.get('from') || '';
+  const to = params.get('to') || '';
+  const privateFilterKey = params.get('view');
 
   const timeGrainOverrides: Record<string, TimeGrain> = {};
   const rawTg = safeJsonParse<unknown>(params.get('tg'));
@@ -77,12 +45,39 @@ export function parseDashboardUrlParams(params: Pick<URLSearchParams, 'get'>): P
   return {
     pageId,
     datePreset,
-    dateFrom,
-    dateTo,
-    dropdownSelections,
-    crossFilter,
+    dateFrom: validCalendarDay(from) ? from : '',
+    dateTo: validCalendarDay(to) ? to : '',
+    privateFilterKey: privateFilterKey && HISTORY_KEY.test(privateFilterKey) ? privateFilterKey : undefined,
     timeGrainOverrides
   };
+}
+
+function validCalendarDay(value: string) {
+  if (!CALENDAR_DAY.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
+export interface DashboardPrivateFilters {
+  dropdownSelections: Record<string, string[]>;
+  crossFilter: CrossFilterState | null;
+}
+
+interface DashboardHistoryFilters extends DashboardPrivateFilters {
+  scope: string;
+  key: string;
+}
+
+export function buildDashboardHistoryState(scope: string, key: string, filters: DashboardPrivateFilters) {
+  return { dashmintFilters: { scope, key, ...filters } };
+}
+
+export function readDashboardHistoryFilters(state: unknown, scope: string, key?: string): DashboardPrivateFilters | undefined {
+  if (!key || !state || typeof state !== 'object') return;
+  const saved = (state as { dashmintFilters?: DashboardHistoryFilters }).dashmintFilters;
+  if (saved?.scope === scope && saved.key === key) {
+    return { dropdownSelections: saved.dropdownSelections, crossFilter: saved.crossFilter };
+  }
 }
 
 export function buildDashboardUrlQuery(args: {
@@ -90,8 +85,7 @@ export function buildDashboardUrlQuery(args: {
   defaultPageId: string;
   defaultPreset: DatePreset;
   dateRange: DateRangeState;
-  dropdownSelections: Record<string, string[]>;
-  crossFilter: CrossFilterState | null;
+  privateFilterKey?: string;
   timeGrainOverrides: Record<string, TimeGrain>;
 }): string {
   const params = new URLSearchParams();
@@ -100,7 +94,7 @@ export function buildDashboardUrlQuery(args: {
     params.set('page', args.pageId);
   }
 
-  if (args.dateRange.preset !== args.defaultPreset) {
+  if (args.dateRange.preset !== args.defaultPreset || args.dateRange.preset === 'custom') {
     params.set('dr', args.dateRange.preset);
   }
   if (args.dateRange.preset === 'custom') {
@@ -108,17 +102,7 @@ export function buildDashboardUrlQuery(args: {
     if (args.dateRange.to) params.set('to', args.dateRange.to);
   }
 
-  const cleanDropdowns: Record<string, string[]> = {};
-  for (const [k, v] of Object.entries(args.dropdownSelections)) {
-    if (v && v.length > 0) cleanDropdowns[k] = v;
-  }
-  if (Object.keys(cleanDropdowns).length > 0) {
-    params.set('dd', JSON.stringify(cleanDropdowns));
-  }
-
-  if (args.crossFilter) {
-    params.set('cf', JSON.stringify(args.crossFilter));
-  }
+  if (args.privateFilterKey) params.set('view', args.privateFilterKey);
 
   if (Object.keys(args.timeGrainOverrides).length > 0) {
     params.set('tg', JSON.stringify(args.timeGrainOverrides));

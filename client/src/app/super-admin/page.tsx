@@ -127,14 +127,14 @@ export default function SuperAdminMainHub() {
   if (loading) {
     return (
       <div className="space-y-6 animate-pulse">
-        <div className="h-10 w-64 bg-slate-200 rounded" />
+        <div className="h-10 w-64 bg-surface-hover rounded" />
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-4">
-          <div className="h-28 bg-slate-200 rounded-2xl" />
-          <div className="h-28 bg-slate-200 rounded-2xl" />
-          <div className="h-28 bg-slate-200 rounded-2xl" />
-          <div className="h-28 bg-slate-200 rounded-2xl" />
+          <div className="h-28 bg-surface-hover rounded-2xl" />
+          <div className="h-28 bg-surface-hover rounded-2xl" />
+          <div className="h-28 bg-surface-hover rounded-2xl" />
+          <div className="h-28 bg-surface-hover rounded-2xl" />
         </div>
-        <div className="h-64 bg-slate-200 rounded-2xl" />
+        <div className="h-64 bg-surface-hover rounded-2xl" />
       </div>
     );
   }
@@ -144,29 +144,29 @@ export default function SuperAdminMainHub() {
       name: 'Connected DBs',
       value: dataSources?.length || 0,
       icon: Server,
-      color: 'text-emerald-600',
-      bg: 'border-emerald-100'
+      color: 'text-success',
+      bg: 'border-success-line'
     },
     {
       name: 'Working Dashboards',
       value: dashboards?.length || 0,
       icon: Database,
-      color: 'text-indigo-600',
-      bg: 'border-indigo-100'
+      color: 'text-accent',
+      bg: 'border-accent-line'
     },
     {
       name: 'Admin Users',
       value: admins?.length || 0,
       icon: Users,
-      color: 'text-violet-600',
-      bg: 'border-violet-100'
+      color: 'text-accent',
+      bg: 'border-accent-line'
     },
     {
       name: 'Audit Events',
       value: auditLogs?.totalCount || 0,
       icon: Activity,
-      color: 'text-amber-600',
-      bg: 'border-amber-100'
+      color: 'text-warning',
+      bg: 'border-warning-line'
     }
   ];
 
@@ -184,15 +184,15 @@ export default function SuperAdminMainHub() {
           <button
             type="button"
             onClick={() => openQuickDashModal()}
-            className="inline-flex items-center gap-2 rounded-xl bg-white hover:bg-slate-50 border border-card-border px-4 py-2.5 text-xs font-bold text-text-main shadow-sm transition-all cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-xl bg-card-bg hover:bg-surface-subtle border border-card-border px-4 py-2.5 text-xs font-bold text-text-main shadow-sm transition-all cursor-pointer"
           >
-            <Plus className="h-4 w-4 text-indigo-600" />
+            <Plus className="h-4 w-4 text-accent" />
             New Dashboard from DB
           </button>
           <button
             type="button"
             onClick={() => setWizardOpen(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-indigo-600/20 transition-all cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 px-5 py-2.5 text-xs font-bold text-on-accent shadow-lg shadow-accent/20 transition-all cursor-pointer"
           >
             <Server className="h-4 w-4" />
             Connect New Database
@@ -206,13 +206,13 @@ export default function SuperAdminMainHub() {
           return (
             <div
               key={stat.name}
-              className={`p-5 rounded-2xl border bg-white flex items-center justify-between shadow-sm ${stat.bg}`}
+              className={`p-5 rounded-2xl border bg-card-bg flex items-center justify-between shadow-sm ${stat.bg}`}
             >
               <div>
                 <p className="text-[11px] font-bold text-text-muted uppercase tracking-wider">{stat.name}</p>
                 <h3 className="text-3xl font-black text-text-main mt-2 tracking-tight">{stat.value}</h3>
               </div>
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="p-3 rounded-xl bg-surface-subtle border border-card-border">
                 <Icon className={`h-5 w-5 ${stat.color}`} />
               </div>
             </div>
@@ -228,8 +228,8 @@ export default function SuperAdminMainHub() {
         items={dataSources || []}
         getKey={(ds) => ds.id}
         emptyState={
-          <div className="bg-white border border-dashed border-card-border rounded-2xl p-10 text-center space-y-3">
-            <Server className="h-8 w-8 text-indigo-500 mx-auto" />
+          <div className="bg-card-bg border border-dashed border-card-border rounded-2xl p-10 text-center space-y-3">
+            <Server className="h-8 w-8 text-accent mx-auto" />
             <p className="text-sm font-bold text-text-main">No databases connected yet</p>
             <p className="text-xs text-text-muted max-w-md mx-auto">
               Click &ldquo;Connect New Database&rdquo; to hook up your Hotel, EdTech, E-Commerce, or custom MySQL database.
@@ -237,26 +237,26 @@ export default function SuperAdminMainHub() {
           </div>
         }
         renderCard={(ds) => (
-          <div className="h-full bg-white border border-card-border rounded-2xl p-5 shadow-sm hover:border-indigo-200 transition-all flex flex-col justify-between gap-4">
+          <div className="h-full bg-card-bg border border-card-border rounded-2xl p-5 shadow-sm hover:border-accent-line transition-all flex flex-col justify-between gap-4">
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-100 shrink-0">
+                  <div className="p-2.5 bg-success-soft text-success rounded-xl border border-success-line shrink-0">
                     <Server className="h-5 w-5" />
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-sm font-black text-text-main truncate">{ds.name}</h3>
                     <p className="text-[11px] font-mono text-text-muted truncate">
-                      {ds.host}:{ds.port} / <span className="text-emerald-700 font-bold">{ds.database}</span>
+                      {ds.host}:{ds.port} / <span className="text-success-ink font-bold">{ds.database}</span>
                     </p>
                   </div>
                 </div>
-                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-card-border shrink-0">
+                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-surface-hover text-text-muted border border-card-border shrink-0">
                   {ds.domainHint || 'auto'}
                 </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 text-center bg-slate-50 rounded-xl p-2.5 border border-card-border text-xs">
+              <div className="grid grid-cols-3 gap-2 text-center bg-surface-subtle rounded-xl p-2.5 border border-card-border text-xs">
                 <div>
                   <div className="font-black text-text-main">{ds._count?.models ?? 0}</div>
                   <div className="text-[10px] text-text-muted font-semibold">Tables</div>
@@ -266,7 +266,7 @@ export default function SuperAdminMainHub() {
                   <div className="text-[10px] text-text-muted font-semibold">Links</div>
                 </div>
                 <div>
-                  <div className="font-black text-indigo-600">{ds._count?.dashboards ?? 0}</div>
+                  <div className="font-black text-accent">{ds._count?.dashboards ?? 0}</div>
                   <div className="text-[10px] text-text-muted font-semibold">Dashboards</div>
                 </div>
               </div>
@@ -276,7 +276,7 @@ export default function SuperAdminMainHub() {
               <button
                 type="button"
                 onClick={() => openQuickDashModal(ds.id)}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-700 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-accent hover:text-accent-ink px-3 py-1.5 rounded-lg bg-accent-soft hover:bg-accent-subtle transition-colors cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 New Dashboard
@@ -284,7 +284,7 @@ export default function SuperAdminMainHub() {
 
               <Link
                 href={`/super-admin/data-sources/${ds.id}`}
-                className="inline-flex items-center gap-1 text-xs font-bold text-text-muted hover:text-text-main px-3 py-1.5 rounded-lg border border-card-border hover:bg-slate-50 transition-colors"
+                className="inline-flex items-center gap-1 text-xs font-bold text-text-muted hover:text-text-main px-3 py-1.5 rounded-lg border border-card-border hover:bg-surface-subtle transition-colors"
               >
                 Inspect DB
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -302,16 +302,16 @@ export default function SuperAdminMainHub() {
         items={dashboards || []}
         getKey={(dash) => dash.id}
         emptyState={
-          <div className="bg-white border border-dashed border-card-border rounded-2xl p-10 text-center text-xs text-text-muted font-medium">
+          <div className="bg-card-bg border border-dashed border-card-border rounded-2xl p-10 text-center text-xs text-text-muted font-medium">
             No dashboards created yet.
           </div>
         }
         renderCard={(dash) => (
-          <div className="h-full bg-white border border-card-border rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4 hover:border-slate-300 transition-all">
+          <div className="h-full bg-card-bg border border-card-border rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4 hover:border-line-strong transition-all">
             <div>
               <div className="flex items-center justify-between gap-2 mb-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-xl border border-indigo-100 shrink-0">
+                  <div className="p-2.5 bg-accent-soft text-accent rounded-xl border border-accent-line shrink-0">
                     <Layers className="h-4.5 w-4.5" />
                   </div>
                   <h3 className="text-sm font-black text-text-main truncate">{dash.name}</h3>
@@ -320,7 +320,7 @@ export default function SuperAdminMainHub() {
               <p className="text-xs text-text-muted line-clamp-2 mb-3">
                 {dash.description || 'Dynamic dashboard portal'}
               </p>
-              <div className="text-[11px] font-mono bg-slate-50 border border-card-border rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+              <div className="text-[11px] font-mono bg-surface-subtle border border-card-border rounded-xl px-3 py-2 flex items-center justify-between gap-2">
                 <span className="text-text-muted shrink-0">Source DB:</span>
                 <span className="font-bold text-text-main truncate">
                   {dash.dataSource?.database || dash.connection?.database || 'Not linked'}
@@ -331,14 +331,14 @@ export default function SuperAdminMainHub() {
             <div className="flex items-center justify-between gap-2 pt-3 border-t border-card-border">
               <Link
                 href={`/admin/dashboard/${dash.id}`}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-text-main hover:text-indigo-600 px-3 py-2 rounded-xl border border-card-border hover:bg-slate-50 transition-all"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-text-main hover:text-accent px-3 py-2 rounded-xl border border-card-border hover:bg-surface-subtle transition-all"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 Open Portal
               </Link>
               <Link
                 href={`/super-admin/dashboards/${dash.id}`}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 rounded-xl shadow-sm transition-all"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-on-accent bg-accent hover:bg-accent-hover px-3.5 py-2 rounded-xl shadow-sm transition-all"
               >
                 Configure
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -348,10 +348,10 @@ export default function SuperAdminMainHub() {
         )}
       />
 
-      <div className="bg-white border border-card-border rounded-2xl shadow-sm overflow-hidden">
+      <div className="bg-card-bg border border-card-border rounded-2xl shadow-sm overflow-hidden">
         <div className="p-5 border-b border-card-border flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            <Clock className="h-4.5 w-4.5 text-indigo-600" />
+            <Clock className="h-4.5 w-4.5 text-accent" />
             <h2 className="text-base font-bold text-text-main">Recent System Activity Logs</h2>
           </div>
 
@@ -363,7 +363,7 @@ export default function SuperAdminMainHub() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="block w-full rounded-xl border border-card-border bg-white pl-9 pr-3 py-2 text-xs text-text-main placeholder-slate-400"
+              className="block w-full rounded-xl border border-card-border bg-card-bg pl-9 pr-3 py-2 text-xs text-text-main placeholder-slate-400"
               placeholder="Search actions, details, actors..."
             />
           </div>
@@ -376,7 +376,7 @@ export default function SuperAdminMainHub() {
             </div>
           ) : auditLogs?.data && auditLogs.data.length > 0 ? (
             <table className="min-w-full divide-y divide-card-border">
-              <thead className="bg-slate-50">
+              <thead className="bg-surface-subtle">
                 <tr>
                   <th className="px-5 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-muted">Timestamp</th>
                   <th className="px-5 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-muted">Action</th>
@@ -384,21 +384,21 @@ export default function SuperAdminMainHub() {
                   <th className="px-5 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-text-muted">Actor</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-card-border bg-white">
+              <tbody className="divide-y divide-card-border bg-card-bg">
                 {auditLogs.data.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-50">
+                  <tr key={log.id} className="hover:bg-surface-subtle">
                     <td className="whitespace-nowrap px-5 py-3 text-xs font-mono text-text-muted">
                       {new Date(log.createdAt).toLocaleString()}
                     </td>
                     <td className="whitespace-nowrap px-5 py-3 text-xs font-bold">
-                      <span className="inline-flex items-center rounded-lg bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] text-indigo-700">
+                      <span className="inline-flex items-center rounded-lg bg-accent-soft border border-accent-line px-2 py-0.5 text-[11px] text-accent-ink">
                         {log.action}
                       </span>
                     </td>
-                    <td className="px-5 py-3 text-xs text-slate-700 max-w-md truncate font-medium">
+                    <td className="px-5 py-3 text-xs text-text-main max-w-md truncate font-medium">
                       {log.details}
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3 text-xs text-slate-800 font-semibold">
+                    <td className="whitespace-nowrap px-5 py-3 text-xs text-text-main font-semibold">
                       {log.user?.email || 'System'}
                     </td>
                   </tr>
@@ -426,11 +426,11 @@ export default function SuperAdminMainHub() {
       <ConnectDatabaseWizard isOpen={wizardOpen} onClose={() => setWizardOpen(false)} />
 
       {quickDashOpen && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-card-border rounded-3xl max-w-md w-full p-7 shadow-2xl relative">
+        <div className="fixed inset-0 bg-scrim/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-card-bg border border-card-border rounded-3xl max-w-md w-full p-7 shadow-2xl relative">
             <button
               onClick={() => setQuickDashOpen(false)}
-              className="absolute top-5 right-5 text-text-muted hover:text-text-main p-1 hover:bg-slate-100 rounded-lg cursor-pointer"
+              className="absolute top-5 right-5 text-text-muted hover:text-text-main p-1 hover:bg-surface-hover rounded-lg cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>
@@ -440,21 +440,21 @@ export default function SuperAdminMainHub() {
             </p>
 
             {dashError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 text-xs p-3 rounded-xl space-y-2">
+              <div className="mb-4 bg-danger-soft border border-danger-line text-danger-ink text-xs p-3 rounded-xl space-y-2">
                 <p>{dashError}</p>
                 {createdQuickDash && (
                   <div className="flex flex-wrap gap-2 pt-1">
                     <Link
                       href={`/super-admin/dashboards/${createdQuickDash.id}`}
                       onClick={() => setQuickDashOpen(false)}
-                      className="px-2.5 py-1 rounded-lg bg-white border border-red-200 font-bold text-red-900 hover:bg-red-100"
+                      className="px-2.5 py-1 rounded-lg bg-card-bg border border-danger-line font-bold text-danger-ink hover:bg-danger-subtle"
                     >
                       Open Settings
                     </Link>
                     <Link
                       href={`/admin/dashboard/${createdQuickDash.id}`}
                       onClick={() => setQuickDashOpen(false)}
-                      className="px-2.5 py-1 rounded-lg bg-white border border-red-200 font-bold text-red-900 hover:bg-red-100"
+                      className="px-2.5 py-1 rounded-lg bg-card-bg border border-danger-line font-bold text-danger-ink hover:bg-danger-subtle"
                     >
                       Open Without Visuals
                     </Link>
@@ -481,7 +481,7 @@ export default function SuperAdminMainHub() {
                 <select
                   value={selectedDsId}
                   onChange={(e) => setSelectedDsId(e.target.value)}
-                  className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-3.5 text-sm text-text-main"
+                  className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-3.5 text-sm text-text-main"
                 >
                   <option value="">-- Configure DB Later --</option>
                   {dataSources?.map((ds) => (
@@ -502,7 +502,7 @@ export default function SuperAdminMainHub() {
                   value={newDashName}
                   onChange={(e) => setNewDashName(e.target.value)}
                   placeholder="e.g. Front Desk Ops / Revenue"
-                  className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-3.5 text-sm text-text-main"
+                  className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-3.5 text-sm text-text-main"
                 />
               </div>
 
@@ -514,17 +514,17 @@ export default function SuperAdminMainHub() {
                   value={newDashDesc}
                   onChange={(e) => setNewDashDesc(e.target.value)}
                   placeholder="Optional description..."
-                  className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-3.5 text-sm text-text-main h-20 resize-none"
+                  className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-3.5 text-sm text-text-main h-20 resize-none"
                 />
               </div>
 
               {selectedDsId && (
-                <label className="flex items-center gap-2 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2.5 cursor-pointer">
+                <label className="flex items-center gap-2 text-xs font-bold text-success-ink bg-success-soft border border-success-line rounded-xl px-3 py-2.5 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={autoGenOnCreate}
                     onChange={(e) => setAutoGenOnCreate(e.target.checked)}
-                    className="h-4 w-4 rounded border-emerald-300 text-emerald-600"
+                    className="h-4 w-4 rounded border-success-line text-success"
                   />
                   Auto-generate Power BI charts & KPIs immediately
                 </label>
@@ -534,14 +534,14 @@ export default function SuperAdminMainHub() {
                 <button
                   type="button"
                   onClick={() => setQuickDashOpen(false)}
-                  className="rounded-xl bg-white border border-card-border px-4 py-2.5 text-xs font-semibold text-text-muted cursor-pointer"
+                  className="rounded-xl bg-card-bg border border-card-border px-4 py-2.5 text-xs font-semibold text-text-muted cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={createDashboardMutation.isPending}
-                  className="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-5 py-2.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                  className="rounded-xl bg-accent hover:bg-accent-hover px-5 py-2.5 text-xs font-bold text-on-accent cursor-pointer disabled:opacity-50"
                 >
                   {createDashboardMutation.isPending
                     ? 'Creating...'

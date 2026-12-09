@@ -36,7 +36,7 @@ function DropdownSlicer({ dashboardId, pageId, slicer }: DropdownSlicerProps) {
   const options = data?.values || [];
 
   return (
-    <label className="flex items-center gap-1.5 bg-slate-50 border border-card-border rounded-xl px-2.5 py-1.5">
+    <label className="flex items-center gap-1.5 bg-surface-subtle border border-card-border rounded-xl px-2.5 py-1.5">
       <span className="text-[11px] font-bold text-text-muted whitespace-nowrap">{slicer.label}:</span>
       <select
         disabled={isLoading || isError}
@@ -45,7 +45,7 @@ function DropdownSlicer({ dashboardId, pageId, slicer }: DropdownSlicerProps) {
           const val = e.target.value;
           setDropdownValues(slicer.id, val ? [val] : []);
         }}
-        className="bg-transparent text-xs font-bold text-text-main focus:outline-none cursor-pointer max-w-37.5"
+        className="max-w-37.5 cursor-pointer rounded-sm bg-transparent text-xs font-bold text-text-main focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       >
         <option value="">{isError ? 'Unavailable' : isLoading ? 'Loading…' : 'All'}</option>
         {options.map((opt) => (
@@ -127,19 +127,19 @@ export default function SlicerBar({
   const defaultPresetLabel = DATE_PRESETS.find(p => p.value === defaultDatePreset)?.label || 'All Time';
 
   return (
-    <div className="bg-white border border-card-border rounded-2xl px-4 py-3 shadow-xs space-y-2">
+    <div className="bg-card-bg border border-card-border rounded-2xl px-4 py-3 shadow-xs space-y-2">
       {(slicers.length > 0 || crossFilter) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-text-muted pr-1">
-              <Filter className="h-3.5 w-3.5 text-indigo-600" />
+              <Filter className="h-3.5 w-3.5 text-accent" />
               Filters
             </div>
 
             {dateSlicer && (
               <div className="flex flex-wrap items-center gap-2 max-w-full">
-                <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-card-border max-w-full">
-                  <Calendar className="h-3.5 w-3.5 text-indigo-600 ml-1.5 mr-0.5 shrink-0" />
+                <div className="flex flex-wrap items-center gap-1 bg-surface-hover p-1 rounded-xl border border-card-border max-w-full">
+                  <Calendar className="h-3.5 w-3.5 text-accent ml-1.5 mr-0.5 shrink-0" />
                   {DATE_PRESETS.map((p) => (
                     <button
                       key={p.value}
@@ -147,7 +147,7 @@ export default function SlicerBar({
                       onClick={() => setDatePreset(p.value)}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all whitespace-nowrap ${
                         dateRange.preset === p.value
-                          ? 'bg-white text-indigo-600 shadow-xs'
+                          ? 'bg-card-bg text-accent shadow-xs'
                           : 'text-text-muted hover:text-text-main'
                       }`}
                     >
@@ -162,14 +162,14 @@ export default function SlicerBar({
                       type="date"
                       value={dateRange.from}
                       onChange={(e) => setCustomDateRange(e.target.value, dateRange.to)}
-                      className="border border-card-border rounded-lg px-2 py-1 text-xs bg-white"
+                      className="border border-card-border rounded-lg px-2 py-1 text-xs bg-card-bg"
                     />
                     <span className="text-text-muted">to</span>
                     <input
                       type="date"
                       value={dateRange.to}
                       onChange={(e) => setCustomDateRange(dateRange.from, e.target.value)}
-                      className="border border-card-border rounded-lg px-2 py-1 text-xs bg-white"
+                      className="border border-card-border rounded-lg px-2 py-1 text-xs bg-card-bg"
                     />
                   </div>
                 )}
@@ -184,7 +184,7 @@ export default function SlicerBar({
               <button
                 type="button"
                 onClick={clearCrossFilter}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold hover:bg-indigo-100 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent-soft border border-accent-line text-accent-ink text-xs font-bold hover:bg-accent-subtle cursor-pointer"
               >
                 <span>{crossFilter.label}</span>
                 <X className="h-3.5 w-3.5" />
@@ -199,7 +199,7 @@ export default function SlicerBar({
                 resetAllFilters(defaultDatePreset);
                 onResetNotice?.('Filters reset to default.');
               }}
-              className="inline-flex items-center gap-1 text-xs font-bold text-text-muted hover:text-text-main px-2.5 py-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-bold text-text-muted hover:text-text-main px-2.5 py-1.5 rounded-lg hover:bg-surface-hover cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Reset
@@ -216,14 +216,14 @@ export default function SlicerBar({
               : `Filter context: Default (${defaultPresetLabel})`}
           </span>
           {filterNotice && (
-            <span role="status" className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+            <span role="status" className="inline-flex items-center gap-1.5 rounded-lg bg-warning-soft border border-warning-line px-2.5 py-0.5 text-[11px] font-semibold text-warning-ink">
               {filterNotice}
               {onDismissNotice && (
                 <button
                   type="button"
                   onClick={onDismissNotice}
                   aria-label="Dismiss filter notice"
-                  className="hover:text-amber-950 cursor-pointer"
+                  className="hover:text-warning-ink cursor-pointer"
                 >
                   <X className="h-3 w-3" />
                 </button>

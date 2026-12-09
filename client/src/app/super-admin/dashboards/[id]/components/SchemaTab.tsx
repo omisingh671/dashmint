@@ -151,20 +151,20 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
       {/* Left Column: Tables Configuration list */}
-      <div className="lg:col-span-2 bg-white border border-card-border rounded-2xl p-6.5 shadow-md space-y-6">
+      <div className="lg:col-span-2 bg-card-bg border border-card-border rounded-2xl p-6.5 shadow-md space-y-6">
         <div>
           <h2 className="text-lg font-bold text-text-main">Dynamic Navigation Layout</h2>
           <p className="text-sm text-text-muted mt-1">Configure user-friendly labels and toggle visibility of tables/fields for admin users.</p>
         </div>
 
         {schemaSuccess && (
-          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm p-4 rounded-xl flex items-center gap-2.5">
-            <Check className="h-4.5 w-4.5 text-emerald-600 shrink-0" />
+          <div className="bg-success-soft border border-success-line text-success-ink text-sm p-4 rounded-xl flex items-center gap-2.5">
+            <Check className="h-4.5 w-4.5 text-success shrink-0" />
             <span className="font-semibold leading-relaxed">{schemaSuccess}</span>
           </div>
         )}
         {schemaError && (
-          <div className="bg-red-50 border border-red-200 text-red-800 text-sm p-4 rounded-xl leading-relaxed">
+          <div className="bg-danger-soft border border-danger-line text-danger-ink text-sm p-4 rounded-xl leading-relaxed">
             {schemaError}
           </div>
         )}
@@ -173,13 +173,13 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
           <div className="space-y-4 pt-2">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="relative flex-1">
-                <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="h-4 w-4 text-text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={tableSearch}
                   onChange={(e) => setTableSearch(e.target.value)}
                   placeholder={`Search across ${schemaModels.length} tables...`}
-                  className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-card-border bg-white text-xs sm:text-sm text-text-main"
+                  className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-card-border bg-card-bg text-xs sm:text-sm text-text-main"
                 />
               </div>
               <span className="text-[11px] font-bold text-text-muted shrink-0">
@@ -209,25 +209,25 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
               }
               const isExpanded = !!expandedModels[model.id];
               return (
-                <div key={model.id} className="border border-card-border bg-slate-50 rounded-2xl overflow-hidden shadow-sm">
+                <div key={model.id} className="border border-card-border bg-surface-subtle rounded-2xl overflow-hidden shadow-sm">
                   {/* Model header bar */}
-                  <div className="p-4.5 flex items-center justify-between bg-slate-100/40 hover:bg-slate-100/80 transition-all select-none">
+                  <div className="p-4.5 flex items-center justify-between bg-surface-hover/40 hover:bg-surface-hover/80 transition-all select-none">
                     <div className="flex items-center gap-3.5 flex-1 min-w-0">
                       <button
                         type="button"
                         onClick={() => toggleModelExpand(model.id)}
-                        className="p-1.5 text-text-muted hover:text-text-main rounded-lg hover:bg-slate-200 transition-all"
+                        className="p-1.5 text-text-muted hover:text-text-main rounded-lg hover:bg-surface-hover transition-all"
                       >
                         {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                       </button>
-                      <span className="font-mono text-[10px] font-bold text-indigo-600 uppercase tracking-widest px-2.5 py-1 bg-white border border-card-border rounded-lg">
+                      <span className="font-mono text-[10px] font-bold text-accent uppercase tracking-widest px-2.5 py-1 bg-card-bg border border-card-border rounded-lg">
                         {model.name}
                       </span>
                       <input
                         type="text"
                         value={model.displayName}
                         onChange={(e) => handleModelNameChange(mIdx, e.target.value)}
-                        className="bg-transparent border-b border-transparent hover:border-slate-350 focus:border-indigo-500 text-text-main text-sm font-bold py-0.5 px-2 focus:ring-0 focus:outline-none w-52 transition-all rounded"
+                        className="bg-transparent border-b border-transparent hover:border-line-strong focus:border-accent text-text-main text-sm font-bold py-0.5 px-2 focus:ring-0 focus:outline-none w-52 transition-all rounded"
                       />
                     </div>
 
@@ -237,8 +237,8 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
                         onClick={() => handleModelVisibilityChange(mIdx, !model.isVisible)}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold rounded-full border transition-all cursor-pointer select-none ${
                           model.isVisible
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                            : 'bg-white border-card-border text-text-muted hover:text-text-main'
+                            ? 'bg-success-soft border-success-line text-success-ink hover:bg-success-subtle'
+                            : 'bg-card-bg border-card-border text-text-muted hover:text-text-main'
                         }`}
                       >
                         {model.isVisible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
@@ -249,7 +249,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
 
                   {/* Fields list sub table */}
                   {isExpanded && (
-                    <div className="p-5 bg-white border-t border-card-border overflow-x-auto">
+                    <div className="p-5 bg-card-bg border-t border-card-border overflow-x-auto">
                       <table className="min-w-full divide-y divide-card-border text-xs text-text-main">
                         <thead>
                           <tr className="text-[10px] text-text-muted font-bold uppercase tracking-widest">
@@ -264,13 +264,13 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
                         </thead>
                         <tbody className="divide-y divide-card-border">
                           {model.fields?.map((field: SchemaFieldMeta, fIdx: number) => (
-                            <tr key={field.id} className="hover:bg-slate-50 transition-colors">
+                            <tr key={field.id} className="hover:bg-surface-subtle transition-colors">
                               <td className="py-3">
                                 <input
                                   type="checkbox"
                                   checked={field.isVisible}
                                   onChange={(e) => handleFieldVisibilityChange(mIdx, fIdx, e.target.checked)}
-                                  className="h-4.5 w-4.5 rounded border-card-border bg-white text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                  className="h-4.5 w-4.5 rounded border-card-border bg-card-bg text-accent focus:ring-focus cursor-pointer"
                                 />
                               </td>
                               <td className="py-3 font-mono text-xs text-text-muted font-medium">{field.name}</td>
@@ -279,7 +279,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
                                   type="text"
                                   value={field.displayName}
                                   onChange={(e) => handleFieldNameChange(mIdx, fIdx, e.target.value)}
-                                  className="bg-transparent border-b border-transparent hover:border-slate-200 focus:border-indigo-500 text-text-main text-xs py-0.5 px-2 focus:ring-0 focus:outline-none w-52 transition-all rounded font-medium"
+                                  className="bg-transparent border-b border-transparent hover:border-card-border focus:border-accent text-text-main text-xs py-0.5 px-2 focus:ring-0 focus:outline-none w-52 transition-all rounded font-medium"
                                 />
                               </td>
                               <td className="py-3 text-[10px] font-bold text-text-muted uppercase font-mono">{field.type}</td>
@@ -287,7 +287,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
                                 <select
                                   value={field.semanticRole || 'dimension'}
                                   onChange={(e) => handleFieldRoleChange(mIdx, fIdx, e.target.value)}
-                                  className="rounded-lg border border-card-border bg-white px-2 py-1 text-[11px] font-medium text-text-main"
+                                  className="rounded-lg border border-card-border bg-card-bg px-2 py-1 text-[11px] font-medium text-text-main"
                                 >
                                   <option value="metric">Metric</option>
                                   <option value="dimension">Dimension</option>
@@ -300,7 +300,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
                                 <select
                                   value={field.displayFormat || 'default'}
                                   onChange={(e) => handleFieldFormatChange(mIdx, fIdx, e.target.value)}
-                                  className="rounded-lg border border-card-border bg-white px-2 py-1 text-[11px] font-medium text-text-main"
+                                  className="rounded-lg border border-card-border bg-card-bg px-2 py-1 text-[11px] font-medium text-text-main"
                                 >
                                   <option value="default">Default</option>
                                   <option value="currency">Currency</option>
@@ -311,7 +311,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
                               </td>
                               <td className="py-3">
                                 {field.isPrimaryKey && (
-                                  <span className="text-[9px] font-extrabold uppercase bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded font-mono">
+                                  <span className="text-[9px] font-extrabold uppercase bg-accent-soft text-accent-ink border border-accent-line px-2 py-0.5 rounded font-mono">
                                     🔑 Primary
                                   </span>
                                 )}
@@ -327,7 +327,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
             })}
           </div>
         ) : (
-          <div className="p-16 border border-dashed border-card-border bg-slate-50 rounded-2xl text-center text-text-muted font-medium">
+          <div className="p-16 border border-dashed border-card-border bg-surface-subtle rounded-2xl text-center text-text-muted font-medium">
             No schema detected yet. Please configure the MySQL connection or paste a Prisma schema first.
           </div>
         )}
@@ -335,7 +335,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
 
       {/* Right Column: Sticky Summary Sidebar Wrapper */}
       <div className="lg:col-span-1">
-        <div className="lg:sticky lg:top-6 bg-white border border-card-border rounded-2xl p-6 shadow-md space-y-5">
+        <div className="lg:sticky lg:top-6 bg-card-bg border border-card-border rounded-2xl p-6 shadow-md space-y-5">
           <h3 className="text-sm font-bold text-text-main">Layout Summary</h3>
           <div className="divide-y divide-card-border text-xs font-semibold text-text-main space-y-3">
             <div className="flex justify-between pt-1">
@@ -365,7 +365,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
             <button
               onClick={handleSchemaConfigSubmit}
               disabled={saveSchemaConfigMutation.isPending}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-5 py-3 text-sm font-bold text-white shadow-lg transition-all cursor-pointer disabled:opacity-50"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 px-5 py-3 text-sm font-bold text-on-accent shadow-lg transition-all cursor-pointer disabled:opacity-50"
             >
               <Save className="h-4.5 w-4.5" />
               Save Layout Configurations

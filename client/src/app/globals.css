@@ -1,111 +1,132 @@
 @import "tailwindcss";
+@import "./themes.css";
 
 @theme inline {
-  --font-sans: var(--font-jakarta), system-ui, -apple-system, sans-serif;
-  --font-mono:
-    var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco,
-    Consolas, monospace;
-}
-
-@theme {
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --font-display: var(--font-space-grotesk), var(--font-inter), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+  --color-surface-subtle: var(--surface-subtle);
+  --color-surface-hover: var(--surface-hover);
+  --color-line-strong: var(--line-strong);
+  --color-control: var(--control-border);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-line: var(--accent-line);
+  --color-on-accent: var(--on-accent);
+  --color-focus: var(--accent);
+  --color-rail-surface: var(--rail-surface);
+  --color-rail-ink: var(--rail-ink);
+  --color-rail-muted: var(--rail-muted);
+  --color-rail-accent: var(--rail-accent);
+  --color-rail-control: var(--rail-control);
+  --color-inverse: var(--sidebar-bg);
+  --color-inverse-hover: var(--rail-surface);
+  --color-on-inverse: var(--rail-ink);
+  --color-inverse-muted: var(--rail-muted);
+  --color-scrim: var(--scrim);
   --color-bg-main: var(--background);
   --color-text-main: var(--foreground);
+  --color-text-muted: var(--text-muted);
   --color-card-bg: var(--card-bg);
   --color-card-border: var(--card-border);
-  --color-input-bg: var(--input-bg);
   --color-sidebar-bg: var(--sidebar-bg);
   --color-sidebar-border: var(--sidebar-border);
-  --color-text-muted: var(--text-muted);
-
-  --color-indigo-150: #dbe5fc;
-  --color-indigo-650: #493fdc;
-  --color-indigo-750: #3d34b6;
-}
-
-:root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
-  --card-bg: #ffffff;
-  --card-border: #e2e8f0;
-  --input-bg: #ffffff;
-  --sidebar-bg: #f1f5f9;
-  --sidebar-border: #e2e8f0;
-  --text-muted: #64748b;
-}
-
-/* Future-ready Dark Mode variables triggered by .dark class on html/body */
-.dark {
-  --background: #090d16;
-  --foreground: #f8fafc;
-  --card-bg: rgba(15, 23, 42, 0.65);
-  --card-border: rgba(51, 65, 85, 0.4);
-  --input-bg: rgba(2, 6, 23, 0.75);
-  --sidebar-bg: #0c101d;
-  --sidebar-border: rgba(51, 65, 85, 0.4);
-  --text-muted: #94a3b8;
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-subtle: var(--success-subtle);
+  --color-success-line: var(--success-line);
+  --color-success-ink: var(--success-ink);
+  --color-success-on: var(--success-on);
+  --color-success-bright: var(--success-bright);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-warning-line: var(--warning-line);
+  --color-warning-ink: var(--warning-ink);
+  --color-warning-on: var(--warning-on);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-subtle: var(--danger-subtle);
+  --color-danger-line: var(--danger-line);
+  --color-danger-ink: var(--danger-ink);
+  --color-danger-on: var(--danger-on);
+  --color-danger-bright: var(--danger-bright);
+  --color-info-soft: var(--info-soft);
+  --color-info-line: var(--info-line);
+  --color-info-ink: var(--info-ink);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family:
-    var(--font-jakarta),
-    system-ui,
-    -apple-system,
-    sans-serif;
-  overflow-x: hidden;
-  transition:
-    background-color 0.3s ease,
-    color 0.3s ease;
 }
 
-/* Premium Scrollbar Styling */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+:root[data-theme-changing] *,
+:root[data-theme-changing] *::before,
+:root[data-theme-changing] *::after {
+  transition: none !important;
 }
 
-::-webkit-scrollbar-track {
-  background: var(--background);
+h1, h2, h3 {
+  font-family: var(--font-space-grotesk), var(--font-inter), system-ui, sans-serif;
 }
 
-::-webkit-scrollbar-thumb {
-  background: var(--card-border);
-  border-radius: 9999px;
-  border: 2px solid var(--background);
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
+@layer base {
+  :where(input:not([type=checkbox], [type=radio], [type=range]), select, textarea) {
+    background-color: var(--input-bg);
+    color: var(--foreground);
+  }
 }
 
-/* Custom interactive effects */
+:where(input:not([type=checkbox], [type=radio], [type=range]), select, textarea) {
+  border-color: var(--control-border);
+}
+
+:where(input[type=checkbox], input[type=radio], input[type=range]) {
+  accent-color: var(--accent);
+}
+
+::selection {
+  color: var(--accent-ink);
+  background-color: var(--accent-soft);
+}
+
+:root {
+  scrollbar-color: var(--line-strong) var(--background);
+}
+
 .glass-panel {
   background: var(--card-bg);
   backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--card-border);
 }
 
 .glow-card:hover {
-  border-color: rgba(99, 102, 241, 0.45);
-  box-shadow: 0 4px 20px -2px rgba(99, 102, 241, 0.12);
-  transform: translateY(-2px);
+  border-color: var(--accent-line);
+  box-shadow: 0 4px 20px -2px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
-/* Form input visibility & focus adjustments */
-input,
-select,
-textarea {
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  background-color: var(--input-bg) !important;
-  color: var(--foreground) !important;
+.sidebar {
+  color-scheme: dark;
+  scrollbar-color: var(--rail-control) var(--sidebar-bg);
+  --control-border: var(--rail-control);
 }
 
-input:focus,
-select:focus,
-textarea:focus {
-  outline: none;
-  border-color: #6366f1 !important;
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2) !important;
+.sidebar :focus-visible {
+  outline-color: var(--rail-accent);
+}
+
+@media (forced-colors: active) {
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible,
+  .sidebar :focus-visible {
+    outline-color: Highlight;
+  }
 }

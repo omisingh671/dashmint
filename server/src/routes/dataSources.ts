@@ -4,7 +4,9 @@ import { GlobalRole, Prisma } from '@prisma/client';
 import prisma from '../lib/prisma.js';
 import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
-import { encrypt } from '../lib/crypto.js';
+import { decrypt, encrypt } from '../lib/crypto.js';
+import { createReadOnlyCustomerConnection } from '../lib/customerMysql.js';
+import { escapeId } from 'mysql2';
 import {
   testMySQLConnection,
   introspectMySQLConnection,
@@ -21,6 +23,7 @@ import {
 } from '../services/relationDiscovery.js';
 import { dbPoolManager } from '../services/query.js';
 import { SourceCompatibilityError } from '../services/sourceCompatibility.js';
+import { verifyCustomSqlConnection } from '../services/customSql.js';
 
 const router = Router();
 
@@ -393,76 +396,62 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
       nextSsl !== existing.sslEnabled ||
       hasNewPassword;
 
+    const metadata = { name, description, domainHint, currencySymbol };
+    const select = {
+      id: true, name: true, description: true, host: true, port: true, username: true, database: true,
+      sslEnabled: true, domainHint: true, currencySymbol: true, lastSyncedAt: true, createdAt: true, updatedAt: true
+    } as const;
+    let updated;
     if (connectionChanged) {
       if (!Number.isInteger(nextPort) || nextPort < 1 || nextPort > 65535) {
         return res.status(400).json({ error: 'Valid port number (1-65535) is required' });
       }
+      const proposed = {
+        host: nextHost, port: nextPort, username: nextUsername,
+        password: hasNewPassword ? password : decrypt(existing.password),
+        database: nextDatabase, sslEnabled: nextSsl
+      };
+      let candidateModels;
+      let connection;
       try {
-        await testMySQLConnection(
-          {
-            host: nextHost,
-            port: nextPort,
-            username: nextUsername,
-            password: hasNewPassword ? password : existing.password,
-            database: nextDatabase,
-            sslEnabled: nextSsl
-          },
-          !hasNewPassword
-        );
+        candidateModels = await introspectMySQLConnection(proposed, false);
+        if (!candidateModels.length) return res.status(400).json({ error: 'The proposed connection has no readable tables. The existing source was kept.' });
+        connection = await createReadOnlyCustomerConnection({
+          host: proposed.host, port: proposed.port, user: proposed.username, password: proposed.password,
+          database: proposed.database, sslEnabled: proposed.sslEnabled, connectTimeout: 8000
+        });
       } catch (connErr: any) {
         return res.status(400).json({
           error: `Connection check failed — existing credentials were kept. ${connErr?.message || 'Unable to reach MySQL server.'}`
         });
       }
-
-      if (nextDatabase !== existing.database) {
-        const candidateModels = await introspectMySQLConnection(
-          {
-            host: nextHost,
-            port: nextPort,
-            username: nextUsername,
-            password: hasNewPassword ? password : existing.password,
-            database: nextDatabase,
-            sslEnabled: nextSsl
-          },
-          !hasNewPassword
-        );
-        await syncDataSourceSchema(id, candidateModels);
+      try {
+        const candidate = connection;
+        updated = await prisma.$transaction(async tx => {
+          await tx.dataSource.update({
+            where: { id, updatedAt: existing.updatedAt },
+            data: {
+              ...metadata, host: proposed.host, port: proposed.port, username: proposed.username,
+              password: hasNewPassword ? encrypt(proposed.password) : existing.password,
+              database: proposed.database, sslEnabled: proposed.sslEnabled
+            }
+          });
+          await writeDataSourceSchema(tx, id, candidateModels, {
+            verifySql: sql => verifyCustomSqlConnection(candidate, sql),
+            verifyFields: async (table, fields) => {
+              const projection = fields.length ? fields.map(field => escapeId(field, true)).join(', ') : '*';
+              await candidate.query({ sql: `SELECT ${projection} FROM ${escapeId(table, true)} LIMIT 0`, timeout: 10000 });
+            }
+          });
+          return tx.dataSource.findUniqueOrThrow({ where: { id }, select });
+        }, { maxWait: 10000, timeout: 60000 });
+      } finally {
+        await connection.end().catch(error => console.error('Close source verification connection failed:', error));
       }
+      await dbPoolManager.closePool(id).catch(error => console.error('Close prior source pool failed:', error));
+    } else {
+      updated = await prisma.dataSource.update({ where: { id }, data: metadata, select });
     }
-
-    await dbPoolManager.closePool(id);
-
-    const updated = await prisma.dataSource.update({
-      where: { id },
-      data: {
-        name: name !== undefined ? name : existing.name,
-        description: description !== undefined ? description : existing.description,
-        host: nextHost,
-        port: nextPort,
-        username: nextUsername,
-        password: hasNewPassword ? encrypt(password) : existing.password,
-        database: nextDatabase,
-        sslEnabled: nextSsl,
-        domainHint: domainHint !== undefined ? domainHint : existing.domainHint,
-        currencySymbol: currencySymbol !== undefined ? currencySymbol : existing.currencySymbol
-      },
-      select: {
-        id: true,
-        name: true,
-        description: true,
-        host: true,
-        port: true,
-        username: true,
-        database: true,
-        sslEnabled: true,
-        domainHint: true,
-        currencySymbol: true,
-        lastSyncedAt: true,
-        createdAt: true,
-        updatedAt: true
-      }
-    });
 
     await createAuditLog(
       req.user!.id,
@@ -475,6 +464,9 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
   } catch (error) {
     if (error instanceof SourceCompatibilityError) {
       return res.status(409).json({ error: error.message, affected: error.affected });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      return res.status(409).json({ error: 'The source changed while this update was being verified. Reload it and retry.' });
     }
     console.error('Update data source error:', error);
     return res.status(500).json({ error: 'Internal server error' });

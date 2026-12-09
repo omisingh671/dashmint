@@ -323,11 +323,11 @@ export default function PinToDashboardModal({
   if (!isOpen || !source) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white border border-card-border rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-card-border bg-slate-50 flex items-center justify-between">
+    <div className="fixed inset-0 z-50 bg-scrim/55 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-card-bg border border-card-border rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-card-border bg-surface-subtle flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <span className="p-2 rounded-xl bg-indigo-600 text-white">
+            <span className="p-2 rounded-xl bg-accent text-on-accent">
               <Pin className="h-4 w-4" />
             </span>
             <div>
@@ -340,7 +340,7 @@ export default function PinToDashboardModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-text-muted hover:text-text-main hover:bg-slate-200/60 cursor-pointer"
+            className="p-1.5 rounded-xl text-text-muted hover:text-text-main hover:bg-surface-hover/60 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -354,7 +354,7 @@ export default function PinToDashboardModal({
           className="p-6 space-y-4 text-xs"
         >
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-medium">
+            <div className="p-3 rounded-xl bg-danger-soft border border-danger-line text-danger-ink font-medium">
               {errorMsg}
             </div>
           )}
@@ -369,7 +369,7 @@ export default function PinToDashboardModal({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Monthly Active Revenue"
-              className="w-full rounded-xl border border-card-border px-3.5 py-2 text-sm text-text-main bg-white"
+              className="w-full rounded-xl border border-card-border px-3.5 py-2 text-sm text-text-main bg-card-bg"
             />
           </div>
 
@@ -384,7 +384,7 @@ export default function PinToDashboardModal({
                 <select
                   value={effectivePageId}
                   onChange={(e) => setSelectedPageId(e.target.value)}
-                  className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-white"
+                  className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-card-bg"
                 >
                   {pages && pages.length > 0 ? (
                     pages.map(p => (
@@ -410,7 +410,7 @@ export default function PinToDashboardModal({
                   setWidgetType(nextType);
                   setColSpan(nextType === 'kpi' ? 3 : nextType === 'table' ? 12 : 6);
                 }}
-                className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-white"
+                className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-card-bg"
               >
                 <option value="kpi">KPI Card (Single Metric)</option>
                 <option value="bar">Bar Chart</option>
@@ -431,7 +431,7 @@ export default function PinToDashboardModal({
                   <select
                     value={effectiveLabelCol}
                     onChange={(e) => setLabelColumn(e.target.value)}
-                    className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-white"
+                    className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-card-bg"
                   >
                     {derivedColumns.map(c => (
                       <option key={c.key} value={c.key}>
@@ -449,7 +449,7 @@ export default function PinToDashboardModal({
                 <select
                   value={effectiveValueCol}
                   onChange={(e) => setValueColumn(e.target.value)}
-                  className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-white"
+                  className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-card-bg"
                 >
                   {derivedColumns.map(c => (
                     <option key={c.key} value={c.key}>
@@ -469,7 +469,7 @@ export default function PinToDashboardModal({
               <select
                 value={format}
                 onChange={(e) => setFormat(e.target.value as 'default' | 'number' | 'currency' | 'percent')}
-                className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-white"
+                className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-card-bg"
               >
                 <option value="number">Number (1,250)</option>
                 <option value="currency">Currency</option>
@@ -485,7 +485,7 @@ export default function PinToDashboardModal({
               <select
                 value={colSpan}
                 onChange={(e) => setColSpan(Number(e.target.value))}
-                className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-white"
+                className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-card-bg"
               >
                 <option value={3}>1/4 Width (KPI Card)</option>
                 <option value={4}>1/3 Width</option>
@@ -510,12 +510,12 @@ export default function PinToDashboardModal({
             </label>
           )}
           {source.kind === 'sql' && (
-            <label className="flex items-start gap-2.5 p-3 rounded-xl border border-card-border bg-slate-50 cursor-pointer hover:border-indigo-300 transition-colors">
+            <label className="flex items-start gap-2.5 p-3 rounded-xl border border-card-border bg-surface-subtle cursor-pointer hover:border-accent-line transition-colors">
               <input
                 type="checkbox"
                 checked={alsoSaveReport}
                 onChange={(e) => setAlsoSaveReport(e.target.checked)}
-                className="mt-0.5 rounded border-card-border text-indigo-600 focus:ring-indigo-500"
+                className="mt-0.5 rounded border-card-border text-accent focus:ring-focus"
               />
               <div>
                 <div className="text-xs font-bold text-text-main">
@@ -532,14 +532,14 @@ export default function PinToDashboardModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-white border border-card-border font-bold text-text-muted hover:text-text-main cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-card-bg border border-card-border font-bold text-text-muted hover:text-text-main cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={pinMutation.isPending}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold shadow-md cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-accent hover:bg-accent-hover text-on-accent font-bold shadow-md cursor-pointer disabled:opacity-50"
             >
               {pinMutation.isPending ? (
                 <>

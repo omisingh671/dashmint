@@ -70,7 +70,7 @@ export default function CardSliderSection<T>({
           <div className="flex items-center gap-2">
             <h2 className="text-lg font-black text-text-main tracking-tight">{title}</h2>
             {items.length > 0 && (
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 border border-card-border text-text-muted">
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-surface-hover border border-card-border text-text-muted">
                 {items.length}
               </span>
             )}
@@ -81,14 +81,14 @@ export default function CardSliderSection<T>({
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
           {showSliderControls && (
             <>
-              <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-xl border border-card-border">
+              <div className="inline-flex items-center bg-surface-hover p-0.5 rounded-xl border border-card-border">
                 <button
                   type="button"
                   onClick={() => setViewMode('slider')}
                   title="Slider View"
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
                     viewMode === 'slider'
-                      ? 'bg-white text-indigo-600 shadow-xs'
+                      ? 'bg-card-bg text-accent shadow-xs'
                       : 'text-text-muted hover:text-text-main'
                   }`}
                 >
@@ -101,7 +101,7 @@ export default function CardSliderSection<T>({
                   title="Grid View"
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
                     viewMode === 'grid'
-                      ? 'bg-white text-indigo-600 shadow-xs'
+                      ? 'bg-card-bg text-accent shadow-xs'
                       : 'text-text-muted hover:text-text-main'
                   }`}
                 >
@@ -117,7 +117,7 @@ export default function CardSliderSection<T>({
                     disabled={!canPrev}
                     onClick={() => scrollByStep(-1)}
                     aria-label={`Previous ${title}`}
-                    className="p-1.5 rounded-xl bg-white border border-card-border text-text-main hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shadow-xs transition-all"
+                    className="p-1.5 rounded-xl bg-card-bg border border-card-border text-text-main hover:bg-surface-subtle disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shadow-xs transition-all"
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </button>
@@ -126,7 +126,7 @@ export default function CardSliderSection<T>({
                     disabled={!canNext}
                     onClick={() => scrollByStep(1)}
                     aria-label={`Next ${title}`}
-                    className="p-1.5 rounded-xl bg-white border border-card-border text-text-main hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shadow-xs transition-all"
+                    className="p-1.5 rounded-xl bg-card-bg border border-card-border text-text-main hover:bg-surface-subtle disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shadow-xs transition-all"
                   >
                     <ChevronRight className="h-4 w-4" />
                   </button>
@@ -137,7 +137,7 @@ export default function CardSliderSection<T>({
 
           <Link
             href={viewAllHref}
-            className="text-xs font-bold text-indigo-600 hover:text-indigo-500 flex items-center gap-1 whitespace-nowrap"
+            className="text-xs font-bold text-accent hover:text-accent flex items-center gap-1 whitespace-nowrap"
           >
             {viewAllLabel} <ArrowRight className="h-3.5 w-3.5" />
           </Link>

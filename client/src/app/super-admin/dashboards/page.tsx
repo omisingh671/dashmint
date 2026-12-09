@@ -120,7 +120,7 @@ export default function DashboardsManagement() {
   if (dl) {
     return (
       <div className="flex items-center justify-center p-12">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent"></div>
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-accent border-t-transparent"></div>
       </div>
     );
   }
@@ -134,7 +134,7 @@ export default function DashboardsManagement() {
         </div>
         <button
           onClick={openCreateModal}
-          className="flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-600/20 border border-indigo-400/20 transition-all cursor-pointer"
+          className="flex items-center justify-center gap-2 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 px-5 py-3 text-sm font-bold text-on-accent shadow-lg shadow-accent/20 border border-accent-line/20 transition-all cursor-pointer"
         >
           <Plus className="h-4.5 w-4.5" />
           Create Dashboard
@@ -147,34 +147,34 @@ export default function DashboardsManagement() {
           dashboards.map((db) => (
             <div
               key={db.id}
-              className="bg-white border border-card-border rounded-2xl p-6 flex flex-col justify-between hover:border-slate-300 glow-card transition-all duration-300 shadow-md"
+              className="bg-card-bg border border-card-border rounded-2xl p-6 flex flex-col justify-between hover:border-line-strong glow-card transition-all duration-300 shadow-md"
             >
               <div>
                 <div className="flex items-center gap-3.5 mb-5">
-                  <div className="p-3.5 bg-indigo-50 text-indigo-600 rounded-2xl border border-indigo-100">
+                  <div className="p-3.5 bg-accent-soft text-accent rounded-2xl border border-accent-line">
                     <Database className="h-5.5 w-5.5" />
                   </div>
                   <h3 className="text-lg font-black text-text-main tracking-tight leading-tight">{db.name}</h3>
                 </div>
                 
                 <p className="text-text-muted text-sm font-medium line-clamp-3 mb-5 leading-relaxed">
-                  {db.description || <span className="text-slate-400 italic">No description provided</span>}
+                  {db.description || <span className="text-text-muted italic">No description provided</span>}
                 </p>
 
                 {db.connection ? (
-                  <div className="mb-6 bg-slate-50 rounded-2xl p-4 text-xs font-mono text-text-muted border border-card-border">
+                  <div className="mb-6 bg-surface-subtle rounded-2xl p-4 text-xs font-mono text-text-muted border border-card-border">
                     <div className="flex justify-between py-1.5">
-                      <span className="font-bold text-slate-400 uppercase tracking-wider text-[10px]">Database:</span>
+                      <span className="font-bold text-text-muted uppercase tracking-wider text-[10px]">Database:</span>
                       <span className="text-text-main font-bold">{db.connection.database}</span>
                     </div>
-                    <div className="flex justify-between py-1.5 border-t border-slate-200">
-                      <span className="font-bold text-slate-400 uppercase tracking-wider text-[10px]">Host:</span>
-                      <span className="text-slate-700 font-semibold">{db.connection.host}:{db.connection.port}</span>
+                    <div className="flex justify-between py-1.5 border-t border-card-border">
+                      <span className="font-bold text-text-muted uppercase tracking-wider text-[10px]">Host:</span>
+                      <span className="text-text-main font-semibold">{db.connection.host}:{db.connection.port}</span>
                     </div>
                   </div>
                 ) : (
-                  <div className="mb-6 bg-amber-50 text-amber-700 border border-amber-200 rounded-2xl p-4 text-xs text-center font-semibold flex items-center justify-center gap-2">
-                    <span className="text-amber-600 text-sm">⚠️</span> Connection settings not configured
+                  <div className="mb-6 bg-warning-soft text-warning-ink border border-warning-line rounded-2xl p-4 text-xs text-center font-semibold flex items-center justify-center gap-2">
+                    <span className="text-warning text-sm">⚠️</span> Connection settings not configured
                   </div>
                 )}
               </div>
@@ -184,7 +184,7 @@ export default function DashboardsManagement() {
                   <button
                     type="button"
                     onClick={() => openEditModal(db)}
-                    className="p-2.5 bg-white hover:bg-slate-50 text-slate-600 border border-card-border hover:border-slate-300 rounded-xl hover:text-slate-800 transition-all cursor-pointer"
+                    className="p-2.5 bg-card-bg hover:bg-surface-subtle text-text-muted border border-card-border hover:border-line-strong rounded-xl hover:text-text-main transition-all cursor-pointer"
                     title="Edit name/description"
                     aria-label={`Edit ${db.name}`}
                   >
@@ -205,7 +205,7 @@ export default function DashboardsManagement() {
                         }
                       });
                     }}
-                    className="p-2.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 hover:text-rose-700 rounded-xl transition-all cursor-pointer"
+                    className="p-2.5 bg-danger-soft hover:bg-danger-subtle border border-danger-line text-danger hover:text-danger-ink rounded-xl transition-all cursor-pointer"
                     title="Delete dashboard"
                     aria-label={`Delete ${db.name}`}
                   >
@@ -216,14 +216,14 @@ export default function DashboardsManagement() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <Link
                     href={`/admin/dashboard/${db.id}`}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-slate-50 border border-card-border px-3.5 py-2.5 text-xs font-bold text-text-main hover:text-indigo-600 transition-all"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-card-bg hover:bg-surface-subtle border border-card-border px-3.5 py-2.5 text-xs font-bold text-text-main hover:text-accent transition-all"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                     Open Dashboard
                   </Link>
                   <Link
                     href={`/super-admin/dashboards/${db.id}`}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white px-4 py-2.5 text-xs font-bold shadow-md shadow-indigo-600/10 border border-indigo-400/10 transition-all"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 text-on-accent px-4 py-2.5 text-xs font-bold shadow-md shadow-accent/10 border border-accent-line/10 transition-all"
                   >
                     Configure
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -233,7 +233,7 @@ export default function DashboardsManagement() {
             </div>
           ))
         ) : (
-          <div className="col-span-full bg-white border border-card-border p-16 text-center text-text-muted rounded-3xl font-medium">
+          <div className="col-span-full bg-card-bg border border-card-border p-16 text-center text-text-muted rounded-3xl font-medium">
             No dashboards created yet. Click the create button above to start your first dashboard setup.
           </div>
         )}
@@ -241,11 +241,11 @@ export default function DashboardsManagement() {
 
       {/* CREATE / EDIT MODAL */}
       {activeModal && (activeModal === 'create' || activeModal === 'edit') && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-card-border rounded-3xl max-w-md w-full p-7 shadow-2xl relative">
+        <div className="fixed inset-0 bg-scrim/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-card-bg border border-card-border rounded-3xl max-w-md w-full p-7 shadow-2xl relative">
             <button
               onClick={closeModal}
-              className="absolute top-5 right-5 text-text-muted hover:text-text-main p-1 hover:bg-slate-100 rounded-lg transition-all"
+              className="absolute top-5 right-5 text-text-muted hover:text-text-main p-1 hover:bg-surface-hover rounded-lg transition-all"
             >
               <X className="h-5 w-5" />
             </button>
@@ -254,7 +254,7 @@ export default function DashboardsManagement() {
             </h2>
 
             {error && (
-              <div className="mb-5 bg-red-50 border border-red-200 text-red-800 text-xs p-3.5 rounded-xl leading-relaxed">
+              <div className="mb-5 bg-danger-soft border border-danger-line text-danger-ink text-xs p-3.5 rounded-xl leading-relaxed">
                 {error}
               </div>
             )}
@@ -269,7 +269,7 @@ export default function DashboardsManagement() {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="block w-full rounded-xl border border-card-border bg-white py-3 px-4 text-text-main placeholder-slate-400 sm:text-sm"
+                  className="block w-full rounded-xl border border-card-border bg-card-bg py-3 px-4 text-text-main placeholder-slate-400 sm:text-sm"
                   placeholder="Sales Dashboard"
                 />
               </div>
@@ -281,7 +281,7 @@ export default function DashboardsManagement() {
                 <select
                   value={dataSourceId}
                   onChange={(e) => setDataSourceId(e.target.value)}
-                  className="block w-full rounded-xl border border-card-border bg-white py-3 px-4 text-text-main sm:text-sm"
+                  className="block w-full rounded-xl border border-card-border bg-card-bg py-3 px-4 text-text-main sm:text-sm"
                 >
                   <option value="">-- Configure DB Later --</option>
                   {dataSources?.map((ds) => (
@@ -299,7 +299,7 @@ export default function DashboardsManagement() {
                 <textarea
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  className="block w-full rounded-xl border border-card-border bg-white py-3 px-4 text-text-main placeholder-slate-400 sm:text-sm h-28 resize-none"
+                  className="block w-full rounded-xl border border-card-border bg-card-bg py-3 px-4 text-text-main placeholder-slate-400 sm:text-sm h-28 resize-none"
                   placeholder="Description of the database dashboard content"
                 />
               </div>
@@ -308,14 +308,14 @@ export default function DashboardsManagement() {
                 <button
                   type="button"
                   onClick={closeModal}
-                  className="rounded-xl bg-white border border-card-border px-5 py-2.5 text-sm font-semibold text-text-muted hover:bg-slate-50 hover:text-text-main cursor-pointer transition-all"
+                  className="rounded-xl bg-card-bg border border-card-border px-5 py-2.5 text-sm font-semibold text-text-muted hover:bg-surface-subtle hover:text-text-main cursor-pointer transition-all"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={createMutation.isPending || updateMutation.isPending}
-                  className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-500 cursor-pointer disabled:opacity-50 transition-all active:scale-95"
+                  className="rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-on-accent hover:bg-accent-hover cursor-pointer disabled:opacity-50 transition-all active:scale-95"
                 >
                   {activeModal === 'create' ? 'Create Dashboard' : 'Save Changes'}
                 </button>

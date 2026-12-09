@@ -193,12 +193,12 @@ export default function CustomSqlStudio({
   };
 
   return (
-    <div className="bg-white border border-card-border rounded-2xl p-5 sm:p-6.5 shadow-sm space-y-5">
+    <div className="bg-card-bg border border-card-border rounded-2xl p-5 sm:p-6.5 shadow-sm space-y-5">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-card-border pb-4">
         <div>
           <h3 className="text-base font-black text-text-main flex items-center gap-2">
-            <Database className="h-4 w-4 text-indigo-600" />
+            <Database className="h-4 w-4 text-accent" />
             {editingReportId ? 'Edit SQL report' : 'Build a report with SQL'}
           </h3>
           <p className="text-xs text-text-muted mt-0.5">
@@ -207,8 +207,8 @@ export default function CustomSqlStudio({
           </p>
         </div>
 
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 shrink-0 self-start">
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-success-soft border border-success-line text-[11px] font-bold text-success-ink shrink-0 self-start">
+          <ShieldCheck className="h-3.5 w-3.5 text-success" />
           Read-only SQL
         </span>
       </div>
@@ -225,7 +225,7 @@ export default function CustomSqlStudio({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Monthly Completed Revenue"
-            className="w-full rounded-xl border border-card-border px-3.5 py-2 text-sm text-text-main bg-white"
+            className="w-full rounded-xl border border-card-border px-3.5 py-2 text-sm text-text-main bg-card-bg"
           />
         </div>
         <div>
@@ -238,7 +238,7 @@ export default function CustomSqlStudio({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="What metric or report does this answer?"
-            className="w-full rounded-xl border border-card-border px-3.5 py-2 text-sm text-text-main bg-white"
+            className="w-full rounded-xl border border-card-border px-3.5 py-2 text-sm text-text-main bg-card-bg"
           />
         </div>
       </div>
@@ -247,7 +247,7 @@ export default function CustomSqlStudio({
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted mr-1">
               Starter Queries:
             </span>
             {starterSnippets.map((snip) => (
@@ -260,7 +260,7 @@ export default function CustomSqlStudio({
                   setPreviewResult(null);
                   setErrorMsg('');
                 }}
-                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 border border-card-border hover:border-indigo-200 text-[11px] font-semibold text-text-muted hover:text-indigo-700 cursor-pointer transition-colors"
+                className="px-2.5 py-1 rounded-lg bg-surface-hover hover:bg-accent-soft border border-card-border hover:border-accent-line text-[11px] font-semibold text-text-muted hover:text-accent-ink cursor-pointer transition-colors"
               >
                 {snip.label}
               </button>
@@ -270,29 +270,29 @@ export default function CustomSqlStudio({
           <button
             type="button"
             onClick={() => setShowSchemaRef(prev => !prev)}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white hover:bg-slate-50 border border-card-border text-[11px] font-bold text-text-main cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-card-bg hover:bg-surface-subtle border border-card-border text-[11px] font-bold text-text-main cursor-pointer"
           >
-            <TableIcon className="h-3.5 w-3.5 text-indigo-600" />
+            <TableIcon className="h-3.5 w-3.5 text-accent" />
             {showSchemaRef ? 'Hide Tables' : `Browse Tables (${visibleModels.length})`}
           </button>
         </div>
 
         {showSchemaRef && (
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-card-border space-y-2.5">
+          <div className="p-3.5 rounded-xl bg-surface-subtle border border-card-border space-y-2.5">
             <input
               type="text"
               value={tableSearch}
               onChange={(e) => setTableSearch(e.target.value)}
               placeholder="Filter tables or columns by name (click any table/column to insert)..."
-              className="w-full rounded-lg border border-card-border bg-white px-3 py-1.5 text-xs"
+              className="w-full rounded-lg border border-card-border bg-card-bg px-3 py-1.5 text-xs"
             />
             <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {filteredModels.map(m => (
-                <div key={m.id} className="bg-white border border-card-border rounded-lg p-2 space-y-1">
+                <div key={m.id} className="bg-card-bg border border-card-border rounded-lg p-2 space-y-1">
                   <button
                     type="button"
                     onClick={() => setSql(prev => `${prev}${prev.endsWith(' ') || !prev ? '' : ' '}\`${m.name}\``)}
-                    className="font-mono text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer text-left block truncate w-full"
+                    className="font-mono text-[11px] font-bold text-accent-ink hover:underline cursor-pointer text-left block truncate w-full"
                     title={`Insert table ${m.name}`}
                   >
                     {m.name}
@@ -303,7 +303,7 @@ export default function CustomSqlStudio({
                         key={f.id}
                         type="button"
                         onClick={() => setSql(prev => `${prev}${prev.endsWith(' ') || !prev ? '' : ' '}\`${f.name}\``)}
-                        className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 hover:bg-indigo-50 text-slate-700 cursor-pointer"
+                        className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-hover hover:bg-accent-soft text-text-main cursor-pointer"
                       >
                         {f.name}
                       </button>
@@ -321,14 +321,14 @@ export default function CustomSqlStudio({
           rows={5}
           spellCheck={false}
           placeholder="SELECT COUNT(*) AS total_orders FROM orders WHERE status = 'DELIVERED'"
-          className="w-full rounded-xl border border-card-border bg-slate-950 text-emerald-300 font-mono text-xs sm:text-sm p-4 leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+          className="w-full rounded-xl border border-card-border bg-inverse text-success-bright font-mono text-xs sm:text-sm p-4 leading-relaxed focus:outline-none focus:ring-2 focus:ring-focus/40"
         />
       </div>
 
       {/* Inline error */}
       {errorMsg && (
-        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
-          <AlertCircle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+        <div className="p-3.5 rounded-xl bg-danger-soft border border-danger-line text-xs text-danger-ink flex items-start gap-2">
+          <AlertCircle className="h-4 w-4 text-danger shrink-0 mt-0.5" />
           <span className="font-medium">{errorMsg}</span>
         </div>
       )}
@@ -339,7 +339,7 @@ export default function CustomSqlStudio({
           type="button"
           disabled={runPreviewMutation.isPending || !sql.trim()}
           onClick={() => runPreviewMutation.mutate()}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-inverse hover:bg-inverse-hover text-on-inverse text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
         >
           {runPreviewMutation.isPending ? (
             <>
@@ -348,7 +348,7 @@ export default function CustomSqlStudio({
             </>
           ) : (
             <>
-              <Play className="h-3.5 w-3.5 text-emerald-400" />
+              <Play className="h-3.5 w-3.5 text-success" />
               Run Preview
             </>
           )}
@@ -358,7 +358,7 @@ export default function CustomSqlStudio({
           <button
             type="button"
             onClick={onCancel}
-            className="px-3.5 py-2 rounded-xl bg-white border border-card-border text-xs font-bold text-text-muted hover:text-text-main cursor-pointer"
+            className="px-3.5 py-2 rounded-xl bg-card-bg border border-card-border text-xs font-bold text-text-muted hover:text-text-main cursor-pointer"
           >
             Discard draft
           </button>
@@ -367,7 +367,7 @@ export default function CustomSqlStudio({
             type="button"
             disabled={saveReportMutation.isPending || !name.trim() || !sql.trim()}
             onClick={() => saveReportMutation.mutate()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-card-bg hover:bg-accent-soft border border-accent-line text-accent-ink text-xs font-bold cursor-pointer disabled:opacity-50"
           >
             <Save className="h-3.5 w-3.5" />
             {saveReportMutation.isPending ? 'Saving...' : editingReportId ? 'Update Report' : 'Save as Report'}
@@ -377,7 +377,7 @@ export default function CustomSqlStudio({
             type="button"
             disabled={runPreviewMutation.isPending || !sql.trim()}
             onClick={handlePinClick}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-on-accent text-xs font-bold shadow-sm cursor-pointer disabled:opacity-50"
           >
             <Pin className="h-3.5 w-3.5" />
             Pin as KPI / Chart
@@ -387,13 +387,13 @@ export default function CustomSqlStudio({
 
       {/* Live Preview Table */}
       {previewResult && (
-        <div className="border border-card-border rounded-2xl overflow-hidden bg-slate-50/40">
-          <div className="px-4 py-2.5 bg-emerald-50/70 border-b border-emerald-200 flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+        <div className="border border-card-border rounded-2xl overflow-hidden bg-surface-subtle/40">
+          <div className="px-4 py-2.5 bg-success-soft/70 border-b border-success-line flex items-center justify-between text-xs">
+            <span className="inline-flex items-center gap-1.5 font-bold text-success-ink">
+              <CheckCircle2 className="h-4 w-4 text-success" />
               Query Result Preview
             </span>
-            <span className="text-[11px] font-semibold text-emerald-800">
+            <span className="text-[11px] font-semibold text-success-ink">
               Showing {previewResult.data.length} of {previewResult.totalCount} row(s)
             </span>
           </div>
@@ -404,8 +404,8 @@ export default function CustomSqlStudio({
             </div>
           ) : (
             <div className="overflow-x-auto max-h-72">
-              <table className="min-w-full divide-y divide-card-border text-xs bg-white">
-                <thead className="bg-slate-50">
+              <table className="min-w-full divide-y divide-card-border text-xs bg-card-bg">
+                <thead className="bg-surface-subtle">
                   <tr>
                     {previewResult.columns.map(col => (
                       <th
@@ -419,7 +419,7 @@ export default function CustomSqlStudio({
                 </thead>
                 <tbody className="divide-y divide-card-border">
                   {previewResult.data.map((row, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50">
+                    <tr key={idx} className="hover:bg-surface-subtle">
                       {previewResult.columns.map(col => (
                         <td key={col.name} className="px-4 py-2.5 whitespace-nowrap text-text-main font-medium">
                           <TableCellValue
