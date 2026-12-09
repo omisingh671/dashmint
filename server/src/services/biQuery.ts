@@ -100,6 +100,8 @@ export interface WidgetQueryResult {
   };
 }
 
+export class WidgetFilterApplicabilityError extends Error {}
+
 function assertSafeAlias(alias: string): string {
   if (!/^[a-zA-Z0-9_.\- ]{1,80}$/.test(alias)) {
     throw new Error(`Invalid column alias: ${alias}`);
@@ -282,7 +284,7 @@ async function runWidgetQuery(
   // Handle Custom Read-Only SQL Widget / KPI pinned by Super Admin
   if (config.customSql && config.customSql.trim()) {
     if (runtimeFilters.length || config.filters?.length) {
-      throw new Error('This SQL widget cannot apply the active filters. Clear those filters to see or export its SQL results.');
+      throw new WidgetFilterApplicabilityError('This SQL widget cannot apply the active filters. Clear those filters to see or export its SQL results.');
     }
     const isTableMode = (config.dimensions?.length || 0) === 0 && (config.metrics?.length || 0) === 0;
     const isChartMode = (config.dimensions?.length || 0) >= 1 && (config.metrics?.length || 0) >= 1;
@@ -646,7 +648,7 @@ async function runWidgetQuery(
   }
 
   if (csv && unappliedFilters.size) {
-    throw new Error(`This widget cannot apply these filters: ${[...unappliedFilters].join(', ')}. Clear them and retry the export.`);
+    throw new WidgetFilterApplicabilityError(`This widget cannot apply these filters: ${[...unappliedFilters].join(', ')}. Clear them and retry the export.`);
   }
   await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), config.baseTable, metrics, appliedJoins);
 

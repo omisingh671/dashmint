@@ -150,6 +150,89 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
     assert.ok(items.widgets.every(widget => !widget.title.includes('Unit Price')));
   });
 
+  const { data: page } = await superAdmin('POST', '/api/pages', {
+    status: 201,
+    body: {
+      dashboardId: dashboard.id, name: 'Shipment reconciliation',
+      slicers: [{ id: 'shipment', type: 'dropdown', table: events, field: 'label', label: 'Shipment' }]
+    }
+  });
+  const saveWidget = (title, type, queryConfig) => superAdmin('POST', `/api/pages/${page.id}/widgets`, {
+    status: 201, body: { title, type, queryConfig }
+  });
+  const dimensions = [{ key: 'shipment', table: events, field: 'label' }];
+  const shipmentQuery = {
+    baseTable: events, dimensions, sortBy: `${events}.id`, sortOrder: 'ASC', limit: 20
+  };
+  const { data: shipmentWidget } = await saveWidget('Shipment table', 'table', shipmentQuery);
+  const { data: sqlWidget } = await saveWidget('Shipment SQL table', 'table', {
+    baseTable: events, customSql: `SELECT id, label FROM ${mysql.escapeId(events)}`
+  });
+  const savedPage = { dashboardId: dashboard.id, pageId: page.id };
+  const shipmentRequest = { ...savedPage, widgetId: shipmentWidget.id };
+
+  await t.test('saved widget reads, filters, and previews follow the dashboard grant', async () => {
+    await admin('POST', '/api/widgets/query', { body: shipmentRequest, status: 403 });
+    const { data: grant } = await superAdmin('POST', '/api/assignments', {
+      body: { dashboardId: dashboard.id, userId: account.id, permissions: { read: true, export: false } }
+    });
+    const { data: list } = await admin('GET', `/api/pages/dashboard/${dashboard.id}`);
+    const savedSql = list.find(item => item.id === page.id).widgets.find(item => item.id === sqlWidget.id);
+    assert.equal(JSON.parse(savedSql.queryConfigJson).customSql, undefined);
+    const { data: details } = await admin('GET', `/api/dashboards/${dashboard.id}`);
+    assert.equal(details.canManageDashboard, false);
+
+    const { data: options } = await admin('POST', '/api/widgets/slicer-options', {
+      body: { ...savedPage, slicerId: 'shipment', search: 'Shipment 50025' }
+    });
+    assert.deepEqual(options.values, ['Shipment 50025']);
+    const { data: filtered } = await admin('POST', '/api/widgets/query', {
+      body: {
+        ...shipmentRequest,
+        runtime: { slicers: [{ table: events, field: 'label', operator: 'in', value: ['Shipment 50025'] }] }
+      }
+    });
+    assert.deepEqual(filtered.data, [{ shipment: 'Shipment 50025' }]);
+    await admin('POST', '/api/widgets/export', { body: shipmentRequest, status: 403 });
+
+    const preview = { dashboardId: dashboard.id, queryConfig: shipmentQuery, runtime: { limit: 1 } };
+    await admin('POST', '/api/widgets/preview', { body: preview, status: 403 });
+    const { data: previewResult } = await superAdmin('POST', '/api/widgets/preview', { body: preview });
+    assert.deepEqual(previewResult.data, [{ shipment: 'Shipment 1' }]);
+
+    const { data: chart } = await saveWidget('Shipments by label', 'bar', {
+      baseTable: events, dimensions,
+      metrics: [{ key: 'count', table: events, field: 'id', function: 'COUNT' }], limit: 2
+    });
+    const { data: timeline } = await saveWidget('Orders by month', 'line', {
+      baseTable: 'orders',
+      dimensions: [{ key: 'period', table: 'orders', field: 'ordered_at', timeGrain: 'month' }],
+      metrics: [{ key: 'count', table: 'orders', field: 'id', function: 'COUNT' }]
+    });
+    const { data: batch } = await admin('POST', '/api/widgets/query-batch', {
+      body: {
+        ...savedPage, widgets: [{ id: chart.id }, { id: shipmentWidget.id }],
+        runtime: { crossFilters: [{ table: events, field: 'label', operator: 'equals', value: 'Shipment 50025', sourceWidgetId: chart.id }] }
+      }
+    });
+    assert.equal(batch.results[chart.id].data.length, 2);
+    assert.deepEqual(batch.results[shipmentWidget.id].data, [{ shipment: 'Shipment 50025' }]);
+    const { data: daily } = await admin('POST', '/api/widgets/query-batch', {
+      body: { ...savedPage, widgets: [{ id: timeline.id, runtime: { timeGrain: 'day' } }] }
+    });
+    assert.equal(daily.results[timeline.id].columns[0].timeGrain, 'day');
+    assert.match(daily.results[timeline.id].data[0].period, /^\d{4}-\d{2}-\d{2}$/);
+
+    await superAdmin('POST', '/api/assignments', {
+      body: { dashboardId: dashboard.id, userId: account.id, permissions: { read: false, export: true } }
+    });
+    assert.deepEqual((await admin('GET', '/api/dashboards')).data, []);
+    await admin('GET', `/api/dashboards/${dashboard.id}`, { status: 403 });
+    await admin('POST', '/api/widgets/export', { body: shipmentRequest, status: 403 });
+    await superAdmin('DELETE', `/api/assignments/${grant.id}`);
+    await admin('POST', '/api/widgets/query', { body: shipmentRequest, status: 403 });
+  });
+
   await t.test('structured, SQL, table, and widget CSVs contain all matching rows', async () => {
     await shareReport(report.id, true);
     const standalone = await admin('GET', `/api/reports/${report.id}/export?search=Shipment+50025`);
@@ -163,23 +246,13 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
       body: { dashboardId: dashboard.id, userId: account.id, permissions: { read: true, export: true } }
     });
 
-    const widget = {
-      dashboardId: dashboard.id,
-      queryConfig: {
-        baseTable: events,
-        dimensions: [{ key: 'shipment', table: events, field: 'label' }],
-        sortBy: `${events}.id`,
-        sortOrder: 'ASC',
-        limit: 20
-      }
-    };
     const exports = await Promise.all([
       admin('GET', `/api/reports/${report.id}/export?sortBy=${events}.id`),
       admin('GET', `/api/reports/${custom.id}/export?sortBy=id`),
       admin('GET', `/api/query/${dashboard.id}/${events}/export?sortBy=id`),
-      admin('POST', '/api/widgets/export', { body: widget }),
+      admin('POST', '/api/widgets/export', { body: shipmentRequest }),
       admin('POST', '/api/widgets/export', {
-        body: { ...widget, queryConfig: { baseTable: events, customSql: `SELECT id, label FROM ${mysql.escapeId(events)}` }, runtime: { sortBy: 'id' } }
+        body: { ...savedPage, widgetId: sqlWidget.id, runtime: { sortBy: 'id' } }
       })
     ]);
     for (const csv of exports) {

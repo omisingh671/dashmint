@@ -73,6 +73,7 @@ export default function PinToDashboardModal({
   const [labelColumn, setLabelColumn] = useState('');
   const [format, setFormat] = useState<'default' | 'number' | 'currency' | 'percent'>('number');
   const [colSpan, setColSpan] = useState<number>(3);
+  const [alsoSaveReport, setAlsoSaveReport] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const effectivePageId = selectedPageId || pages?.[0]?.id || '';
@@ -278,10 +279,34 @@ export default function PinToDashboardModal({
         }
       });
 
-      return targetPageName;
+      let savedReport = false;
+      if (source.kind === 'sql' && alsoSaveReport) {
+        const colsJson = source.columns.map(c => ({
+          table: 'custom_sql',
+          field: c.name,
+          alias: c.displayName || c.name,
+          function: 'NONE'
+        }));
+        await api.post('/reports', {
+          dashboardId,
+          name: title.trim() || defaultTitle,
+          description: `Saved while pinning ${widgetType.toUpperCase()} widget to ${targetPageName}`,
+          baseTable: 'custom_sql',
+          customSql: source.sql,
+          columnsJson: JSON.stringify(colsJson),
+          joinsJson: '[]',
+          filtersJson: '[]'
+        });
+        savedReport = true;
+      }
+
+      return { pageName: targetPageName, savedReport };
     },
-    onSuccess: (pageName) => {
+    onSuccess: ({ pageName, savedReport }) => {
       queryClient.invalidateQueries({ queryKey: ['dashboard-pages', dashboardId] });
+      if (savedReport) {
+        queryClient.invalidateQueries({ queryKey: ['reports', dashboardId] });
+      }
       setErrorMsg('');
       onPinned(pageName);
       onClose();
@@ -465,6 +490,25 @@ export default function PinToDashboardModal({
               </select>
             </div>
           </div>
+
+          {source.kind === 'sql' && (
+            <label className="flex items-start gap-2.5 p-3 rounded-xl border border-card-border bg-slate-50 cursor-pointer hover:border-indigo-300 transition-colors">
+              <input
+                type="checkbox"
+                checked={alsoSaveReport}
+                onChange={(e) => setAlsoSaveReport(e.target.checked)}
+                className="mt-0.5 rounded border-card-border text-indigo-600 focus:ring-indigo-500"
+              />
+              <div>
+                <div className="text-xs font-bold text-text-main">
+                  Also save query to Custom Reports list
+                </div>
+                <div className="text-[11px] text-text-muted mt-0.5">
+                  Optional — keeps the SQL template in Custom Reports so it can also be previewed, exported, or assigned to Admins.
+                </div>
+              </div>
+            </label>
+          )}
 
           <div className="pt-4 border-t border-card-border flex items-center justify-end gap-2.5">
             <button

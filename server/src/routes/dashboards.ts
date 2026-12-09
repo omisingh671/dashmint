@@ -1,6 +1,6 @@
 import { Router, Response } from 'express';
 import prisma from '../lib/prisma.js';
-import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
+import { authenticateToken, readDashboardPermissions, requireDashboardAccess, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
 import { GlobalRole } from '@prisma/client';
 import {
@@ -63,6 +63,7 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> =
           }
         },
         include: {
+          assignments: { where: { userId: req.user!.id }, select: { permissionsJson: true } },
           dataSource: {
             select: {
               id: true,
@@ -74,7 +75,10 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> =
         },
         orderBy: { createdAt: 'desc' }
       });
-      return res.json(dashboards);
+      return res.json(dashboards.flatMap(({ assignments, ...dashboard }) => {
+        const permission = assignments[0] && readDashboardPermissions(assignments[0].permissionsJson);
+        return permission?.read ? [dashboard] : [];
+      }));
     }
   } catch (error) {
     console.error('Fetch dashboards error:', error);
@@ -133,25 +137,10 @@ router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Authen
 });
 
 // Get dashboard details (including linked dataSource & schema model visibility configuration)
-router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
-  const { id } = req.params;
-  const isSuper = req.user!.globalRole === GlobalRole.SUPER_ADMIN;
+router.get('/:dashboardId', requireDashboardAccess('read'), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { dashboardId: id } = req.params;
 
   try {
-    if (!isSuper) {
-      const assignment = await prisma.dashboardAssignment.findUnique({
-        where: {
-          userId_dashboardId: {
-            userId: req.user!.id,
-            dashboardId: id
-          }
-        }
-      });
-      if (!assignment) {
-        return res.status(403).json({ error: 'Forbidden: You do not have access to this dashboard' });
-      }
-    }
-
     const dashboard = await prisma.dashboard.findUnique({
       where: { id },
       include: {
@@ -192,6 +181,7 @@ router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
     // Provide backward-compatible connection & models properties alongside dataSource
     return res.json({
       ...dashboard,
+      canManageDashboard: req.user!.globalRole === GlobalRole.SUPER_ADMIN,
       connection: dashboard.dataSource
         ? {
             host: dashboard.dataSource.host,

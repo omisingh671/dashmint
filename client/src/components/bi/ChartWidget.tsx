@@ -40,9 +40,12 @@ interface ChartWidgetProps {
   isLoading: boolean;
   height?: number;
   currencySymbol?: string;
+  interactive?: boolean;
 }
 
-export default function ChartWidget({ widget, result, isLoading, height = 280, currencySymbol: defaultCurrency = '$' }: ChartWidgetProps) {
+export default function ChartWidget({
+  widget, result, isLoading, height = 280, currencySymbol: defaultCurrency = '$', interactive = true
+}: ChartWidgetProps) {
   const queryConfig = safeParseJson<WidgetQueryConfig>(widget.queryConfigJson, { baseTable: '' });
   const visual = safeParseJson<WidgetVisualConfig>(widget.visualConfigJson, {});
   const crossFilter = useBiFilterStore((s) => s.crossFilter);
@@ -56,10 +59,8 @@ export default function ChartWidget({ widget, result, isLoading, height = 280, c
     [result?.columns]
   );
   const primaryDimConfig = queryConfig.dimensions?.[0];
-  const isTimeSeries =
-    (primaryDimConfig?.timeGrain && primaryDimConfig.timeGrain !== 'none') ||
-    widget.type === 'line' ||
-    widget.type === 'area';
+  const canGroupTime = interactive && !queryConfig.customSql &&
+    primaryDimConfig?.timeGrain && primaryDimConfig.timeGrain !== 'none';
 
   const activeTimeGrain: TimeGrain =
     timeGrainOverrides[widget.id] || primaryDimConfig?.timeGrain || 'month';
@@ -258,7 +259,7 @@ export default function ChartWidget({ widget, result, isLoading, height = 280, c
   ]);
 
   const handlePointClick = (params: ECElementEvent) => {
-    if (!primaryDimConfig) return;
+    if (!interactive || queryConfig.customSql || !primaryDimConfig) return;
     // Time-bucket formatted labels (e.g. "2026-06" or "2026-Q2") aren't direct column equals; cross-filter raw categorical dims
     if (primaryDimConfig.timeGrain && primaryDimConfig.timeGrain !== 'none') return;
     const clickedVal = params.name;
@@ -290,7 +291,7 @@ export default function ChartWidget({ widget, result, isLoading, height = 280, c
           )}
         </div>
 
-        {isTimeSeries && visual.allowTimeGrainToggle !== false && (
+        {canGroupTime && visual.allowTimeGrainToggle !== false && (
           <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-card-border shrink-0">
             {(['day', 'week', 'month'] as TimeGrain[]).map((g) => (
               <button

@@ -26,6 +26,7 @@ import PowerBiCanvas from '@/components/bi/PowerBiCanvas';
 interface DashboardDetailResponse {
   id: string;
   name: string;
+  canManageDashboard?: boolean;
   description?: string | null;
   connection?: { database?: string } | null;
   dataSource?: {
@@ -80,7 +81,7 @@ export default function DashboardPortalHome() {
     );
   });
 
-  const isSuperAdmin = (dashboard?.assignments?.length ?? 0) === 0;
+  const isSuperAdmin = dashboard?.canManageDashboard === true;
   let hasExportPermission = isSuperAdmin;
   if (!isSuperAdmin && dashboard?.assignments?.[0]?.permissionsJson) {
     try {

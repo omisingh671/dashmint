@@ -56,16 +56,25 @@ export function requireGlobalRole(roles: GlobalRole[]) {
   };
 }
 
-export function requireDashboardAccess(action: 'read' | 'export') {
+export function readDashboardPermissions(permissionsJson: string): { read: boolean; export: boolean } | null {
+  try {
+    const permissions = JSON.parse(permissionsJson);
+    return { read: permissions?.read === true, export: permissions?.export === true };
+  } catch {
+    return null;
+  }
+}
+
+export function requireDashboardAccess(action: 'read' | 'export', ...additionalActions: Array<'read' | 'export'>) {
   return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     if (!req.user) {
       return res.status(401).json({ error: 'Unauthenticated' });
     }
 
     // Attempt to locate dashboardId from request parameters, body, or query
-    const dashboardId = req.params.dashboardId || req.body.dashboardId || req.query.dashboardId as string;
+    const dashboardId = req.params.dashboardId || req.body?.dashboardId || req.query.dashboardId;
 
-    if (!dashboardId) {
+    if (typeof dashboardId !== 'string' || !dashboardId.trim()) {
       return res.status(400).json({ error: 'dashboardId is required' });
     }
 
@@ -75,27 +84,27 @@ export function requireDashboardAccess(action: 'read' | 'export') {
     }
 
     // Check assignments for ADMIN role
-    const assignment = await prisma.dashboardAssignment.findUnique({
-      where: {
-        userId_dashboardId: {
-          userId: req.user.id,
-          dashboardId: dashboardId
-        }
-      }
-    });
-
-    if (!assignment) {
-      return res.status(403).json({ error: 'Forbidden: You do not have access to this dashboard' });
-    }
-
     try {
-      const permissions = JSON.parse(assignment.permissionsJson);
-      if (permissions && permissions[action] === true) {
-        return next();
+      const assignment = await prisma.dashboardAssignment.findUnique({
+        where: {
+          userId_dashboardId: { userId: req.user.id, dashboardId }
+        }
+      });
+
+      if (!assignment) {
+        return res.status(403).json({ error: 'Forbidden: You do not have access to this dashboard' });
       }
-      return res.status(403).json({ error: `Forbidden: Dashboard does not permit '${action}' action` });
-    } catch (err) {
-      return res.status(403).json({ error: 'Forbidden: Invalid assignment permissions' });
+
+      const permissions = readDashboardPermissions(assignment.permissionsJson);
+      if (!permissions) return res.status(403).json({ error: 'Forbidden: Invalid assignment permissions' });
+      const denied = [action, ...additionalActions].find(required => !permissions[required]);
+      if (denied) {
+        return res.status(403).json({ error: `Forbidden: Dashboard does not permit '${denied}' action` });
+      }
+      return next();
+    } catch (error) {
+      console.error('Dashboard permission check failed:', error);
+      return res.status(500).json({ error: 'Could not verify dashboard permissions' });
     }
   };
 }

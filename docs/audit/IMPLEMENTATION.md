@@ -48,3 +48,22 @@ The new checks cover missing tables and fields. Same-name type changes, changing
 - In Chrome, the super admin corrected a bad password without re-entering the other details. The wizard scanned two tables, showed one saved foreign key, then offered the saved source after a repeat submission. Reusing it and launching a dashboard showed two orders and ₹200, matching the fixture.
 
 The [connection suite](qa/connections.mjs) exercises the bad-password retry, empty schema, stalled handshake, abort during preflight, concurrent submits, incomplete legacy source, and a live dashboard query. It uses disposable databases and cleans up the fixture grants and records.
+
+## Saved widget authorization
+
+9 December 2026. DM-13 is implemented for the saved-widget API and the dashboard client.
+
+- Saved single queries and CSV exports take a dashboard ID, page ID and widget ID. Batch requests take saved widget IDs from the same page. The server loads the saved query definitions and applies the dashboard grant before running them. CSV exports require both read and export permission.
+- Dropdown options and runtime filters use saved controls on the current page. A chart selection must come from that page’s saved chart dimension. A time-grain override changes the saved time dimension. Viewers receive the chart metadata needed to render, while saved SQL stays on the server.
+- Super admins use the preview routes for unsaved queries and preview exports. The existing prompt-based authoring surface is also super-admin-only. Dashboard lists and details use the same read permission as widget execution.
+
+| API | Request scope |
+| --- | --- |
+| `POST /api/widgets/query`, `POST /api/widgets/export` | `dashboardId`, `pageId`, `widgetId`, optional runtime controls |
+| `POST /api/widgets/query-batch` | `dashboardId`, `pageId`, `widgets` as saved IDs and optional per-widget options, plus optional page runtime controls |
+| `POST /api/widgets/slicer-options` | `dashboardId`, `pageId`, `slicerId` and optional search or limit |
+| `POST /api/widgets/preview`, `POST /api/widgets/preview/batch`, `POST /api/widgets/preview/export` | Super-admin preview with a draft query definition |
+
+The [report regression suite](../../server/test/report-workflows.test.mjs) passed six tests on MySQL. It exercises report-only and dashboard grants, read and export permissions, revocation, author preview, dropdown values, cross-filtering, and time-grain changes. The saved structured and SQL widget exports each returned all 50,025 fixture rows. The 55 strict audit checks and seven connection tests passed. In the browser, a view-only admin changed the Status filter and time grouping. The saved Shipment filter returned one matching row, the SQL widget explained its filter limitation, and authoring and CSV controls were absent.
+
+Deploy the API and frontend together. Integrations using the earlier widget payload need to send saved IDs or use an authorized author preview. This change covers widget execution. Raw-table browsing and standalone report assignments continue to use their own policies.

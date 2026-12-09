@@ -139,10 +139,14 @@ test('connection wizard verifies and saves an entire source once', async t => {
     const { data: dashboard, status } = await request('POST', '/dashboards', { name: 'Order reconciliation', dataSourceId: id });
     assert.equal(status, 201);
     dashboardId = dashboard.id;
-    const query = await request('POST', '/widgets/query', {
-      dashboardId: dashboard.id,
+    const page = await request('POST', '/pages', { dashboardId, name: 'Sales' });
+    assert.equal(page.status, 201);
+    const widget = await request('POST', `/pages/${page.data.id}/widgets`, {
+      title: 'Order total', type: 'kpi',
       queryConfig: { baseTable: 'orders', metrics: [{ table: 'orders', field: 'amount', key: 'total', function: 'SUM' }] }
     });
+    assert.equal(widget.status, 201);
+    const query = await request('POST', '/widgets/query', { dashboardId, pageId: page.data.id, widgetId: widget.data.id });
     assert.deepEqual(query.data.data, [{ total: 200 }]);
   });
 

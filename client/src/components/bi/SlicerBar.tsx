@@ -9,23 +9,24 @@ import { useBiFilterStore } from '@/store/biFilterStore';
 
 interface DropdownSlicerProps {
   dashboardId: string;
+  pageId: string;
   slicer: SlicerConfig;
 }
 
-function DropdownSlicer({ dashboardId, slicer }: DropdownSlicerProps) {
+function DropdownSlicer({ dashboardId, pageId, slicer }: DropdownSlicerProps) {
   const dropdownSelections = useBiFilterStore((s) => s.dropdownSelections);
   const setDropdownValues = useBiFilterStore((s) => s.setDropdownValues);
 
   const selected = dropdownSelections[slicer.id] || [];
 
-  const { data } = useQuery<{ values: string[] }>({
-    queryKey: ['slicer-options', dashboardId, slicer.table, slicer.field],
+  const { data, isLoading, isError } = useQuery<{ values: string[] }>({
+    queryKey: ['slicer-options', dashboardId, pageId, slicer.id, slicer.table, slicer.field],
     queryFn: () =>
       api
         .post<{ values: string[] }>('/widgets/slicer-options', {
           dashboardId,
-          table: slicer.table,
-          field: slicer.field,
+          pageId,
+          slicerId: slicer.id,
           limit: 100
         })
         .then(res => res.data),
@@ -35,9 +36,10 @@ function DropdownSlicer({ dashboardId, slicer }: DropdownSlicerProps) {
   const options = data?.values || [];
 
   return (
-    <div className="flex items-center gap-1.5 bg-slate-50 border border-card-border rounded-xl px-2.5 py-1.5">
+    <label className="flex items-center gap-1.5 bg-slate-50 border border-card-border rounded-xl px-2.5 py-1.5">
       <span className="text-[11px] font-bold text-text-muted whitespace-nowrap">{slicer.label}:</span>
       <select
+        disabled={isLoading || isError}
         value={selected[0] || ''}
         onChange={(e) => {
           const val = e.target.value;
@@ -45,20 +47,22 @@ function DropdownSlicer({ dashboardId, slicer }: DropdownSlicerProps) {
         }}
         className="bg-transparent text-xs font-bold text-text-main focus:outline-none cursor-pointer max-w-37.5"
       >
-        <option value="">All</option>
+        <option value="">{isError ? 'Unavailable' : isLoading ? 'Loading…' : 'All'}</option>
         {options.map((opt) => (
           <option key={opt} value={opt}>
             {opt}
           </option>
         ))}
       </select>
-    </div>
+    </label>
   );
 }
 
 interface SlicerBarProps {
   dashboardId: string;
+  pageId: string;
   slicers: SlicerConfig[];
+  hasPageCrossFilter: boolean;
 }
 
 const DATE_PRESETS: Array<{ value: DatePreset; label: string }> = [
@@ -70,12 +74,12 @@ const DATE_PRESETS: Array<{ value: DatePreset; label: string }> = [
   { value: 'custom', label: 'Custom' }
 ];
 
-export default function SlicerBar({ dashboardId, slicers }: SlicerBarProps) {
+export default function SlicerBar({ dashboardId, pageId, slicers, hasPageCrossFilter }: SlicerBarProps) {
   const dateRange = useBiFilterStore((s) => s.dateRange);
   const setDatePreset = useBiFilterStore((s) => s.setDatePreset);
   const setCustomDateRange = useBiFilterStore((s) => s.setCustomDateRange);
   const dropdownSelections = useBiFilterStore((s) => s.dropdownSelections);
-  const crossFilter = useBiFilterStore((s) => s.crossFilter);
+  const crossFilter = useBiFilterStore((s) => hasPageCrossFilter ? s.crossFilter : null);
   const clearCrossFilter = useBiFilterStore((s) => s.clearCrossFilter);
   const resetAllFilters = useBiFilterStore((s) => s.resetAllFilters);
 
@@ -83,8 +87,8 @@ export default function SlicerBar({ dashboardId, slicers }: SlicerBarProps) {
   const dropdownSlicers = slicers.filter(s => s.type === 'dropdown');
 
   const hasActiveFilters =
-    dateRange.preset !== 'all' ||
-    Object.values(dropdownSelections).some(arr => arr.length > 0) ||
+    (Boolean(dateSlicer) && dateRange.preset !== 'all') ||
+    dropdownSlicers.some(slicer => (dropdownSelections[slicer.id]?.length ?? 0) > 0) ||
     crossFilter !== null;
 
   if (slicers.length === 0 && !crossFilter) return null;
@@ -138,7 +142,7 @@ export default function SlicerBar({ dashboardId, slicers }: SlicerBarProps) {
         )}
 
         {dropdownSlicers.map((s) => (
-          <DropdownSlicer key={s.id} dashboardId={dashboardId} slicer={s} />
+          <DropdownSlicer key={s.id} dashboardId={dashboardId} pageId={pageId} slicer={s} />
         ))}
 
         {crossFilter && (

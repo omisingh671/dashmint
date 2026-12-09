@@ -335,6 +335,7 @@ export default function AiPromptBar({
                   result={preview.result}
                   isLoading={false}
                   canExport={canExport}
+                  preview
                   currencySymbol={currencySymbol}
                   runtimeSlicers={runtimeSlicers}
                   runtimeCrossFilters={runtimeCrossFilters}
@@ -346,6 +347,7 @@ export default function AiPromptBar({
                   isLoading={false}
                   height={preview.proposal.layout.height === 'lg' ? 340 : 280}
                   currencySymbol={currencySymbol}
+                  interactive={false}
                 />
               )}
             </div>

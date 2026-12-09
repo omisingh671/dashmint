@@ -1,12 +1,30 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
-import { Check, Eye, Trash2, Plus, Edit2, Users, Pin, Database, Sliders, Sparkles } from 'lucide-react';
+import {
+  Check,
+  Eye,
+  Trash2,
+  Plus,
+  Edit2,
+  Users,
+  Pin,
+  Database,
+  Sliders,
+  Sparkles,
+  Hash,
+  BarChart3,
+  Table as TableIcon,
+  ExternalLink
+} from 'lucide-react';
 import { REPORT_PRESETS, ReportPreset } from '@/lib/presets';
-import { AdminUserSummary, SchemaModelMeta, getApiErrorMessage } from '@/lib/types';
+import { AdminUserSummary, SchemaModelMeta, TableRelationMeta, getApiErrorMessage } from '@/lib/types';
+import { DashboardPageModel, DashboardWidgetModel, WidgetQueryConfig, safeParseJson } from '@/lib/biTypes';
 import ConfirmationModal from '@/components/ConfirmationModal';
+import WidgetEditorDrawer from '@/components/bi/WidgetEditorDrawer';
 import ReportBuilderForm from './ReportBuilderForm';
 import CustomSqlStudio from './CustomSqlStudio';
 import PinToDashboardModal, { PinSource } from './PinToDashboardModal';
@@ -28,11 +46,29 @@ import {
 
 interface ReportsTabProps {
   dashboardId: string;
-  dashboard?: { models?: SchemaModelMeta[] };
+  dashboard?: {
+    models?: SchemaModelMeta[];
+    dataSource?: {
+      currencySymbol?: string;
+      relations?: TableRelationMeta[];
+    } | null;
+  };
 }
 
+const WIDGET_TYPE_LABELS: Record<string, string> = {
+  kpi: 'KPI Card',
+  bar: 'Bar Chart',
+  line: 'Line Chart',
+  area: 'Area Chart',
+  donut: 'Donut Chart',
+  table: 'Table'
+};
+
 export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) {
+  const queryClient = useQueryClient();
   const models = dashboard?.models || [];
+  const relations = dashboard?.dataSource?.relations || [];
+  const currencySymbol = dashboard?.dataSource?.currencySymbol || '$';
 
   const [reportsSuccess, setReportsSuccess] = useState('');
   const [reportsError, setReportsError] = useState('');
@@ -55,6 +91,12 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
     Record<string, { assigned: boolean; canExport: boolean; existingAssignmentId?: string }>
   >({});
   const [previewingReport, setPreviewingReport] = useState<ReportRecord | null>(null);
+  const [widgetFilter, setWidgetFilter] = useState<'all' | 'kpi' | 'chart' | 'table'>('all');
+  const [editingWidgetEntry, setEditingWidgetEntry] = useState<{
+    widget: DashboardWidgetModel;
+    pageId: string;
+    pageWidgetCount: number;
+  } | null>(null);
 
   const [selectedPresetId, setSelectedPresetId] = useState('');
   const [presetWarnings, setPresetWarnings] = useState<string[]>([]);
@@ -76,6 +118,48 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
     queryKey: ['reports', dashboardId],
     queryFn: () => api.get<ReportRecord[]>('/reports', { params: { dashboardId } }).then(res => res.data)
   });
+
+  const { data: dashboardPages, isLoading: loadingPages } = useQuery<DashboardPageModel[]>({
+    queryKey: ['dashboard-pages', dashboardId],
+    queryFn: () => api.get<DashboardPageModel[]>(`/pages/dashboard/${dashboardId}`).then(res => res.data)
+  });
+
+  const allWidgets = useMemo(() => {
+    if (!dashboardPages) return [];
+    return dashboardPages.flatMap((page) =>
+      (page.widgets || []).map((widget) => {
+        const qCfg = safeParseJson<Partial<WidgetQueryConfig>>(widget.queryConfigJson, {});
+        const isSql = widget.type !== undefined && (qCfg.baseTable === 'custom_sql' || !!qCfg.customSql);
+        return {
+          widget,
+          pageId: page.id,
+          pageName: page.name,
+          pageWidgetCount: page.widgets?.length || 0,
+          isSql,
+          baseTable: qCfg.baseTable || '—'
+        };
+      })
+    );
+  }, [dashboardPages]);
+
+  const widgetCounts = useMemo(() => {
+    let kpi = 0;
+    let chart = 0;
+    let table = 0;
+    for (const item of allWidgets) {
+      if (item.widget.type === 'kpi') kpi++;
+      else if (item.widget.type === 'table') table++;
+      else chart++;
+    }
+    return { all: allWidgets.length, kpi, chart, table };
+  }, [allWidgets]);
+
+  const filteredWidgets = useMemo(() => {
+    if (widgetFilter === 'all') return allWidgets;
+    if (widgetFilter === 'kpi') return allWidgets.filter(w => w.widget.type === 'kpi');
+    if (widgetFilter === 'table') return allWidgets.filter(w => w.widget.type === 'table');
+    return allWidgets.filter(w => w.widget.type !== 'kpi' && w.widget.type !== 'table');
+  }, [allWidgets, widgetFilter]);
 
   const { data: admins } = useQuery<AdminUserSummary[]>({
     queryKey: ['admins'],
@@ -159,6 +243,19 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
     },
     onError: (err: unknown) => {
       setReportsError(getApiErrorMessage(err, 'Failed to delete report'));
+      setReportsSuccess('');
+    }
+  });
+
+  const deleteWidgetMutation = useMutation({
+    mutationFn: (widgetId: string) => api.delete(`/pages/widgets/${widgetId}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['dashboard-pages', dashboardId] });
+      setReportsSuccess('Dashboard KPI / widget deleted successfully.');
+      setReportsError('');
+    },
+    onError: (err: unknown) => {
+      setReportsError(getApiErrorMessage(err, 'Failed to delete widget'));
       setReportsSuccess('');
     }
   });
@@ -674,6 +771,149 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
         </div>
       )}
 
+      {!isCreatingReport && (
+        <div className="bg-white border border-card-border rounded-2xl p-5 sm:p-6.5 shadow-md space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-card-border pb-5">
+            <div>
+              <h2 className="text-lg font-bold text-text-main">Dashboard KPIs &amp; Widgets</h2>
+              <p className="text-sm text-text-muted mt-1">
+                KPI cards, charts, and tables pinned directly to your dashboard pages (via SQL Studio, Ask AI, or Auto-Generate).
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'all', label: `All (${widgetCounts.all})` },
+                  { id: 'kpi', label: `KPIs (${widgetCounts.kpi})` },
+                  { id: 'chart', label: `Charts (${widgetCounts.chart})` },
+                  { id: 'table', label: `Tables (${widgetCounts.table})` }
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setWidgetFilter(pill.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    widgetFilter === pill.id
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                      : 'bg-white text-text-muted border-card-border hover:text-text-main hover:bg-slate-50'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+              <Link
+                href={`/admin/dashboard/${dashboardId}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                View Live
+              </Link>
+            </div>
+          </div>
+
+          {loadingPages ? (
+            <div className="py-10 text-center text-xs font-semibold text-text-muted">
+              Loading dashboard KPIs &amp; widgets...
+            </div>
+          ) : filteredWidgets.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-card-border text-sm text-text-main">
+                <thead>
+                  <tr className="text-[10px] text-text-muted font-bold uppercase tracking-widest text-left">
+                    <th className="pb-3 pr-4">Widget / KPI Title</th>
+                    <th className="pb-3 pr-4">Dashboard Page</th>
+                    <th className="pb-3 pr-4">Type</th>
+                    <th className="pb-3 pr-4">Source</th>
+                    <th className="pb-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-card-border font-medium">
+                  {filteredWidgets.map(({ widget, pageId, pageName, pageWidgetCount, isSql, baseTable }) => (
+                    <tr key={widget.id} className="hover:bg-slate-50 transition-colors">
+                      <td className="py-3.5 pr-4">
+                        <div className="font-bold text-text-main">{widget.title}</div>
+                        {widget.subtitle && (
+                          <div className="text-xs text-text-muted mt-0.5 font-normal">{widget.subtitle}</div>
+                        )}
+                      </td>
+                      <td className="py-3.5 pr-4 text-xs font-semibold text-text-main">
+                        {pageName}
+                      </td>
+                      <td className="py-3.5 pr-4">
+                        {widget.type === 'kpi' ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800">
+                            <Hash className="h-3 w-3" /> KPI Card
+                          </span>
+                        ) : widget.type === 'table' ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 border border-card-border text-[11px] font-bold text-text-main">
+                            <TableIcon className="h-3 w-3" /> Table
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700">
+                            <BarChart3 className="h-3 w-3" /> {WIDGET_TYPE_LABELS[widget.type] || widget.type}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3.5 pr-4">
+                        {isSql ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-700">
+                            <Database className="h-3 w-3" /> SQL Query
+                          </span>
+                        ) : (
+                          <span className="font-mono text-xs text-text-muted">{baseTable}</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 text-right">
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingWidgetEntry({
+                                widget,
+                                pageId,
+                                pageWidgetCount
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-white text-text-main border border-card-border hover:bg-slate-100 rounded-lg transition-all cursor-pointer"
+                            title="Edit KPI / Widget"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmConfig({
+                                isOpen: true,
+                                title: 'Delete Dashboard Widget',
+                                message: `Remove "${widget.title}" from "${pageName}"?`,
+                                onConfirm: () => {
+                                  deleteWidgetMutation.mutate(widget.id);
+                                  setConfirmConfig(prev => ({ ...prev, isOpen: false }));
+                                }
+                              })
+                            }
+                            disabled={deleteWidgetMutation.isPending}
+                            className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition-all cursor-pointer disabled:opacity-50"
+                            title="Delete Widget"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="p-10 border border-dashed border-card-border bg-slate-50 rounded-2xl text-center text-xs text-text-muted font-medium">
+              No matching widgets on this dashboard yet. Pin a KPI or chart from Smart SQL Query Studio or use Auto-Generate.
+            </div>
+          )}
+        </div>
+      )}
+
       <ReportAssignmentsModal
         report={assigningReport}
         admins={admins}
@@ -723,6 +963,26 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
           setReportsError('');
         }}
       />
+
+      {editingWidgetEntry && (
+        <WidgetEditorDrawer
+          key={`reports-tab-${editingWidgetEntry.widget.id}`}
+          isOpen={!!editingWidgetEntry}
+          onClose={() => setEditingWidgetEntry(null)}
+          dashboardId={dashboardId}
+          pageId={editingWidgetEntry.pageId}
+          models={models}
+          relations={relations}
+          currencySymbol={currencySymbol}
+          editingWidget={editingWidgetEntry.widget}
+          defaultOrder={editingWidgetEntry.pageWidgetCount}
+          onSaved={() => {
+            queryClient.invalidateQueries({ queryKey: ['dashboard-pages', dashboardId] });
+            setReportsSuccess(`Updated "${editingWidgetEntry.widget.title}".`);
+            setReportsError('');
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -23,6 +23,7 @@ interface TableWidgetProps {
   currencySymbol?: string;
   runtimeSlicers: WidgetFilter[];
   runtimeCrossFilters: WidgetFilter[];
+  preview?: boolean;
 }
 
 export default function TableWidget({
@@ -33,14 +34,15 @@ export default function TableWidget({
   canExport,
   currencySymbol = '$',
   runtimeSlicers,
-  runtimeCrossFilters
+  runtimeCrossFilters,
+  preview = false
 }: TableWidgetProps) {
-  const queryConfig = safeParseJson<WidgetQueryConfig>(widget.queryConfigJson, { baseTable: '' });
   const visual = safeParseJson<WidgetVisualConfig>(widget.visualConfigJson, {});
 
   const [localSortKey, setLocalSortKey] = useState<string>('');
   const [localSortDir, setLocalSortDir] = useState<'ASC' | 'DESC'>('DESC');
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
 
   const columns = result?.columns || [];
 
@@ -73,22 +75,30 @@ export default function TableWidget({
   const handleExport = async () => {
     if (!canExport || exporting) return;
     setExporting(true);
+    setExportError('');
     try {
-      const res = await fetch(`${API_BASE_URL}/widgets/export`, {
+      const path = preview ? 'preview/export' : 'export';
+      const definition = preview
+        ? { title: widget.title, queryConfig: safeParseJson<WidgetQueryConfig>(widget.queryConfigJson, { baseTable: '' }) }
+        : { pageId: widget.pageId, widgetId: widget.id };
+      const res = await fetch(`${API_BASE_URL}/widgets/${path}`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           dashboardId,
-          title: widget.title,
-          queryConfig,
+          ...definition,
           runtime: {
             slicers: runtimeSlicers,
             crossFilters: runtimeCrossFilters
           }
         })
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        const error = await res.json().catch(() => null) as { error?: string } | null;
+        setExportError(error?.error || 'Could not export this widget. Try again.');
+        return;
+      }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -98,6 +108,8 @@ export default function TableWidget({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+    } catch {
+      setExportError('Could not export this widget. Try again.');
     } finally {
       setExporting(false);
     }
@@ -126,6 +138,7 @@ export default function TableWidget({
         )}
       </div>
 
+      {exportError && <p role="alert" className="mb-2 text-xs text-rose-700">{exportError}</p>}
       <div className="flex-1 overflow-auto min-h-55 max-h-85 border border-card-border rounded-xl">
         {isLoading ? (
           <div className="h-full min-h-50 flex items-center justify-center">

@@ -86,8 +86,8 @@ try {
   const legacyUpload = await request('POST', `/dashboards/${dashboardId}/upload-schema`, { schemaText: 'invalid schema' });
   const afterLegacy = ok(await request('GET', `/data-sources/${source.id}`));
   compare('ING-07', [legacyUpload.status, afterLegacy.models.length], [400, 12]);
-  const widget = (queryConfig, runtime = {}) => request('POST', '/widgets/query', { dashboardId, queryConfig, runtime });
-  const widgetExport = (queryConfig, runtime = {}) => request('POST', '/widgets/export', { dashboardId, queryConfig, runtime });
+  const widget = (queryConfig, runtime = {}) => request('POST', '/widgets/preview', { dashboardId, queryConfig, runtime });
+  const widgetExport = (queryConfig, runtime = {}) => request('POST', '/widgets/preview/export', { dashboardId, queryConfig, runtime });
   const runMetric = async (queryConfig, runtime) => ok(await widget(queryConfig, runtime)).data[0]?.value;
   const saveReport = (name, definition) => request('POST', '/reports', { dashboardId, name, ...definition });
   const executeSql = (sql, params = {}) => request('POST', '/reports/sql-preview', { dashboardId, sql, ...params });
@@ -187,7 +187,7 @@ try {
   const saved = ok(await request('GET', '/pages/dashboard/' + dashboardId)).find(p => p.id === page.id);
   compare('LIF-02', [JSON.parse(saved.slicersJson)[0].field, saved.widgets.find(w => w.id === editable.id).type], ['status', 'donut']);
   const invalidWidget = saved.widgets.find(w => w.title === 'Invalid saved configuration');
-  const invalidBatch = invalidWidget ? ok(await request('POST', '/widgets/query-batch', {
+  const invalidBatch = invalidWidget ? ok(await request('POST', '/widgets/preview/batch', {
     dashboardId, widgets: [{ id: invalidWidget.id, queryConfig: JSON.parse(invalidWidget.queryConfigJson) }]
   })) : null;
   compare('LIF-03', { accepted: Boolean(invalidWidget), unusable: Boolean(invalidBatch?.results[invalidWidget.id].error) },
@@ -224,7 +224,7 @@ try {
       { baseTable: table, dimensions: [dimension(table, 'region')], metrics: [aggregate(table, 'amount')] },
       { baseTable: table, dimensions: [dimension(table, 'occurred_at', 'month', 'month')], metrics: [aggregate(table, 'amount')] }
     ];
-    return request('POST', '/widgets/query-batch', {
+    return request('POST', '/widgets/preview/batch', {
       dashboardId, widgets: configs.slice(0, chartCount).map((queryConfig, i) => ({ id: String(i), queryConfig })),
       ...(filtered ? { runtime: { slicers: [filter(table, 'status', 'PAID'), filter(table, 'occurred_at', '2025-01-01', 'between', '2025-01-02')] } } : {})
     });

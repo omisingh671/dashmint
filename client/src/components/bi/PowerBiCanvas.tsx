@@ -159,6 +159,12 @@ export default function PowerBiCanvas({
 
   const runtimeCrossFilters = useMemo<WidgetFilter[]>(() => {
     if (!crossFilter) return [];
+    const widget = widgets.find(candidate => candidate.id === crossFilter.sourceWidgetId);
+    if (!widget || widget.type === 'kpi' || widget.type === 'table') return [];
+    const config = safeParseJson<WidgetQueryConfig | null>(widget.queryConfigJson, null);
+    const field = config?.dimensions?.[0];
+    if (config?.customSql || !field || (field.timeGrain && field.timeGrain !== 'none') ||
+      field.table !== crossFilter.table || field.field !== crossFilter.field) return [];
     return [
       {
         table: crossFilter.table,
@@ -168,27 +174,21 @@ export default function PowerBiCanvas({
         sourceWidgetId: crossFilter.sourceWidgetId
       }
     ];
-  }, [crossFilter]);
+  }, [crossFilter, widgets]);
 
   const batchPayload = useMemo(() => {
     return {
       dashboardId,
-      widgets: widgets.map((w) => {
-        const q = safeParseJson<WidgetQueryConfig>(w.queryConfigJson, { baseTable: '' });
-        const grainOverride = timeGrainOverrides[w.id];
-        const nextDims =
-          grainOverride && q.dimensions && q.dimensions.length > 0
-            ? [{ ...q.dimensions[0], timeGrain: grainOverride }, ...q.dimensions.slice(1)]
-            : q.dimensions;
-
+      pageId: activePage?.id,
+      widgets: widgets.map(w => {
+        const override = timeGrainOverrides[w.id];
+        const config = override ? safeParseJson<WidgetQueryConfig | null>(w.queryConfigJson, null) : null;
+        const grain = config?.dimensions?.[0]?.timeGrain;
         return {
           id: w.id,
-          queryConfig: {
-            ...q,
-            dimensions: nextDims
-          },
           runtime: {
-            includeComparison: w.type === 'kpi'
+            includeComparison: w.type === 'kpi',
+            timeGrain: grain && grain !== 'none' && !config?.customSql ? override : undefined
           }
         };
       }),
@@ -197,7 +197,7 @@ export default function PowerBiCanvas({
         crossFilters: runtimeCrossFilters
       }
     };
-  }, [dashboardId, widgets, runtimeSlicers, runtimeCrossFilters, timeGrainOverrides]);
+  }, [dashboardId, activePage?.id, widgets, runtimeSlicers, runtimeCrossFilters, timeGrainOverrides]);
 
   const { data: batchRes, isLoading, isFetching, isPlaceholderData, isError, refetch } = useQuery<{
     results: Record<string, WidgetQueryResult>;
@@ -545,7 +545,7 @@ export default function PowerBiCanvas({
 
       {/* Main Page Workspace */}
       <div className="px-4 sm:px-6 lg:px-10 pb-8 flex-1 space-y-4 sm:space-y-5">
-        <AiPromptBar
+        {isSuperAdmin && <AiPromptBar
           dashboardId={dashboardId}
           activePageId={activePage?.id}
           widgetCount={widgets.length}
@@ -555,9 +555,14 @@ export default function PowerBiCanvas({
           runtimeSlicers={runtimeSlicers}
           runtimeCrossFilters={runtimeCrossFilters}
           onPinned={invalidateCanvas}
-        />
+        />}
 
-        <SlicerBar dashboardId={dashboardId} slicers={slicers} />
+        {activePage && <SlicerBar
+          dashboardId={dashboardId}
+          pageId={activePage.id}
+          slicers={slicers}
+          hasPageCrossFilter={runtimeCrossFilters.length > 0}
+        />}
 
         {widgets.length > 0 ? (
           <div className="grid grid-cols-12 gap-5">

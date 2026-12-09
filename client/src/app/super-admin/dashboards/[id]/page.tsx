@@ -11,13 +11,19 @@ import PrismaTab from './components/PrismaTab';
 import SchemaTab from './components/SchemaTab';
 import RelationsTab from './components/RelationsTab';
 import ReportsTab from './components/ReportsTab';
-import { SchemaModelMeta, getApiErrorMessage } from '@/lib/types';
+import { SchemaModelMeta, TableRelationMeta, getApiErrorMessage } from '@/lib/types';
 
 interface DashboardConfigResponse {
   id: string;
   name: string;
   description?: string | null;
-  dataSource?: { id: string; name: string; database: string } | null;
+  dataSource?: {
+    id: string;
+    name: string;
+    database: string;
+    currencySymbol?: string;
+    relations?: TableRelationMeta[];
+  } | null;
   connection?: { host: string; port: number; username: string; database: string; sslEnabled: boolean } | null;
   models?: SchemaModelMeta[];
 }

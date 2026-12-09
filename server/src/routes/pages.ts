@@ -12,6 +12,7 @@ import { createAuditLog } from '../services/audit.js';
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
 import { widgetQueryConfigSchema } from '../lib/widgetConfig.js';
 import { prepareWidgetCsv } from '../services/biQuery.js';
+import { readSavedWidgetConfig } from '../services/savedWidgets.js';
 
 class WidgetConfigurationError extends Error {}
 
@@ -67,7 +68,15 @@ router.get(
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }]
       });
 
-      return res.json(pages);
+      if (req.user!.globalRole === GlobalRole.SUPER_ADMIN) return res.json(pages);
+      return res.json(pages.map(page => ({
+        ...page,
+        widgets: page.widgets.map(widget => {
+          const config = readSavedWidgetConfig(widget.queryConfigJson);
+          const dimensions = config?.customSql ? undefined : config?.dimensions;
+          return { ...widget, queryConfigJson: JSON.stringify({ dimensions }) };
+        })
+      })));
     } catch (error) {
       console.error('Fetch dashboard pages error:', error);
       return res.status(500).json({ error: 'Internal server error' });

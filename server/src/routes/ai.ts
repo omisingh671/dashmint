@@ -1,14 +1,15 @@
 import { Router, Response } from 'express';
+import { GlobalRole } from '@prisma/client';
 import { z } from 'zod';
-import { authenticateToken, requireDashboardAccess, AuthenticatedRequest } from '../middleware/auth.js';
+import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { runAiDashboardPrompt, getStarterPromptsForDashboard } from '../services/aiPrompt.js';
 
 const router = Router();
 
-router.use(authenticateToken);
+router.use(authenticateToken, requireGlobalRole([GlobalRole.SUPER_ADMIN]));
 
 // GET /api/ai/suggestions/:dashboardId - Dynamic starter prompts based on dashboard schema
-router.get('/suggestions/:dashboardId', requireDashboardAccess('read'), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+router.get('/suggestions/:dashboardId', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   try {
     const prompts = await getStarterPromptsForDashboard(req.params.dashboardId);
     return res.json({ prompts });
@@ -19,7 +20,7 @@ router.get('/suggestions/:dashboardId', requireDashboardAccess('read'), async (r
 });
 
 // POST /api/ai/prompt - Parse plain-English prompt into a live validated widget preview
-router.post('/prompt', requireDashboardAccess('read'), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+router.post('/prompt', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const schema = z.object({
     dashboardId: z.string().min(1),
     prompt: z.string().min(2).max(400)
