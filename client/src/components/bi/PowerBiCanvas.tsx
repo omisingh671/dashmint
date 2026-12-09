@@ -299,6 +299,7 @@ export default function PowerBiCanvas({
       'page-widgets-batch',
       dashboardId,
       activePage?.id,
+      widgets.map(w => w.id),
       runtimeSlicers,
       runtimeCrossFilters,
       timeGrainOverrides
@@ -378,7 +379,12 @@ export default function PowerBiCanvas({
 
   const regenerateMutation = useMutation({
     mutationFn: () =>
-      api.post<{ pagesCreated: number; widgetsCreated: number; revisionId?: string | null }>(
+      api.post<{
+        pagesCreated: number;
+        widgetsCreated: number;
+        pages?: DashboardPageModel[];
+        revisionId?: string | null;
+      }>(
         `/dashboards/${dashboardId}/auto-generate`,
         { replaceExisting: true }
       ),
@@ -390,6 +396,9 @@ export default function PowerBiCanvas({
           ? `Regenerated ${res.data.pagesCreated} pages (${res.data.widgetsCreated} widgets). Previous layout was saved.`
           : `Generated ${res.data.pagesCreated} pages (${res.data.widgetsCreated} widgets).`
       );
+      if (Array.isArray(res.data.pages)) {
+        queryClient.setQueryData(['dashboard-pages', dashboardId], res.data.pages);
+      }
       router.replace(pathname, { scroll: false });
       invalidateCanvas();
     },
@@ -403,7 +412,11 @@ export default function PowerBiCanvas({
 
   const restoreRevisionMutation = useMutation({
     mutationFn: (revisionId: string) =>
-      api.post<{ pagesRestored: number; widgetsRestored: number }>(
+      api.post<{
+        pagesRestored: number;
+        widgetsRestored: number;
+        pages?: DashboardPageModel[];
+      }>(
         `/dashboards/${dashboardId}/revisions/${revisionId}/restore`
       ),
     onSuccess: (res) => {
@@ -412,6 +425,9 @@ export default function PowerBiCanvas({
       setGenerationNotice(
         `Restored previous layout (${res.data.pagesRestored} pages, ${res.data.widgetsRestored} widgets).`
       );
+      if (Array.isArray(res.data.pages)) {
+        queryClient.setQueryData(['dashboard-pages', dashboardId], res.data.pages);
+      }
       router.replace(pathname, { scroll: false });
       invalidateCanvas();
     },
