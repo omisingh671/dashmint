@@ -67,3 +67,18 @@ The [connection suite](qa/connections.mjs) exercises the bad-password retry, emp
 The [report regression suite](../../server/test/report-workflows.test.mjs) passed six tests on MySQL. It exercises report-only and dashboard grants, read and export permissions, revocation, author preview, dropdown values, cross-filtering, and time-grain changes. The saved structured and SQL widget exports each returned all 50,025 fixture rows. The 55 strict audit checks and seven connection tests passed. In the browser, a view-only admin changed the Status filter and time grouping. The saved Shipment filter returned one matching row, the SQL widget explained its filter limitation, and authoring and CSV controls were absent.
 
 Deploy the API and frontend together. Integrations using the earlier widget payload need to send saved IDs or use an authorized author preview. This change covers widget execution. Raw-table browsing and standalone report assignments continue to use their own policies.
+
+## Currency scope and report authoring
+
+Structured money totals use a single currency or an explicit currency grouping. For tables with a currency column, a saved exact filter or widget currency code scopes the rows. Grouped totals require a currency column in the output. Bar charts use currency as their only grouping, and tables can group by currency alongside other fields. Missing or invalid codes block grouped results and their CSV exports. A fixed code appears in result and export labels.
+
+For tables without a currency column, confirm the default currency in Data Sources if all amounts share that unit, or set a code on the individual widget. Existing symbols such as `$` and `₹` require confirmation. Review existing money widgets and reports before rollout. Custom SQL authors must explicitly scope or group money in the SQL itself. A currency-formatted pinned SQL metric also requires the author to declare the unit. Exchange-rate conversion is outside this release.
+
+| Workflow | Behavior |
+| --- | --- |
+| Edit widget | Super admins can edit the stored SQL or structured query, preview up to five rows, and save through the existing widget validation. |
+| Report Builder | Back to Reports and KPIs keeps the open report draft available to resume. Switching the builder mode keeps its draft during the visit. Discard is explicit. |
+| Report table | The toolbar offers 10, 25, 50, or 100 rows per page. Changing the selection returns to page one. CSV uses the full filtered result. |
+| Admin home | Assigned reports appear within the corresponding accessible dashboard card. Users with report-only access get a direct report card and retain report-level permissions. |
+
+The [MySQL regression](../../server/test/report-workflows.test.mjs) checks USD and INR totals against independent SQL, plus fixed and grouped widget CSVs, structured report CSVs, missing currency codes and role scope. Browser checks exercised SQL and structured query edits through reopen, report draft recovery, row-count changes and report-only access.

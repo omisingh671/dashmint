@@ -74,7 +74,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
 
   const [name, setName] = useState('');
   const [domainHint, setDomainHint] = useState('auto');
-  const [currencySymbol, setCurrencySymbol] = useState('₹');
+  const [currencySymbol, setCurrencySymbol] = useState('');
   const [host, setHost] = useState('127.0.0.1');
   const [port, setPort] = useState('3306');
   const [username, setUsername] = useState('root');
@@ -176,7 +176,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
 
   const connectAndScanMutation = useMutation({
     mutationFn: (signal: AbortSignal) => api.post<ScannedConnection>('/data-sources/connect', {
-      ...connection, name: name.trim() || undefined, domainHint, currencySymbol
+      ...connection, name: name.trim() || undefined, domainHint, currencySymbol: currencySymbol || undefined
     }, { signal, timeout: 120000 }),
     onSuccess: ({ data }, signal) => {
       if (signal.aborted) return;
@@ -480,7 +480,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
 
                 <div>
                   <label htmlFor="connection-currency" className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-1.5">
-                    Currency Symbol
+                    Default currency (optional)
                   </label>
                   <select
                     id="connection-currency"
@@ -488,11 +488,13 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
                     onChange={(e) => setCurrencySymbol(e.target.value)}
                     className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-3.5 text-sm text-text-main"
                   >
-                    <option value="₹">₹ INR</option>
-                    <option value="$">$ USD</option>
-                    <option value="€">€ EUR</option>
-                    <option value="£">£ GBP</option>
+                    <option value="">Choose later</option>
+                    <option value="INR">INR — Indian rupee</option>
+                    <option value="USD">USD — US dollar</option>
+                    <option value="EUR">EUR — Euro</option>
+                    <option value="GBP">GBP — British pound</option>
                   </select>
+                  <p className="mt-1 text-xs text-text-muted">Set this only for amounts stored in one currency without a currency column.</p>
                 </div>
 
                 <div className="sm:col-span-2 flex items-center justify-between pt-1">

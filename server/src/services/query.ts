@@ -4,6 +4,7 @@ import prisma from '../lib/prisma.js';
 import { decrypt } from '../lib/crypto.js';
 import { createReadOnlyCustomerPool } from '../lib/customerMysql.js';
 import { validateReportGrain } from './reportGrain.js';
+import { exactCurrencyCondition, invalidCurrencyCheck, isCurrencyField, requireValidGroupedCurrencies, resolveMoneyScope } from './currencyScope.js';
 
 
 interface QueryParams {
@@ -256,7 +257,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
 
   const dashboard = await prisma.dashboard.findUnique({
     where: { id: report.dashboardId },
-    select: { dataSourceId: true }
+    select: { dataSourceId: true, dataSource: { select: { currencySymbol: true } } }
   });
 
   if (!dashboard?.dataSourceId) {
@@ -264,18 +265,18 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   }
 
   // 1. Fetch all visible columns from platform DB to prevent SQL Injection
-  const visibleFields = await prisma.schemaField.findMany({
+  const knownFields = await prisma.schemaField.findMany({
     where: {
       schemaModel: {
         dataSourceId: dashboard.dataSourceId,
         isVisible: true
-      },
-      isVisible: true
+      }
     },
     include: {
       schemaModel: true
     }
   });
+  const visibleFields = knownFields.filter(field => field.isVisible);
 
   // Valid keys: "tableName.columnName"
   const validFieldKeys = new Set(visibleFields.map(f => `${f.schemaModel.name}.${f.name}`));
@@ -395,14 +396,48 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     }
   }
 
+  const currencyFields = new Map(knownFields.filter(field => isCurrencyField(field.name))
+    .map(field => [field.schemaModel.name, { table: field.schemaModel.name, field: field.name, type: field.type }]));
+  const nonAggregateColumns = selectedColumns.filter(col => !col.function || col.function === 'NONE');
+  const moneyCodes = new Map<ReportColumn, string>();
+  const currencyFilters = new Map<string, ReturnType<typeof exactCurrencyCondition>>();
+  const groupChecks: ReturnType<typeof invalidCurrencyCheck>[] = [];
+  for (const col of selectedColumns) {
+    const meta = visibleFields.find(f => f.schemaModel.name === col.table && f.name === col.field);
+    const scope = resolveMoneyScope({
+      metric: col,
+      aggregate: col.function,
+      format: meta?.displayFormat,
+      rowCurrency: currencyFields.get(col.table),
+      sourceCode: dashboard.dataSource?.currencySymbol,
+      filters,
+      groups: nonAggregateColumns
+    });
+    if (scope?.code) moneyCodes.set(col, scope.code);
+    if (scope?.filter) currencyFilters.set(`${scope.filter.table}.${scope.filter.field}`, exactCurrencyCondition(scope.filter));
+    if (scope?.group) groupChecks.push(invalidCurrencyCheck(scope.group, col));
+  }
+  for (const filter of currencyFilters.values()) {
+    whereConditions.push(filter.sql);
+    queryParams.push(filter.code);
+  }
   const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '';
+  if (groupChecks.length) {
+    const pool = await dbPoolManager.getPool(dataSourceId);
+    const invalidRows = groupChecks.map(check => `(${check.sql})`).join(' OR ');
+    const checks = [...whereConditions, `(${invalidRows})`];
+    const [rows] = await pool.query(
+      `SELECT 1 ${sqlFrom} WHERE ${checks.join(' AND ')} LIMIT 1`,
+      [...queryParams, ...groupChecks.flatMap(check => check.params)]
+    );
+    requireValidGroupedCurrencies(rows as unknown[]);
+  }
 
   // 5. Build GROUP BY clause if there are aggregate columns
   let groupByClause = '';
   const hasAggregation = selectedColumns.some(col => col.function && col.function !== 'NONE');
   if (hasAggregation) {
-    const nonAggregateFields = selectedColumns
-      .filter(col => !col.function || col.function === 'NONE')
+    const nonAggregateFields = nonAggregateColumns
       .map(col => `\`${col.table}\`.\`${col.field}\``);
     if (nonAggregateFields.length > 0) {
       groupByClause = `GROUP BY ${nonAggregateFields.join(', ')}`;
@@ -454,7 +489,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     }
     return {
       name: `${col.table}.${col.field}`, // alias name matching row key
-      displayName,
+      displayName: moneyCodes.has(col) ? `${displayName} (${moneyCodes.get(col)})` : displayName,
       type: fieldDef?.type || 'varchar',
       isPrimaryKey: fieldDef?.isPrimaryKey || false,
       function: col.function || 'NONE'

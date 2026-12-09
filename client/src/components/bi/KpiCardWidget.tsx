@@ -21,8 +21,9 @@ export default function KpiCardWidget({ widget, result, isLoading, currencySymbo
   const visual = safeParseJson<WidgetVisualConfig>(widget.visualConfigJson, {});
   const primaryMetricCol = result?.columns.find(c => c.role === 'metric') || result?.columns[0];
   const rawValue = primaryMetricCol ? result?.data?.[0]?.[primaryMetricCol.key] : null;
-  const format = visual.format || primaryMetricCol?.format || 'number';
-  const formattedValue = rawValue == null ? 'Unavailable' : formatBiValue(rawValue, format, visual.currencySymbol || currencySymbol);
+  const code = primaryMetricCol?.currencyCode;
+  const format = code ? 'currency' : visual.format || primaryMetricCol?.format || 'number';
+  const formattedValue = rawValue == null ? 'Unavailable' : formatBiValue(rawValue, format, code ? `${code} ` : visual.currencySymbol || currencySymbol);
   const delta = result?.comparison?.deltaPercent ?? null;
 
   return (

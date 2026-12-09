@@ -3,6 +3,7 @@ import { dbPoolManager } from './query.js';
 import { executeCustomSqlReport, prepareCustomSqlReport } from './customSql.js';
 import type { CsvQuery } from './csv.js';
 import { validateReportGrain } from './reportGrain.js';
+import { CurrencyScopeError, currencyCode, exactCurrencyCondition, invalidCurrencyCheck, isCurrencyField, requireValidGroupedCurrencies, resolveMoneyScope } from './currencyScope.js';
 
 export type TimeGrain = 'none' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 export type AggFunction = 'SUM' | 'COUNT' | 'COUNT_DISTINCT' | 'AVG' | 'MIN' | 'MAX' | 'NONE';
@@ -52,6 +53,7 @@ export interface WidgetFilter {
 
 export interface WidgetQueryConfig {
   baseTable: string;
+  currencyCode?: string;
   customSql?: string;
   valueField?: string;
   labelField?: string;
@@ -75,6 +77,8 @@ export interface WidgetRuntimeParams {
   crossFilters?: WidgetFilter[];
   includeTotal?: boolean;
   includeComparison?: boolean;
+  widgetType?: string;
+  format?: string;
 }
 
 export interface WidgetColumnMeta {
@@ -85,6 +89,8 @@ export interface WidgetColumnMeta {
   role: 'dimension' | 'metric';
   function: AggFunction;
   format?: string;
+  currencyCode?: string;
+  groupedCurrency?: boolean;
   timeGrain?: TimeGrain;
 }
 
@@ -272,7 +278,7 @@ async function runWidgetQuery(
 ): Promise<WidgetQueryResult | CsvQuery> {
   const dashboard = await prisma.dashboard.findUnique({
     where: { id: dashboardId },
-    select: { dataSourceId: true }
+    select: { dataSourceId: true, dataSource: { select: { currencySymbol: true } } }
   });
 
   if (!dashboard?.dataSourceId) {
@@ -286,11 +292,16 @@ async function runWidgetQuery(
     if (runtimeFilters.length || config.filters?.length) {
       throw new WidgetFilterApplicabilityError('This SQL widget cannot apply the active filters. Clear those filters to see or export its SQL results.');
     }
+    const code = currencyCode(config.currencyCode);
+    if ((config.currencyCode || runtime.format === 'currency' || config.metrics?.some(metric => metric.format === 'currency')) && !code) {
+      throw new CurrencyScopeError('Confirm the currency returned by this SQL query before displaying or exporting money totals.');
+    }
     const isTableMode = (config.dimensions?.length || 0) === 0 && (config.metrics?.length || 0) === 0;
     const isChartMode = (config.dimensions?.length || 0) >= 1 && (config.metrics?.length || 0) >= 1;
+    const valueLabel = (label: string) => code ? `${label} (${code})` : label;
     const sqlParams = {
       page: runtime.page || 1,
-      limit: isTableMode ? Math.min(200, runtime.limit ?? config.limit ?? 20) : Math.min(200, config.limit ?? 50),
+      limit: Math.min(200, runtime.limit ?? config.limit ?? (isTableMode ? 20 : 50)),
       search: runtime.search,
       sortBy: runtime.sortBy,
       sortOrder: runtime.sortOrder,
@@ -300,6 +311,13 @@ async function runWidgetQuery(
     const sqlRes = prepared
       ? { columns: prepared.columns, data: [] as Record<string, unknown>[], totalCount: 0 }
       : await executeCustomSqlReport(dashboardId, config.customSql, sqlParams);
+
+    if (!isTableMode && config.valueField && !sqlRes.columns.some(column => column.name === config.valueField)) {
+      throw new Error('The SQL query does not return the selected value column.');
+    }
+    if (isChartMode && config.labelField && !sqlRes.columns.some(column => column.name === config.labelField)) {
+      throw new Error('The SQL query does not return the selected label column.');
+    }
 
     if (isTableMode) {
       if (prepared) return prepared;
@@ -338,7 +356,7 @@ async function runWidgetQuery(
           ...prepared,
           columns: [
             { name: dimCfg.key, displayName: dimCfg.label || lblName || 'Category' },
-            { name: metCfg.key, displayName: metCfg.label || valName || 'Value' }
+            { name: metCfg.key, displayName: valueLabel(metCfg.label || valName || 'Value') }
           ],
           mapRow
         };
@@ -360,11 +378,12 @@ async function runWidgetQuery(
           {
             key: metCfg.key,
             name: valName || metCfg.field,
-            displayName: metCfg.label || valName || 'Value',
+            displayName: valueLabel(metCfg.label || valName || 'Value'),
             type: 'decimal',
             role: 'metric',
             function: metCfg.function || 'SUM',
-            format: metCfg.format || 'default'
+            format: code ? 'currency' : metCfg.format || 'default',
+            currencyCode: code
           }
         ]
       };
@@ -389,7 +408,7 @@ async function runWidgetQuery(
       return {
         ...prepared,
         sql: `${prepared.sql} LIMIT 1`,
-        columns: [{ name: metCfg.key, displayName: metCfg.label || valCol || 'KPI Value' }],
+        columns: [{ name: metCfg.key, displayName: valueLabel(metCfg.label || valCol || 'KPI Value') }],
         mapRow
       };
     }
@@ -401,24 +420,24 @@ async function runWidgetQuery(
         {
           key: metCfg.key,
           name: valCol || metCfg.field,
-          displayName: metCfg.label || valCol || 'KPI Value',
+          displayName: valueLabel(metCfg.label || valCol || 'KPI Value'),
           type: 'decimal',
           role: 'metric',
           function: metCfg.function || 'NONE',
-          format: metCfg.format || 'default'
+          format: code ? 'currency' : metCfg.format || 'default',
+          currencyCode: code
         }
       ]
     };
   }
 
-  const [visibleFields, relations] = await Promise.all([
+  const [knownFields, relations] = await Promise.all([
     prisma.schemaField.findMany({
       where: {
         schemaModel: {
           dataSourceId: dashboard.dataSourceId,
           isVisible: true
-        },
-        isVisible: true
+        }
       },
       include: {
         schemaModel: true
@@ -428,6 +447,9 @@ async function runWidgetQuery(
       where: { dataSourceId: dashboard.dataSourceId }
     })
   ]);
+  const visibleFields = knownFields.filter(field => field.isVisible);
+  const currencyFields = new Map(knownFields.filter(field => isCurrencyField(field.name))
+    .map(field => [field.schemaModel.name, { table: field.schemaModel.name, field: field.name, type: field.type }]));
 
   const validTables = new Set(visibleFields.map(f => f.schemaModel.name));
   const validFieldKeys = new Set(visibleFields.map(f => `${f.schemaModel.name}.${f.name}`));
@@ -512,11 +534,13 @@ async function runWidgetQuery(
       type: fMeta?.type || 'varchar',
       role: 'dimension',
       function: 'NONE',
-      format: fMeta?.displayFormat,
+      format: fMeta?.displayFormat === 'currency' ? 'number' : fMeta?.displayFormat,
       timeGrain: grain
     });
   }
 
+  const currencyFilters = new Map<string, ReturnType<typeof exactCurrencyCondition>>();
+  const groupChecks: ReturnType<typeof invalidCurrencyCheck>[] = [];
   for (const metric of metrics) {
     const keyRef = `${metric.table}.${metric.field}`;
     if (!validFieldKeys.has(keyRef)) {
@@ -547,14 +571,43 @@ async function runWidgetQuery(
     aliasToExpr.set(safeKey, expr);
 
     const fMeta = fieldMetaMap.get(keyRef);
+    const metricFormat = ['COUNT', 'COUNT_DISTINCT', 'NONE'].includes(fn) ? 'number'
+      : [metric.format, fMeta?.displayFormat, runtime.format].includes('currency') ? 'currency' : metric.format || fMeta?.displayFormat;
+    const rowCurrency = currencyFields.get(metric.table);
+    const scope = resolveMoneyScope({
+      metric,
+      aggregate: fn,
+      format: metricFormat,
+      rowCurrency,
+      declaredCode: config.currencyCode,
+      sourceCode: dashboard.dataSource?.currencySymbol,
+      filters: config.filters || [],
+      groups: dimensions.filter(dimension => !dimension.timeGrain || dimension.timeGrain === 'none')
+    });
+    if (scope?.filter) {
+      const { table, field } = scope.filter;
+      if (!validFieldKeys.has(`${table}.${field}`)) {
+        throw new CurrencyScopeError('Make the currency code field visible so the query can apply a currency filter.');
+      }
+      currencyFilters.set(`${table}.${field}`, exactCurrencyCondition(scope.filter));
+    }
+    if (scope?.group) {
+      if (runtime.widgetType && runtime.widgetType !== 'table' &&
+          (runtime.widgetType !== 'bar' || dimensions.length !== 1)) {
+        throw new CurrencyScopeError('Use a table or a bar chart grouped only by currency, or select one currency for this visual.');
+      }
+      groupChecks.push(invalidCurrencyCheck(scope.group, metric));
+    }
     columnsMeta.push({
       key: safeKey,
       name: keyRef,
-      displayName: metric.label || fMeta?.displayName || metric.field,
+      displayName: `${metric.label || fMeta?.displayName || metric.field}${scope?.code ? ` (${scope.code})` : ''}`,
       type: fMeta?.type || 'decimal',
       role: 'metric',
       function: fn,
-      format: metric.format || fMeta?.displayFormat
+      format: scope?.code ? 'currency' : scope?.group ? 'number' : metricFormat,
+      currencyCode: scope?.code,
+      groupedCurrency: !!scope?.group
     });
   }
 
@@ -653,8 +706,10 @@ async function runWidgetQuery(
   await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), config.baseTable, metrics, appliedJoins);
 
   const { conditions: builtConditions, params: builtParams } = buildWhereParts(directFilters, validFieldKeys, fieldTypeMap);
-  const conditions = [...builtConditions, ...existsConditions];
-  const params = [...builtParams, ...existsParams];
+  const currencyConditions = [...currencyFilters.values()].map(filter => filter.sql);
+  const currencyParams = [...currencyFilters.values()].map(filter => filter.code);
+  const conditions = [...builtConditions, ...existsConditions, ...currencyConditions];
+  const params = [...builtParams, ...existsParams, ...currencyParams];
 
   if (runtime.search && runtime.search.trim()) {
     const searchStr = `%${runtime.search.trim()}%`;
@@ -674,6 +729,16 @@ async function runWidgetQuery(
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const groupByClause = hasAggregation && groupByParts.length > 0 ? `GROUP BY ${groupByParts.join(', ')}` : '';
+  if (groupChecks.length) {
+    const pool = await dbPoolManager.getPool(dataSourceId);
+    const invalidRows = groupChecks.map(check => `(${check.sql})`).join(' OR ');
+    const checks = [...conditions, `(${invalidRows})`];
+    const [rows] = await pool.query(
+      `SELECT 1 ${sqlFrom} WHERE ${checks.join(' AND ')} LIMIT 1`,
+      [...params, ...groupChecks.flatMap(check => check.params)]
+    );
+    requireValidGroupedCurrencies(rows as unknown[]);
+  }
 
   // 4. Build ORDER BY clause
   let orderByClause = '';
@@ -787,8 +852,8 @@ async function runWidgetQuery(
           f === activeDateRange ? { ...f, value: prevStart, valueTo: prevEnd } : f
         );
         const prevWhere = buildWhereParts(prevFilters, validFieldKeys, fieldTypeMap);
-        const prevConds = [...prevWhere.conditions, ...existsConditions];
-        const prevAllParams = [...prevWhere.params, ...existsParams];
+        const prevConds = [...prevWhere.conditions, ...existsConditions, ...currencyConditions];
+        const prevAllParams = [...prevWhere.params, ...existsParams, ...currencyParams];
         const prevWhereSql = prevConds.length > 0 ? `WHERE ${prevConds.join(' AND ')}` : '';
         const prevSql = `SELECT ${selectParts[0]} ${sqlFrom} ${prevWhereSql}`;
         const [prevRows] = await pool.query(prevSql, prevAllParams);

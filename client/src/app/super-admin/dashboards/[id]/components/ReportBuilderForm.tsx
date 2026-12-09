@@ -91,13 +91,13 @@ export default function ReportBuilderForm({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
       {/* Left Column: Form Content */}
-      <div className="lg:col-span-2 bg-white border border-card-border rounded-2xl p-6.5 shadow-md space-y-6">
+      <div className="lg:col-span-2 bg-white border border-card-border rounded-2xl p-4 shadow-sm sm:p-6 space-y-6">
         <div className="border-b border-card-border pb-4">
           <h2 className="text-lg font-bold text-text-main">
-            {isEditing ? 'Edit Custom Report' : 'Create Custom Report'}
+            {isEditing ? 'Edit report' : 'Build a report'}
           </h2>
           <p className="text-xs text-text-muted mt-1">
-            Define report parameters, join tables, select fields, customize display order, and define default query constraints.
+            Choose a starting table and the columns readers should see. Add joins, filters, and sorting as needed.
           </p>
         </div>
 
@@ -106,8 +106,8 @@ export default function ReportBuilderForm({
             <div className="bg-slate-50 border border-card-border p-4.5 rounded-2xl space-y-3 relative overflow-hidden shadow-xs">
               <div className="absolute top-0 left-0 bottom-0 w-1 bg-indigo-500" />
               <div className="flex flex-col gap-1.5 pl-2.5">
-                <label className="block text-xs font-black text-indigo-700 uppercase tracking-widest font-mono">
-                  Load Business Pack Preset
+                <label htmlFor="report-template" className="block text-xs font-semibold text-indigo-700">
+                  Start from a template
                 </label>
                 <p className="text-[10px] text-text-muted font-medium">
                   Select a predefined report preset or auto-generate recommended reports using database analysis.
@@ -116,6 +116,7 @@ export default function ReportBuilderForm({
               <div className="flex flex-wrap items-center gap-3 pl-2.5">
                 <div className="max-w-sm flex-1 min-w-50">
                   <select
+                    id="report-template"
                     value={selectedPresetId}
                     onChange={(e) => onLoadPreset(e.target.value)}
                     className="block w-full rounded-xl border border-card-border bg-white py-2 px-3 text-xs text-text-main focus:border-indigo-500"
@@ -240,8 +241,9 @@ export default function ReportBuilderForm({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
             <div>
-              <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-2">Report Name</label>
+              <label htmlFor="visual-report-name" className="block text-xs font-bold text-text-muted mb-2">Report name</label>
               <input
+                id="visual-report-name"
                 type="text"
                 required
                 value={reportName}
@@ -252,9 +254,10 @@ export default function ReportBuilderForm({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-2">Description</label>
+              <label htmlFor="visual-report-description" className="block text-xs font-bold text-text-muted mb-2">Description (optional)</label>
               <input
                 type="text"
+                id="visual-report-description"
                 value={reportDescription}
                 onChange={(e) => setReportDescription(e.target.value)}
                 placeholder="Provides user orders alongside emails and profile data."
@@ -263,8 +266,9 @@ export default function ReportBuilderForm({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-2">Base Table</label>
+              <label htmlFor="visual-report-table" className="block text-xs font-bold text-text-muted mb-2">Starting table</label>
               <select
+                id="visual-report-table"
                 required
                 disabled={isEditing}
                 value={reportBaseTable}
@@ -273,6 +277,8 @@ export default function ReportBuilderForm({
                   setReportJoins([]);
                   setReportSelectedColumns([]);
                   setReportColumnAliases({});
+                  setReportColumnFunctions({});
+                  setReportDefaultSortColumn('');
                   setReportFilters([]);
                 }}
                 className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-4 text-text-main sm:text-sm disabled:opacity-50"
@@ -738,7 +744,7 @@ export default function ReportBuilderForm({
       {/* Right Column: Sticky Summary */}
       <div className="lg:col-span-1">
         <div className="lg:sticky lg:top-6 bg-white border border-card-border rounded-2xl p-6 shadow-md space-y-5">
-          <h3 className="text-sm font-bold text-text-main">Report Configuration Summary</h3>
+          <h3 className="text-sm font-bold text-text-main">Report summary</h3>
 
           <div className="divide-y divide-card-border text-xs font-semibold text-text-main space-y-3">
             <div className="flex justify-between pt-1">
@@ -759,7 +765,7 @@ export default function ReportBuilderForm({
             </div>
             <div className="flex justify-between pt-3">
               <span className="text-text-muted">Columns Selected</span>
-              <span className={reportSelectedColumns.length === 0 ? 'text-red-500 font-bold' : 'text-emerald-600 font-bold'}>
+              <span className="font-bold">
                 {reportSelectedColumns.length} selected
               </span>
             </div>
@@ -777,11 +783,11 @@ export default function ReportBuilderForm({
               <button
                 type="submit"
                 form="report-form"
-                disabled={isSubmitting || !reportName || !reportBaseTable || reportSelectedColumns.length === 0}
+                disabled={isSubmitting}
                 className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-5 py-3 text-sm font-bold text-white shadow-md transition-all cursor-pointer disabled:opacity-50"
               >
                 <Save className="h-4.5 w-4.5" />
-                {isEditing ? 'Update Report Configuration' : 'Create Report Configuration'}
+                {isSubmitting ? 'Saving…' : 'Save report'}
               </button>
             </div>
 
@@ -790,16 +796,9 @@ export default function ReportBuilderForm({
               onClick={onCancel}
               className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-text-muted hover:text-text-main border border-card-border rounded-xl bg-white hover:bg-slate-50 transition-all cursor-pointer"
             >
-              Cancel
+              Discard draft
             </button>
 
-            {(!reportName || !reportBaseTable || reportSelectedColumns.length === 0) && (
-              <div className="text-[10px] text-red-500 leading-normal bg-red-50/50 p-2.5 rounded-lg border border-red-100/50 space-y-0.5">
-                {!reportName && <div>• Report name is required</div>}
-                {!reportBaseTable && <div>• Base table is required</div>}
-                {reportSelectedColumns.length === 0 && <div>• Select at least one column</div>}
-              </div>
-            )}
           </div>
         </div>
       </div>

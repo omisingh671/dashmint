@@ -50,6 +50,7 @@ export interface WidgetFilter {
 
 export interface WidgetQueryConfig {
   baseTable: string;
+  currencyCode?: string;
   customSql?: string;
   valueField?: string;
   labelField?: string;
@@ -114,6 +115,8 @@ export interface WidgetColumnMeta {
   role: 'dimension' | 'metric';
   function: AggFunction;
   format?: string;
+  currencyCode?: string;
+  groupedCurrency?: boolean;
   timeGrain?: TimeGrain;
 }
 

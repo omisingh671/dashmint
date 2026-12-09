@@ -141,13 +141,21 @@ test('connection wizard verifies and saves an entire source once', async t => {
     dashboardId = dashboard.id;
     const page = await request('POST', '/pages', { dashboardId, name: 'Sales' });
     assert.equal(page.status, 201);
-    const widget = await request('POST', `/pages/${page.data.id}/widgets`, {
+    const widgetPath = `/pages/${page.data.id}/widgets`;
+    const definition = {
       title: 'Order total', type: 'kpi',
       queryConfig: { baseTable: 'orders', metrics: [{ table: 'orders', field: 'amount', key: 'total', function: 'SUM' }] }
+    };
+    const unscoped = await request('POST', widgetPath, definition);
+    assert.equal(unscoped.status, 400);
+    assert.match(unscoped.data.error, /confirm a single currency/i);
+    const widget = await request('POST', widgetPath, {
+      ...definition, queryConfig: { ...definition.queryConfig, currencyCode: 'INR' }
     });
     assert.equal(widget.status, 201);
     const query = await request('POST', '/widgets/query', { dashboardId, pageId: page.data.id, widgetId: widget.data.id });
     assert.deepEqual(query.data.data, [{ total: 200 }]);
+    assert.equal(query.data.columns[0].currencyCode, 'INR');
   });
 
   await t.test('a previously incomplete source is surfaced for repair', async () => {

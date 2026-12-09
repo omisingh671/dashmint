@@ -47,6 +47,12 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
   const count = 50025;
   const table = mysql.escapeId(`sample_ecommerce_db.${events}`);
   const composite = `qa_order_labels_${suffix}`;
+  const finance = `qa_financial_entries_${suffix}`;
+  const financeTable = mysql.escapeId(`sample_ecommerce_db.${finance}`);
+  await db.query(`CREATE TABLE ${financeTable} (id INT PRIMARY KEY, amount DECIMAL(26,4) NOT NULL, currency_code CHAR(3), state VARCHAR(16))`);
+  await db.query(`INSERT INTO ${financeTable} VALUES
+    (1, 9007199254740992.0100, 'USD', 'POSTED'), (2, 0.0200, 'USD', 'POSTED'),
+    (3, -0.0100, 'USD', 'VOID'), (4, 8210.0000, 'INR', 'POSTED')`);
   await db.query(`CREATE TABLE ${table} (id INT PRIMARY KEY, label VARCHAR(50) NOT NULL)`);
   await db.query(
     `CREATE TABLE ${mysql.escapeId(`sample_ecommerce_db.${composite}`)}
@@ -64,7 +70,7 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
     body: {
       name: `Regression ${suffix}`, host: '127.0.0.1', port: Number(platformUrl.port),
       username: 'dashmint_reader', password: fixturePassword, database: 'sample_ecommerce_db',
-      domainHint: 'ecommerce', currencySymbol: '$'
+      domainHint: 'ecommerce', currencySymbol: 'USD'
     }
   });
   await superAdmin('POST', `/api/data-sources/${source.id}/introspect`, { body: {} });
@@ -84,6 +90,68 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
   });
   const shareReport = (reportId, canExport) => superAdmin('POST', '/api/assignments/reports', {
     body: { reportId, userId: account.id, canExport }
+  });
+
+  await t.test('money totals require currency scope and match exact SQL across widgets, reports and CSV', async () => {
+    const state = { table: finance, field: 'state', operator: 'equals', value: 'POSTED' };
+    const metric = { table: finance, field: 'amount', function: 'SUM', key: 'total', format: 'currency' };
+    const currency = { table: finance, field: 'currency_code', key: 'currency' };
+    const [totals] = await db.query(
+      `SELECT currency_code, SUM(amount) AS total FROM ${financeTable} WHERE state = 'POSTED' GROUP BY currency_code`
+    );
+    const expected = Object.fromEntries(totals.map(row => [row.currency_code, row.total]));
+    assert.deepEqual(expected, { INR: '8210.0000', USD: '9007199254740992.0300' });
+
+    const { data: page } = await superAdmin('POST', '/api/pages', {
+      status: 201, body: { dashboardId: dashboard.id, name: 'Finance controls' }
+    });
+    const base = { baseTable: finance, metrics: [metric], filters: [state] };
+    const createWidget = (title, type, queryConfig, status = 201) => superAdmin('POST', `/api/pages/${page.id}/widgets`, {
+      status, body: { title, type, queryConfig, visualConfig: { format: 'currency' } }
+    });
+    const mixed = await createWidget('Unsafe total', 'kpi', base, 400);
+    assert.match(mixed.data.error, /Choose one currency/i);
+    await createWidget('Unsafe share of total', 'donut', { ...base, dimensions: [currency] }, 400);
+    const { data: kpi } = await createWidget('Posted USD', 'kpi', { ...base, currencyCode: 'USD' });
+    const { data: bar } = await createWidget('Posted totals by currency', 'bar', { ...base, dimensions: [currency] });
+    const savedPage = { dashboardId: dashboard.id, pageId: page.id };
+    const { data: result } = await superAdmin('POST', '/api/widgets/query', { body: { ...savedPage, widgetId: kpi.id } });
+    assert.equal(result.data[0].total, expected.USD);
+    assert.equal(result.columns[0].currencyCode, 'USD');
+    const { data: grouped } = await superAdmin('POST', '/api/widgets/query', { body: { ...savedPage, widgetId: bar.id } });
+    assert.deepEqual(Object.fromEntries(grouped.data.map(row => {
+      const [integer, decimals = ''] = String(row.total).split('.');
+      return [row.currency, `${integer}.${decimals.padEnd(4, '0')}`];
+    })), expected);
+    const { data: fixedCsv } = await superAdmin('POST', '/api/widgets/export', { body: { ...savedPage, widgetId: kpi.id } });
+    assert.match(fixedCsv, /\(USD\)/);
+    assert.ok(fixedCsv.includes(expected.USD));
+    const { data: groupedCsv } = await superAdmin('POST', '/api/widgets/export', { body: { ...savedPage, widgetId: bar.id } });
+    assert.match(groupedCsv, /"INR","8210(\.0+)?"/);
+    assert.ok(groupedCsv.includes(`"USD","${expected.USD}"`));
+
+    const definition = { baseTable: finance, filtersJson: [state], columnsJson: [metric] };
+    const invalidReport = await superAdmin('POST', '/api/reports', {
+      status: 422, body: { dashboardId: dashboard.id, name: 'Mixed total', ...definition }
+    });
+    assert.match(invalidReport.data.error, /Choose one currency/i);
+    const { data: currencyReport } = await saveReport('Currency reconciliation', {
+      ...definition, columnsJson: [currency, metric]
+    });
+    const { data: reportRows } = await superAdmin('GET', `/api/reports/${currencyReport.id}/query?limit=25`);
+    assert.deepEqual(Object.fromEntries(reportRows.data.map(row => [row[`${finance}.currency_code`], row[`${finance}.amount`]])), expected);
+    const { data: reportCsv } = await superAdmin('GET', `/api/reports/${currencyReport.id}/export`);
+    assert.ok(reportCsv.includes(`"INR","${expected.INR}"`));
+    assert.ok(reportCsv.includes(`"USD","${expected.USD}"`));
+
+    await db.query(`INSERT INTO ${financeTable} VALUES (5, 30, NULL, 'POSTED')`);
+    try {
+      const { data } = await superAdmin('POST', '/api/widgets/query', { status: 400, body: { ...savedPage, widgetId: bar.id } });
+      assert.match(data.error, /missing or invalid currency code/i);
+      await superAdmin('GET', `/api/reports/${currencyReport.id}/export`, { status: 422 });
+    } finally {
+      await db.query(`DELETE FROM ${financeTable} WHERE id = 5`);
+    }
   });
 
   await t.test('a view-only recipient can open the report without gaining dashboard access', async () => {

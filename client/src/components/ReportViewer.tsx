@@ -11,6 +11,7 @@ import { getApiErrorMessage } from '@/lib/types';
 
 export interface AssignedReport {
   id: string;
+  dashboardId: string;
   name: string;
   description?: string | null;
   assignments: Array<{ userId: string; canExport: boolean }>;
@@ -29,7 +30,7 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
   const [sortBy, setSortBy] = useState('');
   const [sortOrder, setSortOrder] = useState<'ASC' | 'DESC'>('ASC');
   const [page, setPage] = useState(1);
-  const limit = 10;
+  const [limit, setLimit] = useState(10);
 
   // Debounce search input
   useEffect(() => {
@@ -55,10 +56,11 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
 
   // Fetch Report dynamic query records using React Query
   const { data: queryData, isLoading: ql, error, refetch } = useQuery<ReportResult>({
-    queryKey: ['report-records', reportId, page, debouncedSearch, sortBy, sortOrder],
-    queryFn: () =>
+    queryKey: ['report-records', reportId, page, limit, debouncedSearch, sortBy, sortOrder],
+    queryFn: ({ signal }) =>
       api
         .get(`/reports/${reportId}/query`, {
+          signal,
           params: {
             page,
             limit,
@@ -175,25 +177,39 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
             placeholder="Quick search on string fields..."
           />
         </div>
-
-        <button
-          onClick={() => refetch()}
-          title="Refresh Data"
-          className="p-3 bg-white hover:bg-slate-50 text-text-muted hover:text-text-main rounded-xl border border-card-border cursor-pointer transition-all active:scale-95 shadow-sm"
-        >
-          <RefreshCw className="h-4 w-4" />
-        </button>
+        <div className="flex w-full items-center justify-between gap-3 sm:w-auto">
+          <label className="inline-flex shrink-0 items-center gap-2 text-sm font-medium text-text-muted">
+            Rows per page
+            <select
+              value={limit}
+              onChange={(event) => {
+                setLimit(Number(event.target.value));
+                setPage(1);
+              }}
+              className="rounded-lg border border-card-border bg-white px-2 py-2 font-semibold text-text-main"
+            >
+              {[10, 25, 50, 100].map(size => <option key={size} value={size}>{size}</option>)}
+            </select>
+          </label>
+          <button
+            onClick={() => refetch()}
+            aria-label="Refresh report rows"
+            className="p-3 bg-white hover:bg-slate-50 text-text-muted hover:text-text-main rounded-xl border border-card-border cursor-pointer transition-all active:scale-95 shadow-sm"
+          >
+            <RefreshCw aria-hidden="true" className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* Data Table Container */}
       <div className="bg-white border border-card-border rounded-2xl flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full shadow-md overflow-hidden relative z-10">
         {loading && (
-          <div className="absolute inset-0 bg-white/50 backdrop-blur-[2px] flex items-center justify-center z-20">
+          <div role="status" aria-label="Loading report rows" className="absolute inset-x-0 top-0 bottom-16 pointer-events-none bg-white/50 backdrop-blur-[2px] flex items-center justify-center z-20">
             <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent"></div>
           </div>
         )}
 
-        <div className="flex-1 overflow-x-auto min-h-0 w-full">
+        <div className="flex-1 overflow-auto min-h-0 w-full" aria-busy={loading}>
           <table className="min-w-full divide-y divide-card-border">
             <thead className="bg-slate-50 select-none border-b border-card-border">
               <tr>
@@ -257,7 +273,7 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
         <PaginationBar
           page={page}
           totalPages={totalPages}
-          totalCount={totalCount}
+          totalCount={queryData?.totalCount}
           loading={loading}
           onPageChange={setPage}
         />

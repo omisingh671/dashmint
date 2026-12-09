@@ -22,7 +22,9 @@ import {
   TimeGrain,
   WidgetJoin,
   WidgetLayoutConfig,
+  WidgetMetric,
   WidgetQueryConfig,
+  WidgetQueryResult,
   WidgetType,
   WidgetVisualConfig,
   safeParseJson
@@ -150,6 +152,10 @@ export default function WidgetEditorDrawer({
   const [subtitle, setSubtitle] = useState(initial.subtitle);
   const [customSql, setCustomSql] = useState(initial.customSql);
   const isCustomSqlWidget = !!initial.customSql;
+  const [valueField, setValueField] = useState(initial.rawQueryConfig?.valueField || '');
+  const [labelField, setLabelField] = useState(initial.rawQueryConfig?.labelField || '');
+  const [currencyCode, setCurrencyCode] = useState(initial.rawQueryConfig?.currencyCode || '');
+  const [queryText, setQueryText] = useState<string | null>(null);
   const [baseTable, setBaseTable] = useState(initial.baseTable);
   const [metricFn, setMetricFn] = useState<AggFunction>(initial.metricFn);
   const [metricField, setMetricField] = useState(initial.metricField);
@@ -310,118 +316,150 @@ export default function WidgetEditorDrawer({
     }
   });
 
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      if (isCustomSqlWidget && initial.rawQueryConfig) {
-        if (!customSql.trim()) throw new Error('Custom SQL query cannot be empty');
-        const preservedQueryConfig: WidgetQueryConfig = {
-          ...initial.rawQueryConfig,
-          customSql: customSql.trim(),
-          limit: type === 'kpi' ? 1 : limit
-        };
-        const existingLayout = editingWidget
-          ? safeParseJson<WidgetLayoutConfig>(editingWidget.layoutJson, { colSpan: 6, order: defaultOrder })
-          : { colSpan, order: defaultOrder };
-        return api.put(`/pages/widgets/${editingWidget!.id}`, {
-          title: title.trim() || 'Custom Metric',
-          subtitle: subtitle.trim() || null,
-          type,
-          layout: {
-            colSpan,
-            height,
-            order: existingLayout.order ?? defaultOrder
-          },
-          queryConfig: preservedQueryConfig,
-          visualConfig: {
-            format,
-            currencySymbol,
-            showLegend: type === 'donut'
-          }
-        });
+  const buildQueryConfig = (): WidgetQueryConfig => {
+    const saved = initial.rawQueryConfig;
+    const declaredCode = currencyCode.trim() || undefined;
+    if (isCustomSqlWidget && saved) {
+      if (!customSql.trim()) throw new Error('Enter a read-only SQL query.');
+      const value = valueField.trim() || undefined;
+      const label = labelField.trim() || undefined;
+      const chart = type !== 'kpi' && type !== 'table';
+      const metric: WidgetMetric = saved.metrics?.[0] || { key: 'metric_val', table: 'custom_sql', field: 'value', function: 'NONE' };
+      const dimension = saved.dimensions?.[0] || { key: 'group_key', table: 'custom_sql', field: 'category' };
+      return {
+        ...saved,
+        currencyCode: declaredCode,
+        customSql: customSql.trim(),
+        metrics: type === 'table' ? [] : [{ ...metric, field: value || metric.field }],
+        dimensions: chart ? [{ ...dimension, field: label || dimension.field }] : [],
+        valueField: type === 'table' ? undefined : value,
+        labelField: chart ? label : undefined,
+        limit: type === initial.type && limit === initial.limit ? saved.limit : type === 'kpi' ? 1 : limit
+      };
+    }
+    if (queryText !== null) {
+      let draft: unknown;
+      try {
+        draft = JSON.parse(queryText);
+      } catch {
+        throw new Error('The structured query must be valid JSON.');
       }
+      if (!draft || typeof draft !== 'object' || Array.isArray(draft) || 'customSql' in draft) {
+        throw new Error('Enter a structured query object. SQL widgets use the SQL editor.');
+      }
+      return draft as WidgetQueryConfig;
+    }
 
-      if (!baseTable) throw new Error('Please choose a data table');
+    if (!baseTable) throw new Error('Please choose a data table');
+    const unchangedFields = tableFields === initial.tableFields;
+    if (saved && type === initial.type && baseTable === initial.baseTable &&
+        metricFn === initial.metricFn && metricField === initial.metricField &&
+        dimSpec === initial.dimSpec && timeGrain === initial.timeGrain &&
+        sortMode === initial.sortMode && unchangedFields) {
+      return { ...saved, currencyCode: declaredCode, limit: limit === initial.limit ? saved.limit : limit };
+    }
 
-      let queryConfig: WidgetQueryConfig;
-      if (type === 'table') {
-        const chosenFields = tableFields.length > 0 ? tableFields : visibleFields.slice(0, 4).map(f => f.name);
-        queryConfig = {
-          baseTable,
-          dimensions: chosenFields.map(f => ({
-            key: `col_${f}`,
-            table: baseTable,
-            field: f,
-            label: visibleFields.find(vf => vf.name === f)?.displayName || f
-          })),
-          metrics: [],
-          limit: limit || 25
-        };
-      } else {
-        const selectedMetricMeta = visibleFields.find(f => f.name === metricField);
-        const metricKey = 'metric_val';
-        const metricObj = {
-          key: metricKey,
+    let queryConfig: WidgetQueryConfig;
+    if (type === 'table') {
+      const chosenFields = tableFields.length > 0 ? tableFields : visibleFields.slice(0, 4).map(f => f.name);
+      queryConfig = {
+        baseTable,
+        dimensions: chosenFields.map(f => ({
+          key: `col_${f}`,
           table: baseTable,
-          field: metricField || visibleFields[0]?.name || 'id',
-          label: selectedMetricMeta?.displayName || metricField,
-          function: metricFn,
-          format
-        };
+          field: f,
+          label: visibleFields.find(vf => vf.name === f)?.displayName || f
+        })),
+        metrics: [],
+        limit: limit || 25
+      };
+    } else {
+      const selectedMetricMeta = visibleFields.find(f => f.name === metricField);
+      const metricKey = 'metric_val';
+      const metricObj = {
+        key: metricKey,
+        table: baseTable,
+        field: metricField || visibleFields[0]?.name || 'id',
+        label: selectedMetricMeta?.displayName || metricField,
+        function: metricFn,
+        format
+      };
 
-        let joins: WidgetJoin[] = [];
-        const dimensions: WidgetQueryConfig['dimensions'] = [];
+      let joins: WidgetJoin[] = [];
+      const dimensions: WidgetQueryConfig['dimensions'] = [];
 
-        if (type !== 'kpi') {
-          if (dimSpec.startsWith('direct:')) {
-            const fName = dimSpec.slice('direct:'.length);
-            const fMeta = visibleFields.find(f => f.name === fName);
+      if (type !== 'kpi') {
+        if (dimSpec.startsWith('direct:')) {
+          const fName = dimSpec.slice('direct:'.length);
+          const fMeta = visibleFields.find(f => f.name === fName);
+          dimensions.push({
+            key: 'group_key',
+            table: baseTable,
+            field: fName,
+            label: fMeta?.displayName || fName,
+            timeGrain: fMeta?.semanticRole === 'date' ? timeGrain : 'none'
+          });
+        } else if (dimSpec.startsWith('joined:')) {
+          const opt = joinedDimOptions.find(o => o.value === dimSpec);
+          if (opt) {
+            joins = opt.joins;
             dimensions.push({
               key: 'group_key',
-              table: baseTable,
-              field: fName,
-              label: fMeta?.displayName || fName,
-              timeGrain: fMeta?.semanticRole === 'date' ? timeGrain : 'none'
+              table: opt.table,
+              field: opt.field,
+              label: opt.label
             });
-          } else if (dimSpec.startsWith('joined:')) {
-            const opt = joinedDimOptions.find(o => o.value === dimSpec);
-            if (opt) {
-              joins = opt.joins;
-              dimensions.push({
-                key: 'group_key',
-                table: opt.table,
-                field: opt.field,
-                label: opt.label
-              });
-            }
-          }
-          if (dimensions.length === 0) {
-            throw new Error('Please select a "Group By" column for this chart');
           }
         }
-
-        const dateFieldMeta = visibleFields.find(f => f.semanticRole === 'date');
-        queryConfig = {
-          baseTable,
-          joins,
-          dimensions,
-          metrics: [metricObj],
-          limit: type === 'kpi' ? 1 : limit,
-          ...(type === 'kpi' && dateFieldMeta
-            ? { dateField: { table: baseTable, field: dateFieldMeta.name } }
-            : {}),
-          ...(type !== 'kpi' && sortMode === 'dim_asc' && dimensions[0]
-            ? { sortBy: dimensions[0].key, sortOrder: 'ASC' }
-            : type !== 'kpi' && sortMode === 'metric_asc'
-              ? { sortBy: metricKey, sortOrder: 'ASC' }
-              : type !== 'kpi'
-                ? { sortBy: metricKey, sortOrder: 'DESC' }
-                : {})
-        };
+        if (dimensions.length === 0) {
+          throw new Error('Please select a "Group By" column for this chart');
+        }
       }
 
+      const dateFieldMeta = visibleFields.find(f => f.semanticRole === 'date');
+      queryConfig = {
+        baseTable,
+        joins,
+        dimensions,
+        metrics: [metricObj],
+        limit: type === 'kpi' ? 1 : limit,
+        ...(type === 'kpi' && dateFieldMeta
+          ? { dateField: { table: baseTable, field: dateFieldMeta.name } }
+          : {}),
+        ...(type !== 'kpi' && sortMode === 'dim_asc' && dimensions[0]
+          ? { sortBy: dimensions[0].key, sortOrder: 'ASC' }
+          : type !== 'kpi' && sortMode === 'metric_asc'
+            ? { sortBy: metricKey, sortOrder: 'ASC' }
+            : type !== 'kpi'
+              ? { sortBy: metricKey, sortOrder: 'DESC' }
+              : {})
+      };
+    }
+
+    if (saved?.baseTable === baseTable) {
+      queryConfig.filters = saved.filters;
+      queryConfig.dateField ??= saved.dateField;
+    }
+    return { ...queryConfig, currencyCode: declaredCode };
+  };
+
+  const preview = useMutation({
+    mutationFn: async () => {
+      const queryConfig = buildQueryConfig();
+      return api.post<WidgetQueryResult>('/widgets/preview', {
+        dashboardId, queryConfig, presentation: { widgetType: type, format },
+        runtime: { limit: Math.min(5, queryConfig.limit ?? 5) }
+      }).then(response => response.data);
+    }
+  });
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const queryConfig = buildQueryConfig();
       const existingLayout = editingWidget
         ? safeParseJson<WidgetLayoutConfig>(editingWidget.layoutJson, { colSpan: 6, order: defaultOrder })
         : { colSpan, order: defaultOrder };
+      const existingVisual = safeParseJson<WidgetVisualConfig>(editingWidget?.visualConfigJson, {});
 
       const payload = {
         title: title.trim() || 'Untitled Widget',
@@ -434,11 +472,13 @@ export default function WidgetEditorDrawer({
         },
         queryConfig,
         visualConfig: {
+          ...existingVisual,
           format,
           currencySymbol,
-          showLegend: true,
-          orientation: type === 'bar' && colSpan <= 6 ? 'horizontal' : 'vertical',
-          allowTimeGrainToggle: isSelectedDimDate
+          showLegend: existingVisual.showLegend ?? true,
+          orientation: type === initial.type && colSpan === initial.colSpan && existingVisual.orientation
+            ? existingVisual.orientation : type === 'bar' && colSpan <= 6 ? 'horizontal' : 'vertical',
+          allowTimeGrainToggle: !!queryConfig.dimensions?.some(dim => dim.timeGrain && dim.timeGrain !== 'none')
         }
       };
 
@@ -464,22 +504,25 @@ export default function WidgetEditorDrawer({
         <div className="px-6 py-4 border-b border-card-border flex items-center justify-between bg-slate-50">
           <div>
             <h2 className="text-base font-black text-text-main">
-              {editingWidget ? 'Tweak Widget' : 'Add Visual Widget'}
+              {editingWidget ? 'Edit widget' : 'Add widget'}
             </h2>
-            <p className="text-[11px] text-text-muted">Plain-English visual builder — no SQL required</p>
+            <p className="text-xs text-text-muted">Configure the visual and the query that supplies its data.</p>
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close widget editor"
             className="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-slate-200/60 cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto flex-1 space-y-5">
+        <div className="p-6 overflow-y-auto flex-1 space-y-5" onChangeCapture={() => {
+          if (preview.data || preview.error || preview.isPending) preview.reset();
+        }}>
           {error && (
-            <div className="bg-red-50 border border-red-200 text-red-800 text-xs p-3 rounded-xl flex items-start gap-2">
+            <div role="alert" className="bg-red-50 border border-red-200 text-red-800 text-xs p-3 rounded-xl flex items-start gap-2">
               <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
@@ -500,6 +543,7 @@ export default function WidgetEditorDrawer({
                     type="button"
                     onClick={() => {
                       setType(opt.type);
+                      preview.reset();
                       if (opt.type === 'kpi') {
                         setColSpan(3);
                         setHeight('sm');
@@ -551,23 +595,66 @@ export default function WidgetEditorDrawer({
           </div>
 
           {/* 3. Custom SQL OR Visual Data Table */}
-          {isCustomSqlWidget ? (
+          {editingWidget && !isCustomSqlWidget && (
+            <button
+              type="button"
+              aria-pressed={queryText !== null}
+              className="rounded-lg border border-card-border px-3 py-2 text-sm font-semibold text-indigo-700"
+              onClick={() => {
+                setError('');
+                preview.reset();
+                if (queryText !== null) {
+                  if (!window.confirm('Return to the visual fields and discard changes made in the query editor?')) return;
+                  setQueryText(null);
+                  return;
+                }
+                try {
+                  setQueryText(JSON.stringify(buildQueryConfig(), null, 2));
+                } catch (error) {
+                  setError(error instanceof Error ? error.message : 'Could not open the query editor.');
+                }
+              }}
+            >
+              {queryText === null ? 'View and edit query' : 'Use visual fields'}
+            </button>
+          )}
+          {queryText !== null ? (
+            <label className="block space-y-2 text-sm font-semibold">
+              Structured query (JSON)
+              <textarea value={queryText} onChange={event => { setQueryText(event.target.value); preview.reset(); }}
+                rows={14} spellCheck={false}
+                className="w-full rounded-xl border border-card-border bg-slate-950 p-3 font-mono text-xs text-white"
+              />
+            </label>
+          ) : isCustomSqlWidget ? (
             <div className="space-y-2 p-3.5 rounded-xl bg-slate-50 border border-indigo-200">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-indigo-900 uppercase tracking-wider">
-                  2. Custom Read-Only SQL (SELECT Only)
+                <label htmlFor="widget-sql" className="text-xs font-bold text-indigo-900">
+                  Read-only SQL query
                 </label>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                  SQL Preserved
-                </span>
               </div>
               <textarea
+                id="widget-sql"
                 value={customSql}
                 onChange={(e) => setCustomSql(e.target.value)}
-                rows={4}
+                rows={8}
                 spellCheck={false}
                 className="w-full rounded-xl border border-card-border bg-slate-950 text-emerald-300 font-mono text-xs p-3"
               />
+              {type !== 'table' && (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="text-xs font-semibold">Value column
+                    <input value={valueField} onChange={e => setValueField(e.target.value)}
+                      placeholder="Automatic" className="mt-1 w-full rounded-lg border border-card-border bg-white px-2 py-1.5" />
+                  </label>
+                  {type !== 'kpi' && (
+                    <label className="text-xs font-semibold">Label column
+                      <input value={labelField} onChange={e => setLabelField(e.target.value)}
+                        placeholder="Automatic" className="mt-1 w-full rounded-lg border border-card-border bg-white px-2 py-1.5" />
+                    </label>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
           <>
@@ -750,7 +837,7 @@ export default function WidgetEditorDrawer({
                 className="w-full rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-medium"
               >
                 <option value="default">Auto</option>
-                <option value="currency">Currency ({currencySymbol})</option>
+                <option value="currency">Currency</option>
                 <option value="number">Number</option>
                 <option value="percent">Percent (%)</option>
               </select>
@@ -773,7 +860,7 @@ export default function WidgetEditorDrawer({
               </select>
             </div>
 
-            {type !== 'kpi' && (
+            {type !== 'kpi' && queryText === null && (
               <>
                 <div>
                   <label className="block text-[11px] font-bold text-text-muted uppercase tracking-wider mb-1">
@@ -810,6 +897,47 @@ export default function WidgetEditorDrawer({
               </>
             )}
           </div>
+          {queryText === null && (type !== 'table' || format === 'currency') && (
+            <label className="block space-y-1 text-xs font-semibold text-text-main">
+              Currency code (optional)
+              <input value={currencyCode} onChange={event => setCurrencyCode(event.target.value.toUpperCase())}
+                maxLength={3} placeholder="e.g. INR" className="block w-full rounded-lg border border-card-border px-3 py-2"
+              />
+              <span className="block font-normal text-text-muted">
+                {isCustomSqlWidget
+                  ? 'Confirm the currency returned by the SQL query. Scope the SQL to that currency first.'
+                  : 'For money totals, use one currency or group a bar chart by the source currency column.'}
+              </span>
+            </label>
+          )}
+          {editingWidget && (
+            <section className="space-y-2 border-t border-card-border pt-4">
+              <button type="button" disabled={preview.isPending} onClick={() => preview.mutate()}
+                className="rounded-lg border border-card-border bg-white px-3 py-2 text-sm font-semibold text-indigo-700 disabled:opacity-50">
+                {preview.isPending ? 'Running query…' : 'Preview query'}
+              </button>
+              {preview.error && (
+                <p role="alert" className="text-sm text-red-800">
+                  {getApiErrorMessage(preview.error, preview.error.message)}
+                </p>
+              )}
+              {preview.data && (
+                <div role="status" className="overflow-x-auto">
+                  <p className="mb-2 text-xs text-text-muted">{preview.data.data.length} preview rows</p>
+                  {preview.data.data.length > 0 && (
+                    <table className="w-full text-left text-xs">
+                      <thead><tr>{preview.data.columns.map(col => <th key={col.key} scope="col" className="px-2 py-1">{col.displayName}</th>)}</tr></thead>
+                      <tbody>{preview.data.data.map((row, index) => (
+                        <tr key={index} className="border-t border-card-border">
+                          {preview.data!.columns.map(col => <td key={col.key} className="px-2 py-1">{String(row[col.key] ?? '—')}</td>)}
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
         </div>
 
         <div className="px-6 py-4 border-t border-card-border bg-slate-50 flex items-center justify-end gap-3">
@@ -827,7 +955,7 @@ export default function WidgetEditorDrawer({
             className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl shadow-sm cursor-pointer disabled:opacity-50"
           >
             {saveMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {editingWidget ? 'Save Widget Tweaks' : 'Add Widget'}
+            {editingWidget ? 'Save widget' : 'Add widget'}
           </button>
         </div>
       </div>

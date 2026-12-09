@@ -62,7 +62,7 @@ export function readSavedWidgetConfig(text: string): WidgetQueryConfig | null {
 export async function loadSavedWidgetPage(dashboardId: string, pageId: string) {
   const page = await prisma.dashboardPage.findFirst({
     where: { id: pageId, dashboardId },
-    select: { slicersJson: true, widgets: { select: { id: true, title: true, type: true, queryConfigJson: true } } }
+    select: { slicersJson: true, widgets: { select: { id: true, title: true, type: true, queryConfigJson: true, visualConfigJson: true } } }
   });
   if (!page) throw new SavedWidgetError('Dashboard page not found.', 404);
   const rawSlicers = parseStoredJson(page.slicersJson);
@@ -71,7 +71,10 @@ export async function loadSavedWidgetPage(dashboardId: string, pageId: string) {
     return parsed.success ? [parsed.data] : [];
   });
   const widgets = new Map(page.widgets.map(widget => [
-    widget.id, { title: widget.title, type: widget.type, config: readSavedWidgetConfig(widget.queryConfigJson) }
+    widget.id, {
+      title: widget.title, type: widget.type, config: readSavedWidgetConfig(widget.queryConfigJson),
+      format: z.object({ format: z.string().optional() }).safeParse(parseStoredJson(widget.visualConfigJson)).data?.format
+    }
   ]));
   return { slicers, widgets };
 }
@@ -120,7 +123,8 @@ export function resolveSavedWidget(page: SavedPage, widgetId: string, requested:
     queryConfig = { ...config, dimensions: [{ ...first, timeGrain }, ...otherDimensions] };
   }
   const runtime: WidgetRuntimeParams = {
-    ...options, crossFilters: crossFilters?.filter(filter => filter.sourceWidgetId !== widgetId)
+    ...options, crossFilters: crossFilters?.filter(filter => filter.sourceWidgetId !== widgetId),
+    widgetType: widget.type, format: widget.format
   };
   return { title: widget.title, queryConfig, runtime };
 }

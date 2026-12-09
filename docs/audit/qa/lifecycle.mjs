@@ -40,7 +40,7 @@ try {
   const newSource = async database => {
     const source = ok(await call('POST', '/data-sources', {
       name: `Lifecycle ${database} ${suffix}`, database, host: '127.0.0.1', port,
-      username: 'dashmint_reader', password: 'DashmintFixtureRead28'
+      username: 'dashmint_reader', password: 'DashmintFixtureRead28', currencySymbol: 'USD'
     }), 201);
     ok(await call('POST', `/data-sources/${source.id}/introspect`, {}));
     return source;

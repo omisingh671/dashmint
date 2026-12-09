@@ -12,7 +12,8 @@ import {
 } from '../services/savedWidgets.js';
 import { createAuditLog } from '../services/audit.js';
 import { sendCsv } from '../services/csv.js';
-import { widgetQueryConfigSchema } from '../lib/widgetConfig.js';
+import { widgetPresentationSchema, widgetQueryConfigSchema } from '../lib/widgetConfig.js';
+import { CurrencyScopeError } from '../services/currencyScope.js';
 
 const router = Router();
 router.use(authenticateToken);
@@ -22,11 +23,12 @@ const identifier = z.string().min(1);
 const savedPage = z.object({ dashboardId: identifier, pageId: identifier }).strict();
 const savedRequest = savedPage.extend({ widgetId: identifier, runtime: savedWidgetRuntimeSchema });
 const previewRequest = z.object({
-  dashboardId: identifier, title: z.string().optional(), queryConfig: widgetQueryConfigSchema, runtime: previewRuntimeSchema
+  dashboardId: identifier, title: z.string().optional(), queryConfig: widgetQueryConfigSchema, runtime: previewRuntimeSchema,
+  presentation: widgetPresentationSchema.optional()
 }).strict();
 
 function widgetError(req: AuthenticatedRequest, error: unknown, fallback: string) {
-  if (error instanceof SavedWidgetError || error instanceof WidgetFilterApplicabilityError) return error.message;
+  if (error instanceof SavedWidgetError || error instanceof WidgetFilterApplicabilityError || error instanceof CurrencyScopeError) return error.message;
   if (req.user?.globalRole === GlobalRole.SUPER_ADMIN && error instanceof Error) return error.message;
   return fallback;
 }
@@ -133,8 +135,8 @@ router.post('/preview', author, async (req: AuthenticatedRequest, res: Response)
   const parsed = previewRequest.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid widget preview payload.' });
   try {
-    const { dashboardId, queryConfig, runtime } = parsed.data;
-    return res.json(await executeWidgetQuery(dashboardId, queryConfig, runtime || {}));
+    const { dashboardId, queryConfig, runtime, presentation } = parsed.data;
+    return res.json(await executeWidgetQuery(dashboardId, queryConfig, { ...runtime, ...presentation }));
   } catch (error) {
     return failure(req, res, error, 'Could not preview the widget.');
   }
@@ -159,8 +161,8 @@ router.post('/preview/export', author, async (req: AuthenticatedRequest, res: Re
   const parsed = previewRequest.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid widget preview export payload.' });
   try {
-    const { dashboardId, queryConfig, title, runtime } = parsed.data;
-    await exportWidget(req, res, dashboardId, title || queryConfig.baseTable, queryConfig, runtime);
+    const { dashboardId, queryConfig, title, runtime, presentation } = parsed.data;
+    await exportWidget(req, res, dashboardId, title || queryConfig.baseTable, queryConfig, { ...runtime, ...presentation });
   } catch (error) {
     return failure(req, res, error, 'Could not export the widget preview.');
   }

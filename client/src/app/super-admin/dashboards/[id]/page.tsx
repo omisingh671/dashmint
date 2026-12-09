@@ -204,7 +204,7 @@ export default function DashboardConfig() {
           { id: 'prisma' as const, label: 'Upload Prisma Schema' },
           { id: 'schema' as const, label: `Configure Visible Tables (${dashboard?.models?.length || 0})` },
           { id: 'relations' as const, label: 'Table Relations' },
-          { id: 'reports' as const, label: 'Custom Reports Builder' }
+          { id: 'reports' as const, label: 'Report Builder' }
         ].map((tab) => (
           <button
             key={tab.id}

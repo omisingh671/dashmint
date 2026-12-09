@@ -65,7 +65,7 @@ export default function DataSourceDetailPage() {
     onSuccess: () => {
       refetch();
       queryClient.invalidateQueries({ queryKey: ['data-sources'] });
-      setBannerMsg('Default currency symbol updated.');
+      setBannerMsg('Default currency updated.');
     }
   });
 
@@ -189,15 +189,16 @@ export default function DataSourceDetailPage() {
 
         <div className="flex items-center gap-2.5 flex-wrap">
           <select
-            value={ds?.currencySymbol || '$'}
+            value={['INR', 'USD', 'EUR', 'GBP'].includes(ds?.currencySymbol || '') ? ds?.currencySymbol : ''}
             onChange={(e) => updateCurrencyMutation.mutate(e.target.value)}
-            aria-label="Currency symbol"
+            aria-label="Default currency for amounts without a currency column"
             className="rounded-xl border border-card-border bg-white px-3 py-2 text-xs font-bold text-text-main cursor-pointer"
           >
-            <option value="$">$ USD</option>
-            <option value="₹">₹ INR</option>
-            <option value="€">€ EUR</option>
-            <option value="£">£ GBP</option>
+            <option value="">Default currency unspecified</option>
+            <option value="INR">INR — Indian rupee</option>
+            <option value="USD">USD — US dollar</option>
+            <option value="EUR">EUR — Euro</option>
+            <option value="GBP">GBP — British pound</option>
           </select>
 
           <button

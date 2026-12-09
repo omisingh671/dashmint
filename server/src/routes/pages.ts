@@ -11,12 +11,12 @@ import {
 import { createAuditLog } from '../services/audit.js';
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
 import { widgetQueryConfigSchema } from '../lib/widgetConfig.js';
-import { prepareWidgetCsv } from '../services/biQuery.js';
+import { prepareWidgetCsv, type WidgetRuntimeParams } from '../services/biQuery.js';
 import { readSavedWidgetConfig } from '../services/savedWidgets.js';
 
 class WidgetConfigurationError extends Error {}
 
-async function validateWidgetConfig(dashboardId: string, input: unknown): Promise<string> {
+async function validateWidgetConfig(dashboardId: string, input: unknown, widgetType: string, visualInput: unknown): Promise<string> {
   try {
     const config: unknown = typeof input === 'string' ? JSON.parse(input) : input;
     const parsed = widgetQueryConfigSchema.safeParse(config);
@@ -30,7 +30,12 @@ async function validateWidgetConfig(dashboardId: string, input: unknown): Promis
     } else if (!data.dimensions?.length && !data.metrics?.length) {
       throw new WidgetConfigurationError('Select at least one field or measure for this widget.');
     }
-    const query = await prepareWidgetCsv(dashboardId, data);
+    const visual: unknown = typeof visualInput === 'string' ? JSON.parse(visualInput) : visualInput;
+    const presentation: WidgetRuntimeParams = {
+      widgetType,
+      format: z.object({ format: z.string().optional() }).safeParse(visual).data?.format
+    };
+    const query = await prepareWidgetCsv(dashboardId, data, presentation);
     if (!query.columns.length) {
       throw new WidgetConfigurationError('The query must return at least one column.');
     }
@@ -224,7 +229,10 @@ router.post(
       const widgetCount = await prisma.dashboardWidget.count({ where: { pageId } });
       const defaultLayout = { colSpan: parsed.data.type === 'kpi' ? 3 : 6, height: 'md', order: widgetCount };
 
-      const safeQueryConfigText = await validateWidgetConfig(page.dashboardId, parsed.data.queryConfigJson ?? parsed.data.queryConfig);
+      const safeQueryConfigText = await validateWidgetConfig(
+        page.dashboardId, parsed.data.queryConfigJson ?? parsed.data.queryConfig,
+        parsed.data.type, parsed.data.visualConfigJson ?? parsed.data.visualConfig
+      );
 
       const widget = await prisma.dashboardWidget.create({
         data: {
@@ -273,12 +281,14 @@ router.put(
         return res.status(400).json({ error: 'Invalid widget type' });
       }
 
-      const nextQueryConfigText =
-        queryConfigJson !== undefined
-          ? await validateWidgetConfig(existing.page.dashboardId, queryConfigJson)
-          : queryConfig !== undefined
-            ? await validateWidgetConfig(existing.page.dashboardId, queryConfig)
-            : existing.queryConfigJson;
+      const configChanged = queryConfigJson !== undefined || queryConfig !== undefined;
+      const visualChanged = type !== undefined || visualConfigJson !== undefined || visualConfig !== undefined;
+      const nextQueryConfigText = configChanged || visualChanged
+        ? await validateWidgetConfig(
+          existing.page.dashboardId, queryConfigJson ?? queryConfig ?? existing.queryConfigJson,
+          type ?? existing.type, visualConfigJson ?? visualConfig ?? existing.visualConfigJson
+        )
+        : existing.queryConfigJson;
 
       const updated = await prisma.dashboardWidget.update({
         where: { id: widgetId },

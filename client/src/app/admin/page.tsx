@@ -1,12 +1,35 @@
 'use client';
 
-import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import api from '@/lib/api';
 import Link from 'next/link';
-import { Database, ArrowRight, Shield } from 'lucide-react';
+import { ArrowRight, Database, FileText } from 'lucide-react';
+import api from '@/lib/api';
 import { DashboardSummary } from '@/lib/types';
 import type { AssignedReport } from '@/components/ReportViewer';
+
+function ReportLinks({ reports, dashboardId }: { reports: AssignedReport[]; dashboardId?: string }) {
+  if (!reports.length) return null;
+  return (
+    <details className="border-t border-card-border pt-3" open={!dashboardId || undefined}>
+      <summary className="cursor-pointer rounded-sm text-sm font-semibold text-text-main">
+        {reports.length} {reports.length === 1 ? 'report' : 'reports'}
+      </summary>
+      <ul className="mt-2 space-y-1">
+        {reports.map(report => (
+          <li key={report.id}>
+            <Link
+              href={dashboardId ? `/admin/dashboard/${dashboardId}/report/${report.id}` : `/admin/reports/${report.id}`}
+              className="flex items-center justify-between gap-2 rounded-lg px-2 py-2 text-sm text-indigo-700 hover:bg-indigo-50"
+            >
+              <span className="wrap-break-word">{report.name}</span>
+              <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 export default function AdminOverview() {
   const dashboardsQuery = useQuery<DashboardSummary[]>({
@@ -19,91 +42,69 @@ export default function AdminOverview() {
   });
   const dashboards = dashboardsQuery.data || [];
   const reports = reportsQuery.data || [];
+  const dashboardIds = new Set(dashboards.map(dashboard => dashboard.id));
+  const reportsByDashboard = new Map<string, AssignedReport[]>();
+  const standaloneReports: AssignedReport[] = [];
+  for (const report of reports) {
+    if (!dashboardIds.has(report.dashboardId)) {
+      standaloneReports.push(report);
+      continue;
+    }
+    const assigned = reportsByDashboard.get(report.dashboardId) || [];
+    assigned.push(report);
+    reportsByDashboard.set(report.dashboardId, assigned);
+  }
 
   if (dashboardsQuery.isPending || reportsQuery.isPending) {
     return (
       <div role="status" aria-label="Loading dashboards and reports" className="flex flex-1 items-center justify-center p-12">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent"></div>
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
       </div>
     );
   }
 
-  return (
-    <div className="flex-1 p-4 sm:p-8 lg:p-12 space-y-6 sm:space-y-8">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-black text-text-main tracking-tight">Your dashboards and reports</h1>
-      </div>
+  const cardClass = 'space-y-4 rounded-2xl border border-card-border bg-white p-5 shadow-sm sm:p-6';
 
+  return (
+    <div className="flex-1 space-y-6 p-4 sm:p-8 lg:p-12">
+      <h1 className="text-2xl font-black tracking-tight text-text-main sm:text-3xl">Your dashboards and reports</h1>
       {(dashboardsQuery.isError || reportsQuery.isError) && (
         <p role="alert" className="text-sm text-red-700">Some assignments could not be loaded. Refresh the page to try again.</p>
       )}
-      {reports.length > 0 && (
-        <section aria-labelledby="assigned-reports-heading" className="space-y-3">
-          <h2 id="assigned-reports-heading" className="text-lg font-bold">Assigned reports</h2>
-          <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {reports.map(report => (
-              <li key={report.id}>
-                <Link
-                  href={`/admin/reports/${report.id}`}
-                  className="flex h-full items-center justify-between gap-3 rounded-xl border border-card-border bg-white px-4 py-3 font-semibold hover:border-indigo-400"
-                >
-                  <span>
-                    {report.name}
-                    {report.description && <span className="block text-sm font-normal text-text-muted">{report.description}</span>}
-                  </span>
-                  <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0 text-indigo-600" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {dashboards.length > 0 && (
-        <section aria-labelledby="assigned-dashboards-heading" className="space-y-3">
-          <h2 id="assigned-dashboards-heading" className="text-lg font-bold">Dashboards</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {dashboards.map((db) => (
-              <div
-                key={db.id}
-                className="bg-white border border-card-border hover:border-slate-300 rounded-2xl p-6 flex flex-col justify-between transition-all duration-300 shadow-md glow-card"
-              >
-                <div>
-                  <div className="flex items-center gap-3.5 mb-5">
-                    <div className="p-3 bg-indigo-50 text-indigo-600 rounded-2xl border border-indigo-100">
-                      <Database className="h-5.5 w-5.5" />
-                    </div>
-                    <h3 className="text-lg font-black text-text-main tracking-tight leading-tight">{db.name}</h3>
-                  </div>
-
-                  <p className="text-text-muted text-sm font-medium line-clamp-3 mb-6 leading-relaxed">
-                    {db.description || <span className="text-slate-450 italic">No description provided</span>}
-                  </p>
-                </div>
-
-                <div className="border-t border-card-border pt-4 sm:pt-5 flex flex-wrap items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-1.5 text-xs text-indigo-750 font-bold bg-indigo-50 px-3 py-1.5 border border-indigo-150 rounded-xl whitespace-nowrap">
-                    <Shield className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
-                    Access Granted
-                  </span>
-
-                  <Link
-                    href={`/admin/dashboard/${db.id}`}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white px-4 sm:px-5 py-2.5 sm:py-3 text-xs font-bold transition-all shadow-md shadow-indigo-600/10 border border-indigo-400/10 whitespace-nowrap"
-                  >
-                    Enter Portal
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
-                </div>
+      <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2 xl:grid-cols-3">
+        {dashboards.map(dashboard => (
+          <article key={dashboard.id} className={cardClass}>
+            <div className="flex items-start gap-3">
+              <Database aria-hidden="true" className="h-10 w-10 shrink-0 rounded-xl bg-indigo-50 p-2.5 text-indigo-600" />
+              <div className="min-w-0">
+                <h2 className="wrap-break-word font-bold leading-tight text-text-main">{dashboard.name}</h2>
+                {dashboard.description && <p className="mt-1 text-sm text-text-muted">{dashboard.description}</p>}
               </div>
-            ))}
-          </div>
-        </section>
-      )}
+            </div>
+            <Link
+              href={`/admin/dashboard/${dashboard.id}`}
+              aria-label={`Open dashboard: ${dashboard.name}`}
+              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-bold text-white hover:bg-indigo-500"
+            >
+              Open dashboard <ArrowRight aria-hidden="true" className="h-4 w-4" />
+            </Link>
+            <ReportLinks dashboardId={dashboard.id} reports={reportsByDashboard.get(dashboard.id) || []} />
+          </article>
+        ))}
+        {standaloneReports.length > 0 && (
+          <article className={cardClass}>
+            <div className="flex items-center gap-3">
+              <FileText aria-hidden="true" className="h-10 w-10 shrink-0 rounded-xl bg-indigo-50 p-2.5 text-indigo-600" />
+              <h2 className="font-bold text-text-main">Reports shared with you</h2>
+            </div>
+            <ReportLinks reports={standaloneReports} />
+          </article>
+        )}
+      </div>
       {dashboards.length === 0 && reports.length === 0 && !dashboardsQuery.isError && !reportsQuery.isError && (
-        <div className="border border-dashed border-card-border p-12 text-center text-text-muted rounded-3xl font-medium">
-          You have no assigned dashboards or reports. Contact your system administrator to request access.
-        </div>
+        <p className="rounded-2xl border border-dashed border-card-border p-8 text-center text-text-muted">
+          You have no assigned dashboards or reports. Contact your administrator to request access.
+        </p>
       )}
     </div>
   );

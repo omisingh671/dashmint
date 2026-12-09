@@ -72,6 +72,7 @@ export default function PinToDashboardModal({
   const [valueColumn, setValueColumn] = useState('');
   const [labelColumn, setLabelColumn] = useState('');
   const [format, setFormat] = useState<'default' | 'number' | 'currency' | 'percent'>('number');
+  const [currencyCode, setCurrencyCode] = useState('');
   const [colSpan, setColSpan] = useState<number>(3);
   const [alsoSaveReport, setAlsoSaveReport] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -85,6 +86,9 @@ export default function PinToDashboardModal({
   const pinMutation = useMutation({
     mutationFn: async () => {
       if (!source) throw new Error('Nothing selected to pin');
+      if (format === 'currency' && (source.kind === 'sql' || source.report.customSql) && !currencyCode) {
+        throw new Error('Enter the currency returned by the SQL query.');
+      }
 
       let targetPageId = effectivePageId;
       let targetPageName = pages?.find(p => p.id === targetPageId)?.name || 'Overview';
@@ -272,7 +276,7 @@ export default function PinToDashboardModal({
           height: widgetType === 'kpi' ? 'sm' : 'md',
           order: activePageWidgetsCount
         },
-        queryConfig,
+        queryConfig: { ...queryConfig, currencyCode: format === 'currency' ? currencyCode || undefined : undefined },
         visualConfig: {
           format,
           showLegend: widgetType === 'donut'
@@ -468,7 +472,7 @@ export default function PinToDashboardModal({
                 className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-white"
               >
                 <option value="number">Number (1,250)</option>
-                <option value="currency">Currency (₹ / $)</option>
+                <option value="currency">Currency</option>
                 <option value="percent">Percent (%)</option>
                 <option value="default">Default</option>
               </select>
@@ -491,6 +495,20 @@ export default function PinToDashboardModal({
             </div>
           </div>
 
+          {format === 'currency' && (
+            <label className="block space-y-1 text-xs font-semibold">
+              Currency code
+              <input value={currencyCode} maxLength={3} placeholder="e.g. INR"
+                onChange={event => setCurrencyCode(event.target.value.trim().toUpperCase())}
+                className="block w-full rounded-lg border border-card-border px-3 py-2"
+              />
+              <span className="block font-normal text-text-muted">
+                {source.kind === 'sql' || source.report.customSql
+                  ? 'Enter the single currency already used by the SQL result.'
+                  : 'Optional when the report already filters to one currency or groups by currency.'}
+              </span>
+            </label>
+          )}
           {source.kind === 'sql' && (
             <label className="flex items-start gap-2.5 p-3 rounded-xl border border-card-border bg-slate-50 cursor-pointer hover:border-indigo-300 transition-colors">
               <input

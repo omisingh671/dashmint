@@ -65,8 +65,9 @@ export default function ChartWidget({
   const activeTimeGrain: TimeGrain =
     timeGrainOverrides[widget.id] || primaryDimConfig?.timeGrain || 'month';
 
-  const currencySymbol = visual.currencySymbol || defaultCurrency;
-  const metricFormat = visual.format || metricCols[0]?.format || 'number';
+  const code = metricCols[0]?.currencyCode;
+  const currencySymbol = code ? `${code} ` : visual.currencySymbol || defaultCurrency;
+  const metricFormat = code ? 'currency' : metricCols[0]?.groupedCurrency ? 'number' : visual.format || metricCols[0]?.format || 'number';
 
   const isSourceOfCrossFilter = crossFilter?.sourceWidgetId === widget.id;
   const rows = result?.data;
@@ -146,7 +147,11 @@ export default function ChartWidget({
       });
       const tooltip = {
         valueFormatter: (_value: unknown, index: number) =>
-          formatBiValue(rows[index]?.[mCol.key], visual.format || mCol.format || 'number', currencySymbol)
+          formatBiValue(
+            rows[index]?.[mCol.key],
+            mCol.currencyCode ? 'currency' : mCol.groupedCurrency ? 'number' : visual.format || mCol.format || 'number',
+            mCol.currencyCode ? `${mCol.currencyCode} ` : currencySymbol
+          )
       };
 
       if (widget.type === 'line' || widget.type === 'area') {

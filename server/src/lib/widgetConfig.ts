@@ -21,6 +21,7 @@ export const widgetFilterSchema = z.object({
 
 export const widgetQueryConfigSchema = z.object({
   baseTable: z.string().min(1),
+  currencyCode: z.string().regex(/^[A-Z]{3}$/).optional(),
   customSql: z.string().optional(),
   valueField: z.string().optional(),
   labelField: z.string().optional(),
@@ -63,4 +64,9 @@ export const widgetQueryConfigSchema = z.object({
   sortOrder: z.enum(['ASC', 'DESC']).optional(),
   limit: z.number().int().min(1).max(50000).optional(),
   dateField: z.object({ table: z.string().min(1), field: z.string().min(1) }).optional()
+});
+
+export const widgetPresentationSchema = z.object({
+  widgetType: z.enum(['kpi', 'bar', 'line', 'area', 'donut', 'table']).optional(),
+  format: z.string().optional()
 });

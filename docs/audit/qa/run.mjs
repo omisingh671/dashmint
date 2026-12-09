@@ -10,7 +10,7 @@ const database = 'dashmint_audit_customer';
 const login = { email: 'super@dashmint.com', password: 'adminpassword' };
 const connection = {
   database, host: '127.0.0.1', port, username: 'dashmint_reader', password: 'DashmintFixtureRead28',
-  domainHint: 'ecommerce', currencySymbol: '$'
+  domainHint: 'ecommerce', currencySymbol: 'USD'
 };
 const read = filename => readFile(new URL(filename, import.meta.url), 'utf8');
 const expected = JSON.parse(await read('expected.json'));

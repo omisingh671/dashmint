@@ -9,6 +9,7 @@ import { executeCustomSqlReport, prepareCustomSqlReport } from '../services/cust
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
 import { sendCsv } from '../services/csv.js';
 import { ReportGrainError } from '../services/reportGrain.js';
+import { CurrencyScopeError } from '../services/currencyScope.js';
 
 const router = Router();
 const unusableSourceResponse = {
@@ -35,8 +36,8 @@ function reportJson(value: unknown, fallback = '[]') {
   return value === undefined ? fallback : typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-async function validateJoinedReport(report: Parameters<typeof prepareReportRecords>[0], customSql: string | null) {
-  if (!customSql && JSON.parse(report.joinsJson || '[]').length > 0) {
+async function validateStructuredReport(report: Parameters<typeof prepareReportRecords>[0], customSql: string | null) {
+  if (!customSql) {
     await prepareReportRecords(report, {});
   }
 }
@@ -347,7 +348,7 @@ router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Authen
       defaultSortColumn,
       defaultSortOrder
     };
-    await validateJoinedReport(definition, validatedSql);
+    await validateStructuredReport(definition, validatedSql);
 
     const report = await prisma.report.create({
       data: {
@@ -367,7 +368,7 @@ router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Authen
 
     return res.status(201).json(report);
   } catch (error: any) {
-    if (error instanceof ReportGrainError) return res.status(422).json({ error: error.message });
+    if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     console.error('Create report error:', error);
     return res.status(error.message?.includes('Only') || error.message?.includes('Unsafe') ? 400 : 500).json({
       error: error.message || 'Internal server error'
@@ -401,7 +402,7 @@ router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Auth
       defaultSortColumn: defaultSortColumn !== undefined ? defaultSortColumn : report.defaultSortColumn,
       defaultSortOrder: defaultSortOrder !== undefined ? defaultSortOrder : report.defaultSortOrder
     };
-    await validateJoinedReport({ ...definition, dashboardId: report.dashboardId }, nextSql);
+    await validateStructuredReport({ ...definition, dashboardId: report.dashboardId }, nextSql);
 
     const updatedReport = await prisma.report.update({
       where: { id },
@@ -422,7 +423,7 @@ router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Auth
 
     return res.json(updatedReport);
   } catch (error) {
-    if (error instanceof ReportGrainError) return res.status(422).json({ error: error.message });
+    if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     console.error('Update report error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -494,7 +495,7 @@ router.get('/:id/query', async (req: AuthenticatedRequest, res: Response): Promi
 
     return res.json(results);
   } catch (error: any) {
-    if (error instanceof ReportGrainError) return res.status(422).json({ error: error.message });
+    if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     if (error instanceof ReportSourceUnavailable || isMissingMySqlObject(error)) {
       return res.status(409).json(unusableSourceResponse);
     }
@@ -551,7 +552,7 @@ router.get('/:id/export', async (req: AuthenticatedRequest, res: Response): Prom
       req.ip
     ));
   } catch (error: any) {
-    if (error instanceof ReportGrainError) return res.status(422).json({ error: error.message });
+    if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     if (error instanceof ReportSourceUnavailable || isMissingMySqlObject(error)) {
       return res.status(409).json(unusableSourceResponse);
     }

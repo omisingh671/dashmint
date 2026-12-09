@@ -182,7 +182,7 @@ export default function TableWidget({
                   {columns.map((col) => {
                     const raw = row[col.key];
                     const fmt = col.format || (col.type.toLowerCase().includes('date') ? 'date' : 'default');
-                    const display = formatBiValue(raw, fmt, visual.currencySymbol || currencySymbol);
+                    const display = formatBiValue(raw, fmt, col.currencyCode ? `${col.currencyCode} ` : visual.currencySymbol || currencySymbol);
                     return (
                       <td
                         key={col.key}

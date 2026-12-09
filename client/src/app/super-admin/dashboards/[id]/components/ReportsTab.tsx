@@ -6,6 +6,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import {
   Check,
+  ArrowLeft,
   Eye,
   Trash2,
   Plus,
@@ -73,6 +74,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
   const [reportsSuccess, setReportsSuccess] = useState('');
   const [reportsError, setReportsError] = useState('');
   const [isCreatingReport, setIsCreatingReport] = useState(false);
+  const [showDraft, setShowDraft] = useState(false);
   const [builderMode, setBuilderMode] = useState<'sql' | 'visual'>('visual');
   const [editingReport, setEditingReport] = useState<ReportRecord | null>(null);
   const [pinSource, setPinSource] = useState<PinSource | null>(null);
@@ -114,7 +116,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
     onConfirm: () => void;
   }>({ isOpen: false, title: '', message: '', onConfirm: () => {} });
 
-  const { data: reports, refetch: refetchReports } = useQuery<ReportRecord[]>({
+  const { data: reports, isPending: loadingReports, isError: failedReports, refetch: refetchReports } = useQuery<ReportRecord[]>({
     queryKey: ['reports', dashboardId],
     queryFn: () => api.get<ReportRecord[]>('/reports', { params: { dashboardId } }).then(res => res.data)
   });
@@ -187,6 +189,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
 
   const resetReportForm = () => {
     setIsCreatingReport(false);
+    setShowDraft(false);
     setEditingReport(null);
     setReportName('');
     setReportDescription('');
@@ -204,6 +207,12 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
     setTableMappings({});
     setColumnMappings({});
     setShowMappingAssistant(false);
+  };
+
+  const discardReportDraft = () => {
+    if (!window.confirm('Discard unsaved changes to this report?')) return;
+    setReportsError('');
+    resetReportForm();
   };
 
   const createReportMutation = useMutation({
@@ -415,6 +424,8 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
   };
 
   const handleApplySuggestion = (sug: ReportSuggestionItem) => {
+    if (isCreatingReport && !window.confirm('Replace the current report draft?')) return;
+    setReportsError('');
     setReportName(sug.name);
     setReportDescription(sug.description);
     setReportBaseTable(sug.baseTable);
@@ -438,6 +449,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
     setShowSuggestions(false);
     setBuilderMode('visual');
     setIsCreatingReport(true);
+    setShowDraft(true);
   };
 
   const handleReportSubmit = (e: React.FormEvent) => {
@@ -479,7 +491,14 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
   };
 
   const handleEditReport = (report: ReportRecord) => {
+    if (isCreatingReport && editingReport?.id === report.id) {
+      setShowDraft(true);
+      return;
+    }
+    if (isCreatingReport && !window.confirm('Replace the current report draft?')) return;
+    setReportsError('');
     setEditingReport(report);
+    setShowDraft(true);
     if (report.customSql) {
       setBuilderMode('sql');
       setIsCreatingReport(true);
@@ -542,13 +561,24 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
         )}
       </div>
 
-      {isCreatingReport ? (
-        <div className="space-y-4">
+      {isCreatingReport && (
+        <div hidden={!showDraft} className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setShowDraft(false)}
+              className="inline-flex items-center gap-2 rounded-lg border border-card-border bg-white px-3 py-2 text-sm font-semibold text-text-main hover:bg-slate-50"
+            >
+              <ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back to Reports and KPIs
+            </button>
+            <span className="text-sm font-semibold text-text-muted">{editingReport ? `Editing ${editingReport.name}` : 'New report draft'}</span>
+          </div>
           {!editingReport && (
             <div className="bg-white border border-card-border rounded-2xl p-2 inline-flex flex-wrap items-center gap-1.5 shadow-xs">
               <button
                 type="button"
                 onClick={() => setBuilderMode('sql')}
+                aria-pressed={builderMode === 'sql'}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
                   builderMode === 'sql'
                     ? 'bg-indigo-600 text-white shadow-xs'
@@ -556,11 +586,12 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 }`}
               >
                 <Database className="h-3.5 w-3.5" />
-                Smart SQL Query (Read-Only)
+                SQL query
               </button>
               <button
                 type="button"
                 onClick={() => setBuilderMode('visual')}
+                aria-pressed={builderMode === 'visual'}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
                   builderMode === 'visual'
                     ? 'bg-indigo-600 text-white shadow-xs'
@@ -568,12 +599,13 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 }`}
               >
                 <Sliders className="h-3.5 w-3.5" />
-                Visual Builder (No Code)
+                Visual builder
               </button>
             </div>
           )}
 
-          {builderMode === 'sql' ? (
+          {(!editingReport || builderMode === 'sql') && (
+            <div hidden={builderMode !== 'sql'}>
             <CustomSqlStudio
               key={editingReport?.id || 'new-sql'}
               dashboardId={dashboardId}
@@ -589,9 +621,11 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 refetchReports();
               }}
               onRequestPin={(source) => setPinSource(source)}
-              onCancel={resetReportForm}
+              onCancel={discardReportDraft}
             />
-          ) : (
+            </div>
+          )}
+          {builderMode === 'visual' && (
             <ReportBuilderForm
               models={models}
               isEditing={!!editingReport}
@@ -632,17 +666,18 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 refetchSuggestions();
               }}
               onSubmit={handleReportSubmit}
-              onCancel={resetReportForm}
+              onCancel={discardReportDraft}
             />
           )}
         </div>
-      ) : (
+      )}
+      {!showDraft && (
         <div className="bg-white border border-card-border rounded-2xl p-5 sm:p-6.5 shadow-md space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-card-border pb-5">
             <div>
-              <h2 className="text-lg font-bold text-text-main">Custom Reports &amp; KPI Queries</h2>
+              <h2 className="text-lg font-bold text-text-main">Reports</h2>
               <p className="text-sm text-text-muted mt-1">
-                Write read-only SQL queries or build visual reports, share with admins, or pin KPI cards to your Overview page.
+                Build a report, assign it to admins, or pin it to a dashboard page.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
@@ -660,19 +695,29 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
               <button
                 type="button"
                 onClick={() => {
-                  setEditingReport(null);
-                  setBuilderMode('visual');
-                  setIsCreatingReport(true);
+                  if (!isCreatingReport) {
+                    setReportsError('');
+                    setBuilderMode('visual');
+                    setIsCreatingReport(true);
+                  }
+                  setShowDraft(true);
                 }}
                 className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md transition-all cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
-                New Report / Query
+                {isCreatingReport ? 'Resume draft' : 'New report'}
               </button>
             </div>
           </div>
 
-          {reports && reports.length > 0 ? (
+          {loadingReports ? (
+            <p role="status" className="text-sm text-text-muted">Loading reports…</p>
+          ) : failedReports ? (
+            <div role="alert" className="flex items-center gap-3 text-sm text-red-800">
+              Could not load reports.
+              <button type="button" onClick={() => refetchReports()} className="font-semibold underline">Try again</button>
+            </div>
+          ) : reports && reports.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-card-border text-sm text-text-main">
                 <thead>
@@ -765,13 +810,13 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
             </div>
           ) : (
             <div className="p-12 sm:p-16 border border-dashed border-card-border bg-slate-50 rounded-2xl text-center text-text-muted font-medium">
-              No custom reports or SQL queries yet. Click &ldquo;New Report / Query&rdquo; to get started.
+              No reports yet. Create a report with the visual builder or a read-only SQL query.
             </div>
           )}
         </div>
       )}
 
-      {!isCreatingReport && (
+      {!showDraft && (
         <div className="bg-white border border-card-border rounded-2xl p-5 sm:p-6.5 shadow-md space-y-5">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-card-border pb-5">
             <div>

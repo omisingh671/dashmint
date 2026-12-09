@@ -35,11 +35,14 @@ export default function PaginationBar({
   };
 
   return (
-    <div
+    <nav aria-label="Table pagination"
       className={`border-t border-card-border bg-slate-50 flex flex-wrap items-center justify-between gap-3 select-none ${
         compact ? 'px-5 py-3 text-xs' : 'px-4 sm:px-6 py-4 text-xs'
       }`}
     >
+      {loading && totalCount === undefined ? (
+        <p role="status" className="text-text-muted">Loading rows…</p>
+      ) : (
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -88,6 +91,7 @@ export default function PaginationBar({
           </button>
         )}
       </form>
+      )}
 
       <div className="flex items-center gap-1.5 sm:gap-2">
         {!compact && (
@@ -135,6 +139,6 @@ export default function PaginationBar({
           </button>
         )}
       </div>
-    </div>
+    </nav>
   );
 }

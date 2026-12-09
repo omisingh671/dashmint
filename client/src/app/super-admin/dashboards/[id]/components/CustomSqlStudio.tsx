@@ -184,27 +184,29 @@ export default function CustomSqlStudio({
         <div>
           <h3 className="text-base font-black text-text-main flex items-center gap-2">
             <Database className="h-4 w-4 text-indigo-600" />
-            {editingReportId ? 'Edit Custom SQL Report' : 'Smart SQL Query Studio'}
+            {editingReportId ? 'Edit SQL report' : 'Build a report with SQL'}
           </h3>
           <p className="text-xs text-text-muted mt-0.5">
-            Write a read-only <span className="font-mono font-semibold">SELECT</span> query to preview data, save as a report, or pin a KPI card directly to your Overview page.
+            Write a read-only query, preview its results, then save it as a report or pin it to a dashboard page.
+            Filter money totals to one currency or return separate totals with the currency code.
           </p>
         </div>
 
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 shrink-0 self-start">
           <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-          SELECT-Only Read Lock
+          Read-only SQL
         </span>
       </div>
 
       {/* Step 1: Name & Optional Schema Helper Toggle */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label className="block text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
-            Report / KPI Name *
+          <label htmlFor="sql-report-name" className="block text-xs font-bold text-text-muted mb-1.5">
+            Report name
           </label>
           <input
             type="text"
+            id="sql-report-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Monthly Completed Revenue"
@@ -212,11 +214,12 @@ export default function CustomSqlStudio({
           />
         </div>
         <div>
-          <label className="block text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
-            Short Note (Optional)
+          <label htmlFor="sql-report-description" className="block text-xs font-bold text-text-muted mb-1.5">
+            Description (optional)
           </label>
           <input
             type="text"
+            id="sql-report-description"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="What metric or report does this answer?"
@@ -342,7 +345,7 @@ export default function CustomSqlStudio({
             onClick={onCancel}
             className="px-3.5 py-2 rounded-xl bg-white border border-card-border text-xs font-bold text-text-muted hover:text-text-main cursor-pointer"
           >
-            Cancel
+            Discard draft
           </button>
 
           <button
