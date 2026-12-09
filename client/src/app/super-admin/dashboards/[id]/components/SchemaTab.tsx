@@ -1,19 +1,39 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { Save, Check, ChevronDown, ChevronRight, Eye, EyeOff, Search } from 'lucide-react';
+import { SchemaFieldMeta, SchemaModelMeta, getApiErrorMessage } from '@/lib/types';
+import { DashboardConfigResponse, useDashboardConfig } from '../DashboardConfigContext';
 
 interface SchemaTabProps {
   dashboardId: string;
-  dashboard: any;
+  dashboard?: DashboardConfigResponse;
   refetch: () => void;
 }
 
+interface SchemaSaveConfig {
+  models: Array<{
+    id: string;
+    isVisible: boolean;
+    displayName: string;
+    fields: Array<{
+      id: string;
+      isVisible: boolean;
+      displayName: string;
+      semanticRole: string;
+      displayFormat: string;
+    }>;
+  }>;
+}
+
 export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTabProps) {
+  const { setDirtyState } = useDashboardConfig();
   // Schema configuration state
-  const [schemaModels, setSchemaModels] = useState<any[]>([]);
+  const [schemaModels, setSchemaModels] = useState<SchemaModelMeta[]>(() =>
+    dashboard?.models ? JSON.parse(JSON.stringify(dashboard.models)) as SchemaModelMeta[] : []
+  );
   const [expandedModels, setExpandedModels] = useState<Record<string, boolean>>({});
   const [tableSearch, setTableSearch] = useState('');
 
@@ -21,22 +41,45 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
   const [schemaSuccess, setSchemaSuccess] = useState('');
   const [schemaError, setSchemaError] = useState('');
 
-  // Populate schema models on load or update
-  useEffect(() => {
-    if (dashboard?.models) {
-      setSchemaModels(JSON.parse(JSON.stringify(dashboard.models)));
-    }
+  const resetSchemaDraft = useCallback(() => {
+    setSchemaModels(dashboard?.models ? JSON.parse(JSON.stringify(dashboard.models)) as SchemaModelMeta[] : []);
   }, [dashboard]);
 
+  const serializeSchemaEditable = (modelsList: SchemaModelMeta[]) =>
+    JSON.stringify(
+      modelsList.map((m) => ({
+        id: m.id,
+        isVisible: !!m.isVisible,
+        displayName: m.displayName || '',
+        fields: (m.fields || []).map((f) => ({
+          id: f.id,
+          isVisible: !!f.isVisible,
+          displayName: f.displayName || '',
+          semanticRole: f.semanticRole || 'dimension',
+          displayFormat: f.displayFormat || 'default'
+        }))
+      }))
+    );
+
+  const isDirty = useMemo(() => {
+    const baseline = dashboard?.models || [];
+    return serializeSchemaEditable(schemaModels) !== serializeSchemaEditable(baseline);
+  }, [schemaModels, dashboard?.models]);
+
+  useEffect(() => {
+    setDirtyState('schema', isDirty, resetSchemaDraft);
+    return () => setDirtyState('schema', false);
+  }, [isDirty, resetSchemaDraft, setDirtyState]);
+
   const saveSchemaConfigMutation = useMutation({
-    mutationFn: (config: any) => api.put(`/dashboards/${dashboardId}/schema-config`, { config }),
+    mutationFn: (config: SchemaSaveConfig) => api.put(`/dashboards/${dashboardId}/schema-config`, { config }),
     onSuccess: () => {
       setSchemaSuccess('Layout and visibility configuration saved successfully.');
       setSchemaError('');
       refetch();
     },
-    onError: (err: any) => {
-      setSchemaError(err.response?.data?.error || 'Failed to save layout configuration');
+    onError: (err: unknown) => {
+      setSchemaError(getApiErrorMessage(err, 'Failed to save layout configuration'));
       setSchemaSuccess('');
     }
   });
@@ -93,7 +136,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
         id: m.id,
         isVisible: m.isVisible,
         displayName: m.displayName,
-        fields: m.fields.map((f: any) => ({
+        fields: m.fields.map((f: SchemaFieldMeta) => ({
           id: f.id,
           isVisible: f.isVisible,
           displayName: f.displayName,
@@ -220,7 +263,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-card-border">
-                          {model.fields?.map((field: any, fIdx: number) => (
+                          {model.fields?.map((field: SchemaFieldMeta, fIdx: number) => (
                             <tr key={field.id} className="hover:bg-slate-50 transition-colors">
                               <td className="py-3">
                                 <input
@@ -301,11 +344,11 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
             </div>
             <div className="flex justify-between pt-3">
               <span className="text-text-muted">Visible Tables (Sidebar)</span>
-              <span>{schemaModels.filter((m: any) => m.isVisible).length}</span>
+              <span>{schemaModels.filter((m) => m.isVisible).length}</span>
             </div>
             <div className="flex justify-between pt-3">
               <span className="text-text-muted">Hidden Tables</span>
-              <span>{schemaModels.filter((m: any) => !m.isVisible).length}</span>
+              <span>{schemaModels.filter((m) => !m.isVisible).length}</span>
             </div>
           </div>
 

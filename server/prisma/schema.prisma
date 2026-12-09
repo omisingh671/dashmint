@@ -58,6 +58,7 @@ model Dashboard {
   assignments  DashboardAssignment[]
   reports      Report[]
   pages        DashboardPage[]
+  revisions    DashboardRevision[]
 
   @@map("dashboards")
 }
@@ -202,4 +203,17 @@ model DashboardWidget {
   updatedAt        DateTime      @updatedAt
 
   @@map("dashboard_widgets")
+}
+
+model DashboardRevision {
+  id           String    @id @default(uuid())
+  dashboardId  String
+  dashboard    Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  reason       String    @default("auto-generate")
+  snapshotJson String    @db.LongText
+  createdById  String?
+  createdAt    DateTime  @default(now())
+
+  @@index([dashboardId, createdAt])
+  @@map("dashboard_revisions")
 }

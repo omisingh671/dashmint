@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -31,6 +31,10 @@ interface CustomSqlStudioProps {
   initialName?: string;
   initialDescription?: string;
   initialSql?: string;
+  baselineName?: string;
+  baselineDescription?: string;
+  baselineSql?: string;
+  onDraftChange?: (draft: { name: string; description: string; sql: string; isDirty: boolean }) => void;
   onSaved: (message: string) => void;
   onRequestPin: (source: PinSourceSql) => void;
   onCancel: () => void;
@@ -43,23 +47,34 @@ export default function CustomSqlStudio({
   initialName = '',
   initialDescription = '',
   initialSql = '',
+  baselineName,
+  baselineDescription,
+  baselineSql,
+  onDraftChange,
   onSaved,
   onRequestPin,
   onCancel
 }: CustomSqlStudioProps) {
   const visibleModels = useMemo(() => models.filter(m => m.isVisible), [models]);
   const defaultModel = visibleModels[0];
+  const defaultSql = defaultModel ? `SELECT * FROM \`${defaultModel.name}\` LIMIT 25` : 'SELECT 1 AS value';
 
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState(initialDescription);
-  const [sql, setSql] = useState(
-    initialSql ||
-      (defaultModel ? `SELECT * FROM \`${defaultModel.name}\` LIMIT 25` : 'SELECT 1 AS value')
-  );
+  const [sql, setSql] = useState(initialSql || defaultSql);
   const [showSchemaRef, setShowSchemaRef] = useState(false);
   const [tableSearch, setTableSearch] = useState('');
   const [previewResult, setPreviewResult] = useState<SqlPreviewResult | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const isDirty =
+    name !== (baselineName ?? initialName) ||
+    description !== (baselineDescription ?? initialDescription) ||
+    sql !== (baselineSql ?? defaultSql);
+
+  useEffect(() => {
+    onDraftChange?.({ name, description, sql, isDirty });
+  }, [name, description, sql, isDirty, onDraftChange]);
 
   const starterSnippets = useMemo(() => {
     if (!defaultModel) return [];

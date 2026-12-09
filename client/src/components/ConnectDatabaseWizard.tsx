@@ -95,6 +95,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
   const [dashboardName, setDashboardName] = useState('');
   const [dashboardDesc, setDashboardDesc] = useState('');
   const [autoGenerateVisuals, setAutoGenerateVisuals] = useState(true);
+  const [createdDashboard, setCreatedDashboard] = useState<{ id: string; name: string } | null>(null);
 
   const resetWizard = () => {
     setStep(1);
@@ -117,6 +118,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
     setDashboardName('');
     setDashboardDesc('');
     setAutoGenerateVisuals(true);
+    setCreatedDashboard(null);
   };
 
   const handleClose = () => {
@@ -145,6 +147,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
 
   function showScannedSource(source: WizardSource, summary: ScanSummary, suggestions: RelationSuggestionItem[]) {
     setCreatedDataSource(source);
+    setCreatedDashboard(null);
     setScanSummary(summary);
     setReviewSuggestions(suggestions);
     setSelectedReviewIdx({});
@@ -223,22 +226,27 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
 
   const createDashboardMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.post<{ id: string }>('/dashboards', {
-        name: dashboardName.trim(),
-        description: dashboardDesc.trim() || undefined,
-        dataSourceId: createdDataSource?.id
-      });
-      const newDashId = res.data.id;
-      if (autoGenerateVisuals && createdDataSource?.id) {
-        await api.post(`/dashboards/${newDashId}/auto-generate`, { replaceExisting: true });
+      let dash = createdDashboard;
+      if (!dash) {
+        const res = await api.post<{ id: string; name?: string }>('/dashboards', {
+          name: dashboardName.trim(),
+          description: dashboardDesc.trim() || undefined,
+          dataSourceId: createdDataSource?.id
+        });
+        dash = { id: res.data.id, name: dashboardName.trim() };
+        setCreatedDashboard(dash);
+        queryClient.invalidateQueries({ queryKey: ['dashboards'] });
+        queryClient.invalidateQueries({ queryKey: ['data-sources'] });
       }
-      return res;
+      if (autoGenerateVisuals && createdDataSource?.id) {
+        await api.post(`/dashboards/${dash.id}/auto-generate`, { replaceExisting: true });
+      }
+      return dash.id;
     },
-    onSuccess: (res) => {
+    onSuccess: (newDashId) => {
       queryClient.invalidateQueries({ queryKey: ['dashboards'] });
       queryClient.invalidateQueries({ queryKey: ['data-sources'] });
       if (onSuccess) onSuccess();
-      const newDashId = res.data.id;
       handleClose();
       router.push(autoGenerateVisuals ? `/admin/dashboard/${newDashId}` : `/super-admin/dashboards/${newDashId}`);
     },
@@ -731,6 +739,41 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
                 </div>
               </div>
 
+              {createdDashboard && (
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2.5 text-xs text-amber-950">
+                  <p className="font-bold">
+                    Dashboard &ldquo;{createdDashboard.name}&rdquo; was created, but auto-generating visuals did not finish.
+                  </p>
+                  <p className="text-amber-800">
+                    Retry visual generation without creating a duplicate dashboard, or open settings to finish configuring it.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = createdDashboard.id;
+                        handleClose();
+                        router.push(`/super-admin/dashboards/${targetId}`);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                    >
+                      Open Dashboard Settings
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = createdDashboard.id;
+                        handleClose();
+                        router.push(`/admin/dashboard/${targetId}`);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                    >
+                      Open Without Visuals
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-1.5">
                   Dashboard Name *
@@ -738,10 +781,11 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
                 <input
                   type="text"
                   required
+                  disabled={!!createdDashboard}
                   value={dashboardName}
                   onChange={(e) => setDashboardName(e.target.value)}
                   placeholder="e.g. Executive Sales Dashboard"
-                  className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-3.5 text-sm text-text-main"
+                  className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-3.5 text-sm text-text-main disabled:bg-slate-50 disabled:text-text-muted"
                 />
               </div>
 
@@ -750,10 +794,11 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
                   Description
                 </label>
                 <textarea
+                  disabled={!!createdDashboard}
                   value={dashboardDesc}
                   onChange={(e) => setDashboardDesc(e.target.value)}
                   placeholder="What insights or team is this dashboard for?"
-                  className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-3.5 text-sm text-text-main h-24 resize-none"
+                  className="block w-full rounded-xl border border-card-border bg-white py-2.5 px-3.5 text-sm text-text-main h-24 resize-none disabled:bg-slate-50 disabled:text-text-muted"
                 />
               </div>
 
@@ -840,7 +885,11 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
                 </>
               ) : (
                 <>
-                  {autoGenerateVisuals ? 'Create & Launch Dashboard' : 'Create Dashboard'}
+                  {createdDashboard
+                    ? 'Retry Visual Generation'
+                    : autoGenerateVisuals
+                      ? 'Create & Launch Dashboard'
+                      : 'Create Dashboard'}
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}

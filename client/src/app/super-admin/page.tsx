@@ -41,6 +41,7 @@ export default function SuperAdminMainHub() {
   const [selectedDsId, setSelectedDsId] = useState('');
   const [autoGenOnCreate, setAutoGenOnCreate] = useState(true);
   const [dashError, setDashError] = useState('');
+  const [createdQuickDash, setCreatedQuickDash] = useState<{ id: string; name: string } | null>(null);
 
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -82,13 +83,20 @@ export default function SuperAdminMainHub() {
 
   const createDashboardMutation = useMutation({
     mutationFn: async (payload: { name: string; description?: string; dataSourceId?: string }) => {
-      const res = await api.post<{ id: string }>('/dashboards', payload);
-      if (autoGenOnCreate && payload.dataSourceId) {
-        await api.post(`/dashboards/${res.data.id}/auto-generate`, { replaceExisting: true });
+      let dash = createdQuickDash;
+      if (!dash) {
+        const res = await api.post<{ id: string }>('/dashboards', payload);
+        dash = { id: res.data.id, name: payload.name.trim() };
+        setCreatedQuickDash(dash);
+        queryClient.invalidateQueries({ queryKey: ['dashboards'] });
+        queryClient.invalidateQueries({ queryKey: ['data-sources'] });
       }
-      return res;
+      if (autoGenOnCreate && payload.dataSourceId) {
+        await api.post(`/dashboards/${dash.id}/auto-generate`, { replaceExisting: true });
+      }
+      return dash.id;
     },
-    onSuccess: (res) => {
+    onSuccess: (dashId) => {
       queryClient.invalidateQueries({ queryKey: ['dashboards'] });
       queryClient.invalidateQueries({ queryKey: ['data-sources'] });
       const goVisual = autoGenOnCreate && !!selectedDsId;
@@ -96,8 +104,9 @@ export default function SuperAdminMainHub() {
       setNewDashName('');
       setNewDashDesc('');
       setSelectedDsId('');
+      setCreatedQuickDash(null);
       setDashError('');
-      router.push(goVisual ? `/admin/dashboard/${res.data.id}` : `/super-admin/dashboards/${res.data.id}`);
+      router.push(goVisual ? `/admin/dashboard/${dashId}` : `/super-admin/dashboards/${dashId}`);
     },
     onError: (err: unknown) => {
       setDashError(getApiErrorMessage(err, 'Failed to create dashboard'));
@@ -106,6 +115,7 @@ export default function SuperAdminMainHub() {
 
   const openQuickDashModal = (preselectedDataSourceId = '') => {
     setDashError('');
+    setCreatedQuickDash(null);
     setNewDashName('');
     setNewDashDesc('');
     setSelectedDsId(preselectedDataSourceId || dataSources?.[0]?.id || '');
@@ -430,8 +440,26 @@ export default function SuperAdminMainHub() {
             </p>
 
             {dashError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 text-xs p-3 rounded-xl">
-                {dashError}
+              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 text-xs p-3 rounded-xl space-y-2">
+                <p>{dashError}</p>
+                {createdQuickDash && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Link
+                      href={`/super-admin/dashboards/${createdQuickDash.id}`}
+                      onClick={() => setQuickDashOpen(false)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-red-200 font-bold text-red-900 hover:bg-red-100"
+                    >
+                      Open Settings
+                    </Link>
+                    <Link
+                      href={`/admin/dashboard/${createdQuickDash.id}`}
+                      onClick={() => setQuickDashOpen(false)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-red-200 font-bold text-red-900 hover:bg-red-100"
+                    >
+                      Open Without Visuals
+                    </Link>
+                  </div>
+                )}
               </div>
             )}
 
@@ -515,7 +543,11 @@ export default function SuperAdminMainHub() {
                   disabled={createDashboardMutation.isPending}
                   className="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-5 py-2.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
                 >
-                  {createDashboardMutation.isPending ? 'Creating...' : 'Create Dashboard'}
+                  {createDashboardMutation.isPending
+                    ? 'Creating...'
+                    : createdQuickDash
+                      ? 'Retry Visual Generation'
+                      : 'Create Dashboard'}
                 </button>
               </div>
             </form>

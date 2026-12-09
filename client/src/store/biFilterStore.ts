@@ -23,6 +23,16 @@ interface BiFilterStore {
   timeGrainOverrides: Record<string, TimeGrain>;
 
   initForDashboard: (dashboardId: string, defaultPreset?: DatePreset) => void;
+  hydrateForDashboard: (
+    dashboardId: string,
+    initial: {
+      dateRange?: DateRangeState;
+      dropdownSelections?: Record<string, string[]>;
+      crossFilter?: CrossFilterState | null;
+      timeGrainOverrides?: Record<string, TimeGrain>;
+    },
+    defaultPreset?: DatePreset
+  ) => void;
   setDatePreset: (preset: DatePreset) => void;
   setCustomDateRange: (from: string, to: string) => void;
   setDropdownValues: (slicerId: string, values: string[]) => void;
@@ -48,6 +58,17 @@ export const useBiFilterStore = create<BiFilterStore>((set, get) => ({
       dropdownSelections: {},
       crossFilter: null,
       timeGrainOverrides: {}
+    });
+  },
+
+  hydrateForDashboard: (dashboardId, initial, defaultPreset = 'all') => {
+    const range = computeDatePresetRange(defaultPreset);
+    set({
+      activeDashboardId: dashboardId,
+      dateRange: initial.dateRange ?? { preset: defaultPreset, ...range },
+      dropdownSelections: initial.dropdownSelections ?? {},
+      crossFilter: initial.crossFilter ?? null,
+      timeGrainOverrides: initial.timeGrainOverrides ?? {}
     });
   },
 

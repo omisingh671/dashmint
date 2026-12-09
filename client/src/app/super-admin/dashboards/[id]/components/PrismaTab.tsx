@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { FileUp, Check } from 'lucide-react';
+import { getApiErrorMessage } from '@/lib/types';
+import { useDashboardConfig } from '../DashboardConfigContext';
 
 interface PrismaTabProps {
   dashboardId: string;
@@ -11,9 +13,18 @@ interface PrismaTabProps {
 }
 
 export default function PrismaTab({ dashboardId, refetch }: PrismaTabProps) {
+  const { setDirtyState } = useDashboardConfig();
   const [schemaText, setSchemaText] = useState('');
   const [prismaSuccess, setPrismaSuccess] = useState('');
   const [prismaError, setPrismaError] = useState('');
+
+  const resetPrismaDraft = useCallback(() => setSchemaText(''), []);
+  const isDirty = schemaText.trim().length > 0;
+
+  useEffect(() => {
+    setDirtyState('prisma', isDirty, resetPrismaDraft);
+    return () => setDirtyState('prisma', false);
+  }, [isDirty, resetPrismaDraft, setDirtyState]);
 
   const uploadPrismaMutation = useMutation({
     mutationFn: (text: string) => api.post(`/dashboards/${dashboardId}/upload-schema`, { schemaText: text }),
@@ -23,8 +34,8 @@ export default function PrismaTab({ dashboardId, refetch }: PrismaTabProps) {
       setSchemaText('');
       refetch();
     },
-    onError: (err: any) => {
-      setPrismaError(err.response?.data?.error || 'Prisma schema file parsing failed.');
+    onError: (err: unknown) => {
+      setPrismaError(getApiErrorMessage(err, 'Prisma schema file parsing failed.'));
       setPrismaSuccess('');
     }
   });

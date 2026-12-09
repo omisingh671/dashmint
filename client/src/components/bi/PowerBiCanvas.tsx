@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import {
   RefreshCw,
@@ -13,7 +14,11 @@ import {
   ArrowLeft,
   ArrowRight,
   SlidersHorizontal,
-  Sparkles
+  Sparkles,
+  RotateCcw,
+  AlertCircle,
+  Check,
+  X
 } from 'lucide-react';
 import api from '@/lib/api';
 import {
@@ -24,9 +29,11 @@ import {
   WidgetLayoutConfig,
   WidgetQueryConfig,
   WidgetQueryResult,
+  computeDatePresetRange,
   safeParseJson
 } from '@/lib/biTypes';
-import { SchemaModelMeta, TableRelationMeta } from '@/lib/types';
+import { SchemaModelMeta, TableRelationMeta, getApiErrorMessage } from '@/lib/types';
+import { buildDashboardUrlQuery, parseDashboardUrlParams } from '@/lib/biUrlState';
 import { useBiFilterStore } from '@/store/biFilterStore';
 import KpiCardWidget from './KpiCardWidget';
 import ChartWidget from './ChartWidget';
@@ -72,6 +79,14 @@ interface PowerBiCanvasProps {
   headerActions?: React.ReactNode;
 }
 
+interface DashboardRevisionSummary {
+  id: string;
+  reason: string;
+  createdAt: string;
+  pageCount: number;
+  widgetCount: number;
+}
+
 export default function PowerBiCanvas({
   dashboardId,
   dashboardName,
@@ -84,28 +99,43 @@ export default function PowerBiCanvas({
   isSuperAdmin,
   headerActions
 }: PowerBiCanvasProps) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
-  const [selectedPageId, setSelectedPageId] = useState<string>('');
   const [editMode, setEditMode] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingWidget, setEditingWidget] = useState<DashboardWidgetModel | null>(null);
   const [pageModalOpen, setPageModalOpen] = useState(false);
+  const [filterNotice, setFilterNotice] = useState<string | null>(null);
+  const [generationNotice, setGenerationNotice] = useState('');
+  const [generationError, setGenerationError] = useState('');
+  const [lastBackupRevisionId, setLastBackupRevisionId] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<{
     isOpen: boolean;
     title: string;
     message: string;
+    variant?: 'danger' | 'info';
+    confirmLabel?: string;
     onConfirm: () => void;
   }>({ isOpen: false, title: '', message: '', onConfirm: () => {} });
 
+  const urlState = useMemo(() => parseDashboardUrlParams(searchParams), [searchParams]);
+
   const activePage = useMemo(() => {
     if (pages.length === 0) return null;
-    return pages.find(p => p.id === selectedPageId) || pages[0];
-  }, [pages, selectedPageId]);
+    return pages.find(p => p.id === urlState.pageId) || pages[0];
+  }, [pages, urlState.pageId]);
 
   const slicers = useMemo(
     () => safeParseJson<SlicerConfig[]>(activePage?.slicersJson, []),
     [activePage?.slicersJson]
+  );
+
+  const defaultDatePreset = useMemo(
+    () => slicers.find(s => s.type === 'dateRange')?.defaultPreset || 'all',
+    [slicers]
   );
 
   const widgets = useMemo(() => {
@@ -117,16 +147,79 @@ export default function PowerBiCanvas({
     });
   }, [activePage]);
 
-  const initForDashboard = useBiFilterStore((s) => s.initForDashboard);
+  const activeDashboardId = useBiFilterStore((s) => s.activeDashboardId);
+  const hydrateForDashboard = useBiFilterStore((s) => s.hydrateForDashboard);
+  const clearCrossFilter = useBiFilterStore((s) => s.clearCrossFilter);
   const dateRange = useBiFilterStore((s) => s.dateRange);
   const dropdownSelections = useBiFilterStore((s) => s.dropdownSelections);
   const crossFilter = useBiFilterStore((s) => s.crossFilter);
   const timeGrainOverrides = useBiFilterStore((s) => s.timeGrainOverrides);
 
+  const lastSyncedQueryRef = useRef<string | null>(null);
+  const lastSyncedDashRef = useRef<string | null>(null);
+
   useEffect(() => {
-    const defaultDatePreset = slicers.find(s => s.type === 'dateRange')?.defaultPreset || 'all';
-    initForDashboard(dashboardId, defaultDatePreset);
-  }, [dashboardId, initForDashboard, slicers]);
+    const queryStr = searchParams.toString();
+    if (
+      lastSyncedDashRef.current === dashboardId &&
+      lastSyncedQueryRef.current === queryStr &&
+      activeDashboardId === dashboardId
+    ) {
+      return;
+    }
+    lastSyncedDashRef.current = dashboardId;
+    lastSyncedQueryRef.current = queryStr;
+
+    const hydratedDateRange = urlState.datePreset
+      ? {
+          preset: urlState.datePreset,
+          ...(urlState.datePreset === 'custom'
+            ? { from: urlState.dateFrom, to: urlState.dateTo }
+            : computeDatePresetRange(urlState.datePreset))
+        }
+      : undefined;
+
+    hydrateForDashboard(
+      dashboardId,
+      {
+        dateRange: hydratedDateRange,
+        dropdownSelections: urlState.dropdownSelections,
+        crossFilter: urlState.crossFilter,
+        timeGrainOverrides: urlState.timeGrainOverrides
+      },
+      defaultDatePreset
+    );
+  }, [dashboardId, searchParams, urlState, defaultDatePreset, hydrateForDashboard, activeDashboardId]);
+
+  useEffect(() => {
+    if (activeDashboardId !== dashboardId || !activePage) return;
+    const nextQuery = buildDashboardUrlQuery({
+      pageId: activePage.id,
+      defaultPageId: pages[0]?.id || '',
+      defaultPreset: defaultDatePreset,
+      dateRange,
+      dropdownSelections,
+      crossFilter,
+      timeGrainOverrides
+    });
+    if (nextQuery === searchParams.toString()) return;
+    lastSyncedQueryRef.current = nextQuery;
+    const nextUrl = nextQuery ? `${pathname}?${nextQuery}` : pathname;
+    router.push(nextUrl, { scroll: false });
+  }, [
+    activeDashboardId,
+    dashboardId,
+    activePage,
+    pages,
+    defaultDatePreset,
+    dateRange,
+    dropdownSelections,
+    crossFilter,
+    timeGrainOverrides,
+    searchParams,
+    pathname,
+    router
+  ]);
 
   const runtimeSlicers = useMemo<WidgetFilter[]>(() => {
     const list: WidgetFilter[] = [];
@@ -214,13 +307,46 @@ export default function PowerBiCanvas({
       api
         .post<{ results: Record<string, WidgetQueryResult> }>('/widgets/query-batch', batchPayload)
         .then(r => r.data),
-    enabled: !!activePage && widgets.length > 0,
+    enabled: !!activePage && widgets.length > 0 && activeDashboardId === dashboardId,
     placeholderData: keepPreviousData
+  });
+
+  const { data: revisions } = useQuery<DashboardRevisionSummary[]>({
+    queryKey: ['dashboard-revisions', dashboardId],
+    queryFn: () => api.get<DashboardRevisionSummary[]>(`/dashboards/${dashboardId}/revisions`).then(r => r.data),
+    enabled: isSuperAdmin
   });
 
   const invalidateCanvas = () => {
     queryClient.invalidateQueries({ queryKey: ['dashboard-pages', dashboardId] });
     queryClient.invalidateQueries({ queryKey: ['page-widgets-batch', dashboardId] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard-revisions', dashboardId] });
+  };
+
+  const handleSelectPage = (nextPage: DashboardPageModel) => {
+    if (nextPage.id === activePage?.id) return;
+    let nextCrossFilter = crossFilter;
+    if (crossFilter) {
+      const existsOnTarget = (nextPage.widgets || []).some(w => w.id === crossFilter.sourceWidgetId);
+      if (!existsOnTarget) {
+        setFilterNotice(`Chart filter (${crossFilter.label}) was cleared when switching to ${nextPage.name}.`);
+        nextCrossFilter = null;
+        clearCrossFilter();
+      }
+    }
+    const targetSlicers = safeParseJson<SlicerConfig[]>(nextPage.slicersJson, []);
+    const targetDefaultPreset = targetSlicers.find(s => s.type === 'dateRange')?.defaultPreset || 'all';
+    const nextQuery = buildDashboardUrlQuery({
+      pageId: nextPage.id,
+      defaultPageId: pages[0]?.id || '',
+      defaultPreset: targetDefaultPreset,
+      dateRange,
+      dropdownSelections,
+      crossFilter: nextCrossFilter,
+      timeGrainOverrides
+    });
+    lastSyncedQueryRef.current = nextQuery;
+    router.push(nextQuery ? `${pathname}?${nextQuery}` : pathname, { scroll: false });
   };
 
   const reorderMutation = useMutation({
@@ -235,26 +361,62 @@ export default function PowerBiCanvas({
   });
 
   const createPageMutation = useMutation({
-    mutationFn: (name: string) => api.post('/pages', { dashboardId, name }),
+    mutationFn: (name: string) => api.post<{ id: string }>('/pages', { dashboardId, name }),
     onSuccess: (res) => {
       invalidateCanvas();
-      setSelectedPageId(res.data.id);
+      router.push(`${pathname}?page=${res.data.id}`, { scroll: false });
     }
   });
 
   const deletePageMutation = useMutation({
     mutationFn: (pageId: string) => api.delete(`/pages/${pageId}`),
     onSuccess: () => {
-      setSelectedPageId('');
+      router.replace(pathname, { scroll: false });
       invalidateCanvas();
     }
   });
 
   const regenerateMutation = useMutation({
-    mutationFn: () => api.post(`/dashboards/${dashboardId}/auto-generate`, { replaceExisting: true }),
-    onSuccess: () => {
-      setSelectedPageId('');
+    mutationFn: () =>
+      api.post<{ pagesCreated: number; widgetsCreated: number; revisionId?: string | null }>(
+        `/dashboards/${dashboardId}/auto-generate`,
+        { replaceExisting: true }
+      ),
+    onSuccess: (res) => {
+      setGenerationError('');
+      setLastBackupRevisionId(res.data.revisionId || null);
+      setGenerationNotice(
+        res.data.revisionId
+          ? `Regenerated ${res.data.pagesCreated} pages (${res.data.widgetsCreated} widgets). Previous layout was saved.`
+          : `Generated ${res.data.pagesCreated} pages (${res.data.widgetsCreated} widgets).`
+      );
+      router.replace(pathname, { scroll: false });
       invalidateCanvas();
+    },
+    onError: (err: unknown) => {
+      setGenerationNotice('');
+      setGenerationError(
+        getApiErrorMessage(err, 'Failed to regenerate dashboard. Your existing pages were preserved.')
+      );
+    }
+  });
+
+  const restoreRevisionMutation = useMutation({
+    mutationFn: (revisionId: string) =>
+      api.post<{ pagesRestored: number; widgetsRestored: number }>(
+        `/dashboards/${dashboardId}/revisions/${revisionId}/restore`
+      ),
+    onSuccess: (res) => {
+      setGenerationError('');
+      setLastBackupRevisionId(null);
+      setGenerationNotice(
+        `Restored previous layout (${res.data.pagesRestored} pages, ${res.data.widgetsRestored} widgets).`
+      );
+      router.replace(pathname, { scroll: false });
+      invalidateCanvas();
+    },
+    onError: (err: unknown) => {
+      setGenerationError(getApiErrorMessage(err, 'Failed to restore saved dashboard layout.'));
     }
   });
 
@@ -450,7 +612,7 @@ export default function PowerBiCanvas({
               <div key={p.id} className="inline-flex items-center shrink-0">
                 <button
                   type="button"
-                  onClick={() => setSelectedPageId(p.id)}
+                  onClick={() => handleSelectPage(p)}
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
                     active
                       ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
@@ -527,7 +689,9 @@ export default function PowerBiCanvas({
                 setConfirmState({
                   isOpen: true,
                   title: 'Re-Auto-Generate Dashboard',
-                  message: 'Replace current pages and widgets with freshly auto-generated Power BI visuals from your database schema?',
+                  message: 'Replace current pages and widgets with freshly auto-generated Power BI visuals from your database schema? A backup snapshot will be saved.',
+                  variant: 'danger',
+                  confirmLabel: 'Confirm',
                   onConfirm: () => {
                     regenerateMutation.mutate();
                     setConfirmState(prev => ({ ...prev, isOpen: false }));
@@ -539,7 +703,93 @@ export default function PowerBiCanvas({
               <Sparkles className="h-3.5 w-3.5" />
               {regenerateMutation.isPending ? 'Generating...' : 'Re-Generate'}
             </button>
+            {revisions && revisions.length > 0 && (
+              <button
+                type="button"
+                disabled={restoreRevisionMutation.isPending}
+                onClick={() =>
+                  setConfirmState({
+                    isOpen: true,
+                    title: 'Restore Previous Layout',
+                    message: `Restore saved layout (${revisions[0].pageCount} pages, ${revisions[0].widgetCount} widgets) from ${new Date(revisions[0].createdAt).toLocaleString()}?`,
+                    variant: 'info',
+                    confirmLabel: 'Restore Layout',
+                    onConfirm: () => {
+                      restoreRevisionMutation.mutate(revisions[0].id);
+                      setConfirmState(prev => ({ ...prev, isOpen: false }));
+                    }
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white hover:bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {restoreRevisionMutation.isPending ? 'Restoring...' : 'Restore Previous'}
+              </button>
+            )}
           </div>
+        </div>
+      )}
+
+      {/* Regeneration / Recovery Banners */}
+      {(generationNotice || generationError) && (
+        <div className="mx-4 sm:mx-6 lg:mx-10 mb-4 space-y-2">
+          {generationNotice && (
+            <div role="status" className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-2xl px-4 py-3 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+                <span>{generationNotice}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {lastBackupRevisionId && isSuperAdmin && (
+                  <button
+                    type="button"
+                    disabled={restoreRevisionMutation.isPending}
+                    onClick={() => restoreRevisionMutation.mutate(lastBackupRevisionId)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-emerald-300 font-bold text-emerald-900 hover:bg-emerald-100 cursor-pointer disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    {restoreRevisionMutation.isPending ? 'Restoring...' : 'Restore Previous Layout'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setGenerationNotice('')}
+                  aria-label="Dismiss notice"
+                  className="p-1 text-emerald-700 hover:text-emerald-950 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+          {generationError && (
+            <div role="alert" className="bg-red-50 border border-red-200 text-red-900 rounded-2xl px-4 py-3 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+                <span>{generationError}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    disabled={regenerateMutation.isPending}
+                    onClick={() => regenerateMutation.mutate()}
+                    className="px-3 py-1 rounded-lg bg-white border border-red-300 font-bold text-red-900 hover:bg-red-100 cursor-pointer disabled:opacity-50"
+                  >
+                    Retry
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setGenerationError('')}
+                  aria-label="Dismiss error"
+                  className="p-1 text-red-700 hover:text-red-950 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -562,6 +812,9 @@ export default function PowerBiCanvas({
           pageId={activePage.id}
           slicers={slicers}
           hasPageCrossFilter={runtimeCrossFilters.length > 0}
+          filterNotice={filterNotice}
+          onDismissNotice={() => setFilterNotice(null)}
+          onResetNotice={(msg) => setFilterNotice(msg)}
         />}
 
         {widgets.length > 0 ? (
@@ -621,8 +874,8 @@ export default function PowerBiCanvas({
         isOpen={confirmState.isOpen}
         title={confirmState.title}
         message={confirmState.message}
-        variant="danger"
-        confirmLabel="Confirm"
+        variant={confirmState.variant || 'danger'}
+        confirmLabel={confirmState.confirmLabel || 'Confirm'}
         onConfirm={confirmState.onConfirm}
         onCancel={() => setConfirmState(prev => ({ ...prev, isOpen: false }))}
       />

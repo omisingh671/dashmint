@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { Suspense, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
@@ -16,11 +16,12 @@ import {
   BarChart3,
   Settings,
   Sparkles,
-  Loader2
+  Loader2,
+  AlertCircle
 } from 'lucide-react';
 import { formatDisplayName } from '@/lib/utils';
 import { DashboardPageModel } from '@/lib/biTypes';
-import { SchemaModelMeta, TableRelationMeta } from '@/lib/types';
+import { SchemaModelMeta, TableRelationMeta, getApiErrorMessage } from '@/lib/types';
 import PowerBiCanvas from '@/components/bi/PowerBiCanvas';
 
 interface DashboardDetailResponse {
@@ -44,6 +45,7 @@ export default function DashboardPortalHome() {
   const dashboardId = params.dashboardId as string;
   const [searchQuery, setSearchQuery] = useState('');
   const [showRawTables, setShowRawTables] = useState(false);
+  const [autoGenerateError, setAutoGenerateError] = useState('');
 
   const { data: dashboard, isLoading: dl } = useQuery<DashboardDetailResponse>({
     queryKey: ['dashboard', dashboardId],
@@ -58,8 +60,12 @@ export default function DashboardPortalHome() {
   const autoGenerateMutation = useMutation({
     mutationFn: () => api.post(`/dashboards/${dashboardId}/auto-generate`, { replaceExisting: false }),
     onSuccess: () => {
+      setAutoGenerateError('');
       queryClient.invalidateQueries({ queryKey: ['dashboard-pages', dashboardId] });
       setShowRawTables(false);
+    },
+    onError: (err: unknown) => {
+      setAutoGenerateError(getApiErrorMessage(err, 'Failed to auto-generate visual dashboard'));
     }
   });
 
@@ -97,38 +103,46 @@ export default function DashboardPortalHome() {
 
   if (hasVisualPages && !showRawTables && pages) {
     return (
-      <PowerBiCanvas
-        dashboardId={dashboardId}
-        dashboardName={dashboard?.name || 'Dashboard'}
-        databaseName={dbName}
-        currencySymbol={dashboard?.dataSource?.currencySymbol || '$'}
-        pages={pages}
-        models={visibleModels}
-        relations={relations}
-        canExport={hasExportPermission}
-        isSuperAdmin={isSuperAdmin}
-        headerActions={
-          <>
-            <button
-              type="button"
-              onClick={() => setShowRawTables(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-card-border text-xs font-bold text-text-main shadow-xs cursor-pointer"
-            >
-              <Table className="h-3.5 w-3.5 text-slate-500" />
-              Browse Tables ({visibleModels.length})
-            </button>
-            {isSuperAdmin && (
-              <Link
-                href={`/super-admin/dashboards/${dashboardId}`}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-card-border text-xs font-bold text-text-main shadow-xs"
-              >
-                <Settings className="h-3.5 w-3.5 text-indigo-600" />
-                Advanced
-              </Link>
-            )}
-          </>
+      <Suspense
+        fallback={
+          <div className="flex flex-1 items-center justify-center p-12">
+            <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
+          </div>
         }
-      />
+      >
+        <PowerBiCanvas
+          dashboardId={dashboardId}
+          dashboardName={dashboard?.name || 'Dashboard'}
+          databaseName={dbName}
+          currencySymbol={dashboard?.dataSource?.currencySymbol || '$'}
+          pages={pages}
+          models={visibleModels}
+          relations={relations}
+          canExport={hasExportPermission}
+          isSuperAdmin={isSuperAdmin}
+          headerActions={
+            <>
+              <button
+                type="button"
+                onClick={() => setShowRawTables(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-card-border text-xs font-bold text-text-main shadow-xs cursor-pointer"
+              >
+                <Table className="h-3.5 w-3.5 text-slate-500" />
+                Browse Tables ({visibleModels.length})
+              </button>
+              {isSuperAdmin && (
+                <Link
+                  href={`/super-admin/dashboards/${dashboardId}`}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-card-border text-xs font-bold text-text-main shadow-xs"
+                >
+                  <Settings className="h-3.5 w-3.5 text-indigo-600" />
+                  Advanced
+                </Link>
+              )}
+            </>
+          }
+        />
+      </Suspense>
     );
   }
 
@@ -213,6 +227,22 @@ export default function DashboardPortalHome() {
       </div>
 
       <div className="space-y-6 pt-2">
+        {autoGenerateError && (
+          <div role="alert" className="bg-red-50 border border-red-200 text-red-900 rounded-2xl p-4 text-xs font-semibold flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+              <span>{autoGenerateError}</span>
+            </div>
+            <button
+              type="button"
+              disabled={autoGenerateMutation.isPending}
+              onClick={() => autoGenerateMutation.mutate()}
+              className="px-3 py-1.5 rounded-lg bg-white border border-red-300 font-bold text-red-900 hover:bg-red-100 cursor-pointer disabled:opacity-50"
+            >
+              Retry Auto-Generate
+            </button>
+          </div>
+        )}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-black text-text-main tracking-tight">Database Tables List</h2>

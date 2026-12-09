@@ -11,7 +11,7 @@ import {
   syncMySQLRelations
 } from '../services/introspect.js';
 import { autoLinkHighConfidenceRelations } from '../services/relationDiscovery.js';
-import { generateAutoDashboard } from '../services/autoDashboard.js';
+import { generateAutoDashboard, listDashboardRevisions, restoreDashboardRevision } from '../services/autoDashboard.js';
 import { dbPoolManager } from '../services/query.js';
 import { encrypt } from '../lib/crypto.js';
 import { checkSourceReplacement, SourceCompatibilityError } from '../services/sourceCompatibility.js';
@@ -518,6 +518,31 @@ router.post('/:id/auto-generate', requireGlobalRole([GlobalRole.SUPER_ADMIN]), a
   } catch (error: any) {
     console.error('Auto-generate dashboard error:', error);
     return res.status(400).json({ error: error.message || 'Failed to auto-generate dashboard' });
+  }
+});
+
+// GET /api/dashboards/:id/revisions - List saved canvas snapshots for recovery (SUPER_ADMIN only)
+router.get('/:id/revisions', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  try {
+    const revisions = await listDashboardRevisions(req.params.id);
+    return res.json(revisions);
+  } catch (error: any) {
+    console.error('List dashboard revisions error:', error);
+    return res.status(500).json({ error: 'Failed to load dashboard revisions' });
+  }
+});
+
+// POST /api/dashboards/:id/revisions/:revisionId/restore - Restore a saved canvas snapshot (SUPER_ADMIN only)
+router.post('/:id/revisions/:revisionId/restore', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const { id, revisionId } = req.params;
+
+  try {
+    const result = await restoreDashboardRevision(id, revisionId, req.user!.id);
+    return res.json(result);
+  } catch (error: any) {
+    console.error('Restore dashboard revision error:', error);
+    const status = /not found/i.test(error?.message || '') ? 404 : 400;
+    return res.status(status).json({ error: error.message || 'Failed to restore dashboard revision' });
   }
 });
 

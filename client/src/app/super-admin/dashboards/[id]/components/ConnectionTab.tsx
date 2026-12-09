@@ -1,52 +1,74 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import api from '@/lib/api';
 import { Save, Play, Settings, Check, Server, ExternalLink } from 'lucide-react';
+import { getApiErrorMessage } from '@/lib/types';
+import { DashboardConfigResponse, useDashboardConfig } from '../DashboardConfigContext';
 
 interface ConnectionTabProps {
   dashboardId: string;
-  dashboard: any;
+  dashboard?: DashboardConfigResponse;
   refetch: () => void;
 }
 
 export default function ConnectionTab({ dashboardId, dashboard, refetch }: ConnectionTabProps) {
   const queryClient = useQueryClient();
+  const { setDirtyState } = useDashboardConfig();
   // Connection form states
-  const [host, setHost] = useState('');
-  const [port, setPort] = useState('3306');
-  const [username, setUsername] = useState('');
+  const [host, setHost] = useState(() => dashboard?.connection?.host || '');
+  const [port, setPort] = useState(() => String(dashboard?.connection?.port || '3306'));
+  const [username, setUsername] = useState(() => dashboard?.connection?.username || '');
   const [password, setPassword] = useState('');
-  const [database, setDatabase] = useState('');
-  const [sslEnabled, setSslEnabled] = useState(false);
+  const [database, setDatabase] = useState(() => dashboard?.connection?.database || '');
+  const [sslEnabled, setSslEnabled] = useState(() => !!dashboard?.connection?.sslEnabled);
 
   // Messages
   const [connSuccess, setConnSuccess] = useState('');
   const [connError, setConnError] = useState('');
 
-  // Populate connection details on load
-  useEffect(() => {
-    if (dashboard?.connection) {
-      setHost(dashboard.connection.host || '');
-      setPort(String(dashboard.connection.port || '3306'));
-      setUsername(dashboard.connection.username || '');
-      setDatabase(dashboard.connection.database || '');
-      setSslEnabled(!!dashboard.connection.sslEnabled);
-    }
+  const resetForm = useCallback(() => {
+    setHost(dashboard?.connection?.host || '');
+    setPort(String(dashboard?.connection?.port || '3306'));
+    setUsername(dashboard?.connection?.username || '');
+    setPassword('');
+    setDatabase(dashboard?.connection?.database || '');
+    setSslEnabled(!!dashboard?.connection?.sslEnabled);
   }, [dashboard]);
+
+  const isDirty =
+    host !== (dashboard?.connection?.host || '') ||
+    port !== String(dashboard?.connection?.port || '3306') ||
+    username !== (dashboard?.connection?.username || '') ||
+    database !== (dashboard?.connection?.database || '') ||
+    sslEnabled !== !!dashboard?.connection?.sslEnabled ||
+    password.length > 0;
+
+  useEffect(() => {
+    setDirtyState('connection', isDirty, resetForm);
+    return () => setDirtyState('connection', false);
+  }, [isDirty, resetForm, setDirtyState]);
 
   // Mutations
   const saveConnectionMutation = useMutation({
-    mutationFn: (conn: any) => api.post(`/dashboards/${dashboardId}/connection`, conn),
+    mutationFn: (conn: {
+      host: string;
+      port: number;
+      username: string;
+      password?: string;
+      database: string;
+      sslEnabled: boolean;
+    }) => api.post(`/dashboards/${dashboardId}/connection`, conn),
     onSuccess: () => {
       setConnSuccess('Database connection settings saved successfully.');
       setConnError('');
+      setPassword('');
       refetch();
     },
-    onError: (err: any) => {
-      setConnError(err.response?.data?.error || 'Failed to save connection credentials');
+    onError: (err: unknown) => {
+      setConnError(getApiErrorMessage(err, 'Failed to save connection credentials'));
       setConnSuccess('');
     }
   });
@@ -60,8 +82,8 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
       queryClient.invalidateQueries({ queryKey: ['data-sources'] });
       refetch();
     },
-    onError: (err: any) => {
-      setConnError(err.response?.data?.error || 'Database introspection failed. Verify connection settings.');
+    onError: (err: unknown) => {
+      setConnError(getApiErrorMessage(err, 'Database introspection failed. Verify connection settings.'));
       setConnSuccess('');
     }
   });

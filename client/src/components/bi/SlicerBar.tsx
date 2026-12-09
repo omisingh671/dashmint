@@ -63,6 +63,9 @@ interface SlicerBarProps {
   pageId: string;
   slicers: SlicerConfig[];
   hasPageCrossFilter: boolean;
+  filterNotice?: string | null;
+  onDismissNotice?: () => void;
+  onResetNotice?: (message: string) => void;
 }
 
 const DATE_PRESETS: Array<{ value: DatePreset; label: string }> = [
@@ -74,7 +77,15 @@ const DATE_PRESETS: Array<{ value: DatePreset; label: string }> = [
   { value: 'custom', label: 'Custom' }
 ];
 
-export default function SlicerBar({ dashboardId, pageId, slicers, hasPageCrossFilter }: SlicerBarProps) {
+export default function SlicerBar({
+  dashboardId,
+  pageId,
+  slicers,
+  hasPageCrossFilter,
+  filterNotice,
+  onDismissNotice,
+  onResetNotice
+}: SlicerBarProps) {
   const dateRange = useBiFilterStore((s) => s.dateRange);
   const setDatePreset = useBiFilterStore((s) => s.setDatePreset);
   const setCustomDateRange = useBiFilterStore((s) => s.setCustomDateRange);
@@ -85,87 +96,141 @@ export default function SlicerBar({ dashboardId, pageId, slicers, hasPageCrossFi
 
   const dateSlicer = slicers.find(s => s.type === 'dateRange');
   const dropdownSlicers = slicers.filter(s => s.type === 'dropdown');
+  const defaultDatePreset = dateSlicer?.defaultPreset || 'all';
 
   const hasActiveFilters =
-    (Boolean(dateSlicer) && dateRange.preset !== 'all') ||
+    (Boolean(dateSlicer) && dateRange.preset !== defaultDatePreset) ||
     dropdownSlicers.some(slicer => (dropdownSelections[slicer.id]?.length ?? 0) > 0) ||
     crossFilter !== null;
 
-  if (slicers.length === 0 && !crossFilter) return null;
+  const activeContextItems: string[] = [];
+  if (dateSlicer && dateRange.preset !== defaultDatePreset) {
+    if (dateRange.preset === 'custom') {
+      activeContextItems.push(`${dateSlicer.label}: ${dateRange.from || '…'} to ${dateRange.to || '…'}`);
+    } else {
+      const presetLabel = DATE_PRESETS.find(p => p.value === dateRange.preset)?.label || dateRange.preset;
+      activeContextItems.push(`${dateSlicer.label}: ${presetLabel}`);
+    }
+  }
+  for (const s of dropdownSlicers) {
+    const vals = dropdownSelections[s.id];
+    if (vals && vals.length > 0) {
+      activeContextItems.push(`${s.label}: ${vals.join(', ')}`);
+    }
+  }
+  if (crossFilter) {
+    activeContextItems.push(`Chart: ${crossFilter.label}`);
+  }
+
+  if (slicers.length === 0 && !crossFilter && !filterNotice) return null;
+
+  const defaultPresetLabel = DATE_PRESETS.find(p => p.value === defaultDatePreset)?.label || 'All Time';
 
   return (
-    <div className="bg-white border border-card-border rounded-2xl px-4 py-3 shadow-xs flex flex-wrap items-center justify-between gap-3">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-text-muted pr-1">
-          <Filter className="h-3.5 w-3.5 text-indigo-600" />
-          Filters
-        </div>
-
-        {dateSlicer && (
-          <div className="flex flex-wrap items-center gap-2 max-w-full">
-            <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-card-border max-w-full">
-              <Calendar className="h-3.5 w-3.5 text-indigo-600 ml-1.5 mr-0.5 shrink-0" />
-              {DATE_PRESETS.map((p) => (
-                <button
-                  key={p.value}
-                  type="button"
-                  onClick={() => setDatePreset(p.value)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all whitespace-nowrap ${
-                    dateRange.preset === p.value
-                      ? 'bg-white text-indigo-600 shadow-xs'
-                      : 'text-text-muted hover:text-text-main'
-                  }`}
-                >
-                  {p.label}
-                </button>
-              ))}
+    <div className="bg-white border border-card-border rounded-2xl px-4 py-3 shadow-xs space-y-2">
+      {(slicers.length > 0 || crossFilter) && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-text-muted pr-1">
+              <Filter className="h-3.5 w-3.5 text-indigo-600" />
+              Filters
             </div>
 
-            {dateRange.preset === 'custom' && (
-              <div className="flex items-center gap-1.5 text-xs">
-                <input
-                  type="date"
-                  value={dateRange.from}
-                  onChange={(e) => setCustomDateRange(e.target.value, dateRange.to)}
-                  className="border border-card-border rounded-lg px-2 py-1 text-xs bg-white"
-                />
-                <span className="text-text-muted">to</span>
-                <input
-                  type="date"
-                  value={dateRange.to}
-                  onChange={(e) => setCustomDateRange(dateRange.from, e.target.value)}
-                  className="border border-card-border rounded-lg px-2 py-1 text-xs bg-white"
-                />
+            {dateSlicer && (
+              <div className="flex flex-wrap items-center gap-2 max-w-full">
+                <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-card-border max-w-full">
+                  <Calendar className="h-3.5 w-3.5 text-indigo-600 ml-1.5 mr-0.5 shrink-0" />
+                  {DATE_PRESETS.map((p) => (
+                    <button
+                      key={p.value}
+                      type="button"
+                      onClick={() => setDatePreset(p.value)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all whitespace-nowrap ${
+                        dateRange.preset === p.value
+                          ? 'bg-white text-indigo-600 shadow-xs'
+                          : 'text-text-muted hover:text-text-main'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                {dateRange.preset === 'custom' && (
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <input
+                      type="date"
+                      value={dateRange.from}
+                      onChange={(e) => setCustomDateRange(e.target.value, dateRange.to)}
+                      className="border border-card-border rounded-lg px-2 py-1 text-xs bg-white"
+                    />
+                    <span className="text-text-muted">to</span>
+                    <input
+                      type="date"
+                      value={dateRange.to}
+                      onChange={(e) => setCustomDateRange(dateRange.from, e.target.value)}
+                      className="border border-card-border rounded-lg px-2 py-1 text-xs bg-white"
+                    />
+                  </div>
+                )}
               </div>
             )}
+
+            {dropdownSlicers.map((s) => (
+              <DropdownSlicer key={s.id} dashboardId={dashboardId} pageId={pageId} slicer={s} />
+            ))}
+
+            {crossFilter && (
+              <button
+                type="button"
+                onClick={clearCrossFilter}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold hover:bg-indigo-100 cursor-pointer"
+              >
+                <span>{crossFilter.label}</span>
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
-        )}
 
-        {dropdownSlicers.map((s) => (
-          <DropdownSlicer key={s.id} dashboardId={dashboardId} pageId={pageId} slicer={s} />
-        ))}
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                resetAllFilters(defaultDatePreset);
+                onResetNotice?.('Filters reset to default.');
+              }}
+              className="inline-flex items-center gap-1 text-xs font-bold text-text-muted hover:text-text-main px-2.5 py-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset
+            </button>
+          )}
+        </div>
+      )}
 
-        {crossFilter && (
-          <button
-            type="button"
-            onClick={clearCrossFilter}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold hover:bg-indigo-100 cursor-pointer"
-          >
-            <span>{crossFilter.label}</span>
-            <X className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </div>
-
-      {hasActiveFilters && (
-        <button
-          type="button"
-          onClick={() => resetAllFilters(dateSlicer?.defaultPreset || 'all')}
-          className="inline-flex items-center gap-1 text-xs font-bold text-text-muted hover:text-text-main px-2.5 py-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          Reset
-        </button>
+      {(slicers.length > 0 || activeContextItems.length > 0 || filterNotice) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted border-t border-card-border/70 pt-2">
+          <span role="status" className="font-medium">
+            {activeContextItems.length > 0
+              ? `Active filter context: ${activeContextItems.join(' · ')}`
+              : `Filter context: Default (${defaultPresetLabel})`}
+          </span>
+          {filterNotice && (
+            <span role="status" className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+              {filterNotice}
+              {onDismissNotice && (
+                <button
+                  type="button"
+                  onClick={onDismissNotice}
+                  aria-label="Dismiss filter notice"
+                  className="hover:text-amber-950 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </span>
+          )}
+        </div>
       )}
     </div>
   );

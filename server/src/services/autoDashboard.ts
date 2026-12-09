@@ -693,6 +693,76 @@ function buildWidgetsForFactPage(
   return { slicers, widgets };
 }
 
+interface DashboardSnapshotWidget {
+  title: string;
+  subtitle: string | null;
+  type: string;
+  layoutJson: string;
+  queryConfigJson: string;
+  visualConfigJson: string;
+}
+
+interface DashboardSnapshotPage {
+  name: string;
+  sortOrder: number;
+  slicersJson: string;
+  widgets: DashboardSnapshotWidget[];
+}
+
+type PrismaTx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+async function snapshotDashboardPages(
+  tx: PrismaTx,
+  dashboardId: string,
+  userId: string,
+  reason: string
+): Promise<string | null> {
+  const existingPages = await tx.dashboardPage.findMany({
+    where: { dashboardId },
+    include: { widgets: { orderBy: { createdAt: 'asc' } } },
+    orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }]
+  });
+
+  if (existingPages.length === 0) return null;
+
+  const snapshot: { pages: DashboardSnapshotPage[] } = {
+    pages: existingPages.map((p) => ({
+      name: p.name,
+      sortOrder: p.sortOrder,
+      slicersJson: p.slicersJson,
+      widgets: p.widgets.map((w) => ({
+        title: w.title,
+        subtitle: w.subtitle,
+        type: w.type,
+        layoutJson: w.layoutJson,
+        queryConfigJson: w.queryConfigJson,
+        visualConfigJson: w.visualConfigJson
+      }))
+    }))
+  };
+
+  const revision = await tx.dashboardRevision.create({
+    data: {
+      dashboardId,
+      reason,
+      createdById: userId,
+      snapshotJson: JSON.stringify(snapshot)
+    }
+  });
+
+  const allRevisions = await tx.dashboardRevision.findMany({
+    where: { dashboardId },
+    select: { id: true },
+    orderBy: { createdAt: 'desc' }
+  });
+  if (allRevisions.length > 10) {
+    const obsoleteIds = allRevisions.slice(10).map((r) => r.id);
+    await tx.dashboardRevision.deleteMany({ where: { id: { in: obsoleteIds } } });
+  }
+
+  return revision.id;
+}
+
 /**
  * Automatically analyzes a dashboard's DataSource schema & relations and generates
  * multi-page Power BI visual dashboards (KPIs, trend charts, breakdowns, tables, slicers).
@@ -794,8 +864,10 @@ export async function generateAutoDashboard(
     });
   }
 
-  const createdPages = await prisma.$transaction(async (tx) => {
+  const { createdPages, revisionId } = await prisma.$transaction(async (tx) => {
+    let savedRevisionId: string | null = null;
     if (options.replaceExisting) {
+      savedRevisionId = await snapshotDashboardPages(tx, dashboardId, userId, 'before-regenerate');
       await tx.dashboardPage.deleteMany({ where: { dashboardId } });
     }
 
@@ -828,7 +900,7 @@ export async function generateAutoDashboard(
       resultPages.push(page);
     }
 
-    return resultPages;
+    return { createdPages: resultPages, revisionId: savedRevisionId };
   });
 
   const totalWidgets = createdPages.reduce((sum, p) => sum + p.widgets.length, 0);
@@ -842,6 +914,103 @@ export async function generateAutoDashboard(
   return {
     pagesCreated: createdPages.length,
     widgetsCreated: totalWidgets,
-    pages: createdPages
+    pages: createdPages,
+    revisionId
+  };
+}
+
+export async function listDashboardRevisions(dashboardId: string) {
+  const rows = await prisma.dashboardRevision.findMany({
+    where: { dashboardId },
+    orderBy: { createdAt: 'desc' },
+    take: 10
+  });
+
+  return rows.map((row) => {
+    let pageCount = 0;
+    let widgetCount = 0;
+    try {
+      const parsed = JSON.parse(row.snapshotJson) as { pages?: DashboardSnapshotPage[] };
+      const pages = Array.isArray(parsed?.pages) ? parsed.pages : [];
+      pageCount = pages.length;
+      widgetCount = pages.reduce((sum, p) => sum + (Array.isArray(p.widgets) ? p.widgets.length : 0), 0);
+    } catch {
+      pageCount = 0;
+      widgetCount = 0;
+    }
+    return {
+      id: row.id,
+      reason: row.reason,
+      createdAt: row.createdAt,
+      pageCount,
+      widgetCount
+    };
+  });
+}
+
+export async function restoreDashboardRevision(dashboardId: string, revisionId: string, userId: string) {
+  const revision = await prisma.dashboardRevision.findFirst({
+    where: { id: revisionId, dashboardId }
+  });
+  if (!revision) {
+    throw new Error('Saved dashboard revision not found');
+  }
+
+  let pages: DashboardSnapshotPage[] = [];
+  try {
+    const parsed = JSON.parse(revision.snapshotJson) as { pages?: DashboardSnapshotPage[] };
+    if (!Array.isArray(parsed?.pages)) {
+      throw new Error('Invalid revision snapshot');
+    }
+    pages = parsed.pages;
+  } catch {
+    throw new Error('Saved dashboard revision is unreadable');
+  }
+
+  const { restoredPages, backupRevisionId } = await prisma.$transaction(async (tx) => {
+    const savedBackupId = await snapshotDashboardPages(tx, dashboardId, userId, 'before-restore');
+    await tx.dashboardPage.deleteMany({ where: { dashboardId } });
+
+    const resultPages = [];
+    for (let idx = 0; idx < pages.length; idx++) {
+      const p = pages[idx];
+      const created = await tx.dashboardPage.create({
+        data: {
+          dashboardId,
+          name: p.name,
+          sortOrder: p.sortOrder ?? idx,
+          slicersJson: p.slicersJson || '[]',
+          widgets: {
+            create: (p.widgets || []).map((w) => ({
+              title: w.title,
+              subtitle: w.subtitle ?? null,
+              type: w.type,
+              layoutJson: w.layoutJson,
+              queryConfigJson: w.queryConfigJson,
+              visualConfigJson: w.visualConfigJson
+            }))
+          }
+        },
+        include: { widgets: true }
+      });
+      resultPages.push(created);
+    }
+
+    return { restoredPages: resultPages, backupRevisionId: savedBackupId };
+  });
+
+  const widgetsRestored = restoredPages.reduce((sum, p) => sum + p.widgets.length, 0);
+
+  await createAuditLog(
+    userId,
+    'RESTORE_DASHBOARD_REVISION',
+    `Restored revision ${revisionId} (${restoredPages.length} pages, ${widgetsRestored} widgets) for dashboard ${dashboardId}`
+  );
+
+  return {
+    pagesRestored: restoredPages.length,
+    widgetsRestored,
+    pages: restoredPages,
+    backupRevisionId
   };
 }

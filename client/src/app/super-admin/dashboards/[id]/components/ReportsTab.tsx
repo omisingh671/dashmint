@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import {
@@ -26,6 +27,7 @@ import { AdminUserSummary, SchemaModelMeta, TableRelationMeta, getApiErrorMessag
 import { DashboardPageModel, DashboardWidgetModel, WidgetQueryConfig, safeParseJson } from '@/lib/biTypes';
 import ConfirmationModal from '@/components/ConfirmationModal';
 import WidgetEditorDrawer from '@/components/bi/WidgetEditorDrawer';
+import { useDashboardConfig } from '../DashboardConfigContext';
 import ReportBuilderForm from './ReportBuilderForm';
 import CustomSqlStudio from './CustomSqlStudio';
 import PinToDashboardModal, { PinSource } from './PinToDashboardModal';
@@ -56,6 +58,27 @@ interface ReportsTabProps {
   };
 }
 
+interface StoredReportDraft {
+  kind: 'new' | 'edit';
+  editingReportId?: string;
+  builderMode: 'sql' | 'visual';
+  reportName: string;
+  reportDescription: string;
+  reportBaseTable: string;
+  reportJoins: ReportJoinItem[];
+  reportSelectedColumns: string[];
+  reportColumnAliases: Record<string, string>;
+  reportColumnFunctions: Record<string, string>;
+  reportDefaultSortColumn: string;
+  reportDefaultSortOrder: string;
+  reportFilters: ReportFilterItem[];
+  selectedPresetId: string;
+  sqlName: string;
+  sqlDescription: string;
+  sqlText: string;
+  sqlDirty?: boolean;
+}
+
 const WIDGET_TYPE_LABELS: Record<string, string> = {
   kpi: 'KPI Card',
   bar: 'Bar Chart',
@@ -65,29 +88,148 @@ const WIDGET_TYPE_LABELS: Record<string, string> = {
   table: 'Table'
 };
 
+function draftStorageKey(dashboardId: string) {
+  return `dashmint:report-draft:${dashboardId}`;
+}
+
+function readStoredDraft(dashboardId: string): StoredReportDraft | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(draftStorageKey(dashboardId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredReportDraft;
+    if (!parsed || (parsed.kind !== 'new' && parsed.kind !== 'edit')) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredDraft(dashboardId: string, draft: StoredReportDraft | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!draft) {
+      window.sessionStorage.removeItem(draftStorageKey(dashboardId));
+    } else {
+      window.sessionStorage.setItem(draftStorageKey(dashboardId), JSON.stringify(draft));
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function parseReportVisualBaseline(report: ReportRecord) {
+  const cols = safeParseJson<ReportColumnItem[]>(report.columnsJson, []);
+  return {
+    reportName: report.name,
+    reportDescription: report.description || '',
+    reportBaseTable: report.baseTable,
+    reportSelectedColumns: cols.map(c => `${c.table}.${c.field}`),
+    reportColumnAliases: cols.reduce<Record<string, string>>((acc, c) => {
+      acc[`${c.table}.${c.field}`] = c.alias || '';
+      return acc;
+    }, {}),
+    reportColumnFunctions: cols.reduce<Record<string, string>>((acc, c) => {
+      acc[`${c.table}.${c.field}`] = c.function || 'NONE';
+      return acc;
+    }, {}),
+    reportDefaultSortColumn: report.defaultSortColumn || '',
+    reportDefaultSortOrder: report.defaultSortOrder || 'ASC',
+    reportJoins: safeParseJson<ReportJoinItem[]>(report.joinsJson, []),
+    reportFilters: safeParseJson<ReportFilterItem[]>(report.filtersJson, [])
+  };
+}
+
+function isVisualDraftDirty(draft: StoredReportDraft, editingReport: ReportRecord | null): boolean {
+  if (!editingReport) {
+    return (
+      draft.reportName.trim() !== '' ||
+      draft.reportDescription.trim() !== '' ||
+      draft.reportBaseTable !== '' ||
+      draft.reportSelectedColumns.length > 0 ||
+      draft.reportJoins.length > 0 ||
+      draft.reportFilters.length > 0
+    );
+  }
+  const base = parseReportVisualBaseline(editingReport);
+  return (
+    draft.reportName !== base.reportName ||
+    draft.reportDescription !== base.reportDescription ||
+    draft.reportBaseTable !== base.reportBaseTable ||
+    draft.reportDefaultSortColumn !== base.reportDefaultSortColumn ||
+    draft.reportDefaultSortOrder !== base.reportDefaultSortOrder ||
+    JSON.stringify(draft.reportSelectedColumns) !== JSON.stringify(base.reportSelectedColumns) ||
+    JSON.stringify(draft.reportColumnAliases) !== JSON.stringify(base.reportColumnAliases) ||
+    JSON.stringify(draft.reportColumnFunctions) !== JSON.stringify(base.reportColumnFunctions) ||
+    JSON.stringify(draft.reportJoins) !== JSON.stringify(base.reportJoins) ||
+    JSON.stringify(draft.reportFilters) !== JSON.stringify(base.reportFilters)
+  );
+}
+
+function createEmptyDraft(builderMode: 'sql' | 'visual' = 'visual'): StoredReportDraft {
+  return {
+    kind: 'new',
+    builderMode,
+    reportName: '',
+    reportDescription: '',
+    reportBaseTable: '',
+    reportJoins: [],
+    reportSelectedColumns: [],
+    reportColumnAliases: {},
+    reportColumnFunctions: {},
+    reportDefaultSortColumn: '',
+    reportDefaultSortOrder: 'ASC',
+    reportFilters: [],
+    selectedPresetId: '',
+    sqlName: '',
+    sqlDescription: '',
+    sqlText: '',
+    sqlDirty: false
+  };
+}
+
+function createDraftFromReport(report: ReportRecord): StoredReportDraft {
+  if (report.customSql) {
+    return {
+      ...createEmptyDraft('sql'),
+      kind: 'edit',
+      editingReportId: report.id,
+      builderMode: 'sql',
+      sqlName: report.name,
+      sqlDescription: report.description || '',
+      sqlText: report.customSql,
+      sqlDirty: false
+    };
+  }
+  const base = parseReportVisualBaseline(report);
+  return {
+    ...createEmptyDraft('visual'),
+    kind: 'edit',
+    editingReportId: report.id,
+    builderMode: 'visual',
+    ...base
+  };
+}
+
 export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
+  const { setDirtyState } = useDashboardConfig();
+
   const models = dashboard?.models || [];
   const relations = dashboard?.dataSource?.relations || [];
   const currencySymbol = dashboard?.dataSource?.currencySymbol || '$';
 
+  const baseReportsUrl = `/super-admin/dashboards/${dashboardId}/reports`;
+  const draftParam = searchParams.get('draft');
+  const editParam = searchParams.get('edit');
+  const modeParam = searchParams.get('mode');
+
   const [reportsSuccess, setReportsSuccess] = useState('');
   const [reportsError, setReportsError] = useState('');
-  const [isCreatingReport, setIsCreatingReport] = useState(false);
-  const [showDraft, setShowDraft] = useState(false);
-  const [builderMode, setBuilderMode] = useState<'sql' | 'visual'>('visual');
-  const [editingReport, setEditingReport] = useState<ReportRecord | null>(null);
+  const [storedDraft, setStoredDraft] = useState<StoredReportDraft | null>(() => readStoredDraft(dashboardId));
   const [pinSource, setPinSource] = useState<PinSource | null>(null);
-  const [reportName, setReportName] = useState('');
-  const [reportDescription, setReportDescription] = useState('');
-  const [reportBaseTable, setReportBaseTable] = useState('');
-  const [reportJoins, setReportJoins] = useState<ReportJoinItem[]>([]);
-  const [reportSelectedColumns, setReportSelectedColumns] = useState<string[]>([]);
-  const [reportColumnAliases, setReportColumnAliases] = useState<Record<string, string>>({});
-  const [reportColumnFunctions, setReportColumnFunctions] = useState<Record<string, string>>({});
-  const [reportDefaultSortColumn, setReportDefaultSortColumn] = useState('');
-  const [reportDefaultSortOrder, setReportDefaultSortOrder] = useState('ASC');
-  const [reportFilters, setReportFilters] = useState<ReportFilterItem[]>([]);
   const [assigningReport, setAssigningReport] = useState<ReportRecord | null>(null);
   const [assignmentUpdates, setAssignmentUpdates] = useState<
     Record<string, { assigned: boolean; canExport: boolean; existingAssignmentId?: string }>
@@ -100,7 +242,6 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
     pageWidgetCount: number;
   } | null>(null);
 
-  const [selectedPresetId, setSelectedPresetId] = useState('');
   const [presetWarnings, setPresetWarnings] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
@@ -187,32 +328,98 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
     enabled: showSuggestions
   });
 
-  const resetReportForm = () => {
-    setIsCreatingReport(false);
-    setShowDraft(false);
-    setEditingReport(null);
-    setReportName('');
-    setReportDescription('');
-    setReportBaseTable('');
-    setReportJoins([]);
-    setReportSelectedColumns([]);
-    setReportColumnAliases({});
-    setReportColumnFunctions({});
-    setReportDefaultSortColumn('');
-    setReportDefaultSortOrder('ASC');
-    setReportFilters([]);
-    setSelectedPresetId('');
+  const urlEditingReport = useMemo(() => {
+    if (!editParam || !reports) return null;
+    return reports.find(r => r.id === editParam) || null;
+  }, [editParam, reports]);
+
+  const storedEditingReportId = storedDraft?.editingReportId;
+  const storedDraftKind = storedDraft?.kind;
+
+  const storedEditingReport = useMemo(() => {
+    if (!storedEditingReportId || !reports) return null;
+    return reports.find(r => r.id === storedEditingReportId) || null;
+  }, [storedEditingReportId, reports]);
+
+  const isEditUrlMissing = Boolean(editParam && reports && !urlEditingReport);
+  const showDraft = draftParam === 'new' || Boolean(editParam && urlEditingReport);
+
+  const activeDraft = useMemo<StoredReportDraft>(() => {
+    if (editParam && urlEditingReport) {
+      if (storedDraft?.kind === 'edit' && storedDraft.editingReportId === urlEditingReport.id) {
+        return storedDraft;
+      }
+      return createDraftFromReport(urlEditingReport);
+    }
+    if (draftParam === 'new') {
+      const requestedMode = modeParam === 'sql' ? 'sql' : modeParam === 'visual' ? 'visual' : null;
+      if (storedDraft?.kind === 'new') {
+        return requestedMode && storedDraft.builderMode !== requestedMode
+          ? { ...storedDraft, builderMode: requestedMode }
+          : storedDraft;
+      }
+      return createEmptyDraft(requestedMode || 'visual');
+    }
+    return storedDraft || createEmptyDraft('visual');
+  }, [editParam, urlEditingReport, draftParam, modeParam, storedDraft]);
+
+  const editingReport = useMemo(() => {
+    if (editParam && urlEditingReport) return urlEditingReport;
+    if (!showDraft && storedDraftKind === 'edit') return storedEditingReport;
+    return null;
+  }, [editParam, urlEditingReport, showDraft, storedDraftKind, storedEditingReport]);
+
+  const builderMode = editingReport
+    ? (editingReport.customSql ? 'sql' : 'visual')
+    : activeDraft.builderMode;
+
+  const isCreatingReport = showDraft || storedDraft !== null;
+
+  const updateDraft = useCallback(
+    (updater: StoredReportDraft | ((prev: StoredReportDraft) => StoredReportDraft)) => {
+      setStoredDraft((prev) => {
+        const base =
+          prev ||
+          (editParam && urlEditingReport
+            ? createDraftFromReport(urlEditingReport)
+            : createEmptyDraft(modeParam === 'sql' ? 'sql' : 'visual'));
+        const next = typeof updater === 'function' ? updater(base) : updater;
+        writeStoredDraft(dashboardId, next);
+        return next;
+      });
+    },
+    [dashboardId, editParam, urlEditingReport, modeParam]
+  );
+
+  const resetReportForm = useCallback(() => {
+    writeStoredDraft(dashboardId, null);
+    setStoredDraft(null);
     setPresetWarnings([]);
     setActivePreset(null);
     setTableMappings({});
     setColumnMappings({});
     setShowMappingAssistant(false);
-  };
+  }, [dashboardId]);
+
+  const hasUnsavedDraft = useMemo(() => {
+    if (!isCreatingReport) return false;
+    const referenceReport = editingReport ?? (storedDraftKind === 'edit' ? storedEditingReport : null);
+    if (builderMode === 'sql') {
+      return Boolean(activeDraft.sqlDirty);
+    }
+    return isVisualDraftDirty(activeDraft, referenceReport) || Boolean(activeDraft.sqlDirty);
+  }, [isCreatingReport, editingReport, storedDraftKind, storedEditingReport, builderMode, activeDraft]);
+
+  useEffect(() => {
+    setDirtyState('reports', hasUnsavedDraft, resetReportForm);
+    return () => setDirtyState('reports', false);
+  }, [hasUnsavedDraft, resetReportForm, setDirtyState]);
 
   const discardReportDraft = () => {
-    if (!window.confirm('Discard unsaved changes to this report?')) return;
+    if (hasUnsavedDraft && !window.confirm('Discard unsaved changes to this report?')) return;
     setReportsError('');
     resetReportForm();
+    router.push(baseReportsUrl);
   };
 
   const createReportMutation = useMutation({
@@ -222,6 +429,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
       resetReportForm();
       setReportsSuccess('Report created successfully.');
       setReportsError('');
+      router.push(baseReportsUrl);
     },
     onError: (err: unknown) => {
       setReportsError(getApiErrorMessage(err, 'Failed to create report'));
@@ -236,6 +444,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
       resetReportForm();
       setReportsSuccess('Report updated successfully.');
       setReportsError('');
+      router.push(baseReportsUrl);
     },
     onError: (err: unknown) => {
       setReportsError(getApiErrorMessage(err, 'Failed to update report'));
@@ -344,21 +553,24 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
       return { table: mappedTable, field: mappedCol, operator: f.operator, value: f.value };
     });
 
-    setReportName(preset.name);
-    setReportDescription(preset.description);
-    setReportBaseTable(mappedBase);
-    setReportJoins(loadedJoins);
-    setReportSelectedColumns(loadedColumns);
-    setReportColumnAliases(loadedAliases);
-    setReportColumnFunctions(loadedFunctions);
-    setReportDefaultSortColumn('');
-    setReportDefaultSortOrder('ASC');
-    setReportFilters(loadedFilters);
+    updateDraft((prev) => ({
+      ...prev,
+      reportName: preset.name,
+      reportDescription: preset.description,
+      reportBaseTable: mappedBase,
+      reportJoins: loadedJoins,
+      reportSelectedColumns: loadedColumns,
+      reportColumnAliases: loadedAliases,
+      reportColumnFunctions: loadedFunctions,
+      reportDefaultSortColumn: '',
+      reportDefaultSortOrder: 'ASC',
+      reportFilters: loadedFilters
+    }));
     setPresetWarnings(warnings);
   };
 
   const handleLoadPreset = (presetId: string) => {
-    setSelectedPresetId(presetId);
+    updateDraft((prev) => ({ ...prev, selectedPresetId: presetId }));
     setPresetWarnings([]);
     if (!presetId) {
       setActivePreset(null);
@@ -424,12 +636,8 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
   };
 
   const handleApplySuggestion = (sug: ReportSuggestionItem) => {
-    if (isCreatingReport && !window.confirm('Replace the current report draft?')) return;
+    if (hasUnsavedDraft && !window.confirm('Replace the current report draft?')) return;
     setReportsError('');
-    setReportName(sug.name);
-    setReportDescription(sug.description);
-    setReportBaseTable(sug.baseTable);
-    setReportJoins(sug.joins);
     const loadedCols: string[] = [];
     const loadedAliases: Record<string, string> = {};
     const loadedFns: Record<string, string> = {};
@@ -439,48 +647,56 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
       loadedAliases[key] = c.alias || '';
       loadedFns[key] = c.function || 'NONE';
     });
-    setReportSelectedColumns(loadedCols);
-    setReportColumnAliases(loadedAliases);
-    setReportColumnFunctions(loadedFns);
-    setReportDefaultSortColumn(sug.defaultSortColumn || '');
-    setReportDefaultSortOrder(sug.defaultSortOrder || 'ASC');
-    setReportFilters(sug.filters || []);
+
+    updateDraft({
+      ...createEmptyDraft('visual'),
+      kind: 'new',
+      builderMode: 'visual',
+      reportName: sug.name,
+      reportDescription: sug.description,
+      reportBaseTable: sug.baseTable,
+      reportJoins: sug.joins,
+      reportSelectedColumns: loadedCols,
+      reportColumnAliases: loadedAliases,
+      reportColumnFunctions: loadedFns,
+      reportDefaultSortColumn: sug.defaultSortColumn || '',
+      reportDefaultSortOrder: sug.defaultSortOrder || 'ASC',
+      reportFilters: sug.filters || []
+    });
     setPresetWarnings([]);
     setShowSuggestions(false);
-    setBuilderMode('visual');
-    setIsCreatingReport(true);
-    setShowDraft(true);
+    router.push(`${baseReportsUrl}?draft=new&mode=visual`);
   };
 
   const handleReportSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setReportsError('');
     setReportsSuccess('');
-    if (!reportName || !reportBaseTable || reportSelectedColumns.length === 0) {
+    if (!activeDraft.reportName || !activeDraft.reportBaseTable || activeDraft.reportSelectedColumns.length === 0) {
       setReportsError('Report Name, Base Table, and at least one Selected Column are required.');
       return;
     }
 
-    const cols: ReportColumnItem[] = reportSelectedColumns.map(colStr => {
+    const cols: ReportColumnItem[] = activeDraft.reportSelectedColumns.map(colStr => {
       const [table, field] = colStr.split('.');
       return {
         table,
         field,
-        alias: reportColumnAliases[colStr] || '',
-        function: reportColumnFunctions[colStr] || 'NONE'
+        alias: activeDraft.reportColumnAliases[colStr] || '',
+        function: activeDraft.reportColumnFunctions[colStr] || 'NONE'
       };
     });
 
     const data = {
       dashboardId,
-      name: reportName,
-      description: reportDescription,
-      baseTable: reportBaseTable,
+      name: activeDraft.reportName,
+      description: activeDraft.reportDescription,
+      baseTable: activeDraft.reportBaseTable,
       columnsJson: JSON.stringify(cols),
-      joinsJson: JSON.stringify(reportJoins),
-      filtersJson: JSON.stringify(reportFilters),
-      defaultSortColumn: reportDefaultSortColumn || null,
-      defaultSortOrder: reportDefaultSortOrder || 'ASC'
+      joinsJson: JSON.stringify(activeDraft.reportJoins),
+      filtersJson: JSON.stringify(activeDraft.reportFilters),
+      defaultSortColumn: activeDraft.reportDefaultSortColumn || null,
+      defaultSortOrder: activeDraft.reportDefaultSortOrder || 'ASC'
     };
 
     if (editingReport) {
@@ -491,43 +707,32 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
   };
 
   const handleEditReport = (report: ReportRecord) => {
-    if (isCreatingReport && editingReport?.id === report.id) {
-      setShowDraft(true);
+    if (storedDraft?.kind === 'edit' && storedDraft.editingReportId === report.id) {
+      router.push(`${baseReportsUrl}?edit=${report.id}`);
       return;
     }
-    if (isCreatingReport && !window.confirm('Replace the current report draft?')) return;
+    if (hasUnsavedDraft && !window.confirm('Replace the current report draft?')) return;
     setReportsError('');
-    setEditingReport(report);
-    setShowDraft(true);
-    if (report.customSql) {
-      setBuilderMode('sql');
-      setIsCreatingReport(true);
+    updateDraft(createDraftFromReport(report));
+    router.push(`${baseReportsUrl}?edit=${report.id}`);
+  };
+
+  const openNewOrResumeDraft = () => {
+    setReportsError('');
+    if (storedDraft?.kind === 'edit' && storedDraft.editingReportId) {
+      router.push(`${baseReportsUrl}?edit=${storedDraft.editingReportId}`);
       return;
     }
-    setBuilderMode('visual');
-    setReportName(report.name);
-    setReportDescription(report.description || '');
-    setReportBaseTable(report.baseTable);
+    const mode = storedDraft?.kind === 'new' ? storedDraft.builderMode : 'visual';
+    if (!storedDraft) {
+      updateDraft(createEmptyDraft(mode));
+    }
+    router.push(`${baseReportsUrl}?draft=new&mode=${mode}`);
+  };
 
-    const cols = JSON.parse(report.columnsJson || '[]') as ReportColumnItem[];
-    setReportSelectedColumns(cols.map(c => `${c.table}.${c.field}`));
-    setReportColumnAliases(
-      cols.reduce<Record<string, string>>((acc, c) => {
-        acc[`${c.table}.${c.field}`] = c.alias || '';
-        return acc;
-      }, {})
-    );
-    setReportColumnFunctions(
-      cols.reduce<Record<string, string>>((acc, c) => {
-        acc[`${c.table}.${c.field}`] = c.function || 'NONE';
-        return acc;
-      }, {})
-    );
-    setReportDefaultSortColumn(report.defaultSortColumn || '');
-    setReportDefaultSortOrder(report.defaultSortOrder || 'ASC');
-    setReportJoins(JSON.parse(report.joinsJson || '[]') as ReportJoinItem[]);
-    setReportFilters(JSON.parse(report.filtersJson || '[]') as ReportFilterItem[]);
-    setIsCreatingReport(true);
+  const switchBuilderMode = (nextMode: 'sql' | 'visual') => {
+    updateDraft((prev) => ({ ...prev, builderMode: nextMode }));
+    router.push(`${baseReportsUrl}?draft=new&mode=${nextMode}`);
   };
 
   const openAssignmentsModal = (report: ReportRecord) => {
@@ -545,6 +750,69 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
     setAssignmentUpdates(initialUpdates);
   };
 
+  const handleSqlDraftChange = useCallback(
+    (sqlDraft: { name: string; description: string; sql: string; isDirty: boolean }) => {
+      setStoredDraft((prev) => {
+        const base =
+          prev ||
+          (editParam && urlEditingReport
+            ? createDraftFromReport(urlEditingReport)
+            : createEmptyDraft('sql'));
+        if (
+          base.sqlName === sqlDraft.name &&
+          base.sqlDescription === sqlDraft.description &&
+          base.sqlText === sqlDraft.sql &&
+          Boolean(base.sqlDirty) === sqlDraft.isDirty
+        ) {
+          return prev;
+        }
+        const next: StoredReportDraft = {
+          ...base,
+          sqlName: sqlDraft.name,
+          sqlDescription: sqlDraft.description,
+          sqlText: sqlDraft.sql,
+          sqlDirty: sqlDraft.isDirty
+        };
+        writeStoredDraft(dashboardId, next);
+        return next;
+      });
+    },
+    [dashboardId, editParam, urlEditingReport]
+  );
+
+  const setReportName = (val: string) => updateDraft(prev => ({ ...prev, reportName: val }));
+  const setReportDescription = (val: string) => updateDraft(prev => ({ ...prev, reportDescription: val }));
+  const setReportBaseTable = (val: string) => updateDraft(prev => ({ ...prev, reportBaseTable: val }));
+  const setReportJoins: React.Dispatch<React.SetStateAction<ReportJoinItem[]>> = (val) =>
+    updateDraft(prev => ({ ...prev, reportJoins: typeof val === 'function' ? val(prev.reportJoins) : val }));
+  const setReportSelectedColumns: React.Dispatch<React.SetStateAction<string[]>> = (val) =>
+    updateDraft(prev => ({
+      ...prev,
+      reportSelectedColumns: typeof val === 'function' ? val(prev.reportSelectedColumns) : val
+    }));
+  const setReportColumnAliases: React.Dispatch<React.SetStateAction<Record<string, string>>> = (val) =>
+    updateDraft(prev => ({
+      ...prev,
+      reportColumnAliases: typeof val === 'function' ? val(prev.reportColumnAliases) : val
+    }));
+  const setReportColumnFunctions: React.Dispatch<React.SetStateAction<Record<string, string>>> = (val) =>
+    updateDraft(prev => ({
+      ...prev,
+      reportColumnFunctions: typeof val === 'function' ? val(prev.reportColumnFunctions) : val
+    }));
+  const setReportDefaultSortColumn = (val: string) => updateDraft(prev => ({ ...prev, reportDefaultSortColumn: val }));
+  const setReportDefaultSortOrder = (val: string) => updateDraft(prev => ({ ...prev, reportDefaultSortOrder: val }));
+  const setReportFilters: React.Dispatch<React.SetStateAction<ReportFilterItem[]>> = (val) =>
+    updateDraft(prev => ({ ...prev, reportFilters: typeof val === 'function' ? val(prev.reportFilters) : val }));
+
+  if (editParam && loadingReports) {
+    return (
+      <div className="bg-white border border-card-border rounded-2xl p-8 text-sm text-text-muted">
+        Loading report editor…
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {reportsSuccess && (
@@ -554,30 +822,32 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
         </div>
       )}
       <div aria-live="polite">
-        {reportsError && (!isCreatingReport || builderMode !== 'visual') && (
+        {(reportsError || isEditUrlMissing) && (!showDraft || builderMode !== 'visual') && (
           <p className="bg-red-50 border border-red-200 text-red-800 text-sm p-4 rounded-xl leading-relaxed">
-            {reportsError}
+            {isEditUrlMissing ? 'The requested report could not be found.' : reportsError}
           </p>
         )}
       </div>
 
-      {isCreatingReport && (
-        <div hidden={!showDraft} className="space-y-4">
+      {showDraft && (
+        <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
-              onClick={() => setShowDraft(false)}
-              className="inline-flex items-center gap-2 rounded-lg border border-card-border bg-white px-3 py-2 text-sm font-semibold text-text-main hover:bg-slate-50"
+              onClick={() => router.push(baseReportsUrl)}
+              className="inline-flex items-center gap-2 rounded-lg border border-card-border bg-white px-3 py-2 text-sm font-semibold text-text-main hover:bg-slate-50 cursor-pointer"
             >
               <ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back to Reports and KPIs
             </button>
-            <span className="text-sm font-semibold text-text-muted">{editingReport ? `Editing ${editingReport.name}` : 'New report draft'}</span>
+            <span className="text-sm font-semibold text-text-muted">
+              {editingReport ? `Editing ${editingReport.name}` : 'New report draft'}
+            </span>
           </div>
           {!editingReport && (
             <div className="bg-white border border-card-border rounded-2xl p-2 inline-flex flex-wrap items-center gap-1.5 shadow-xs">
               <button
                 type="button"
-                onClick={() => setBuilderMode('sql')}
+                onClick={() => switchBuilderMode('sql')}
                 aria-pressed={builderMode === 'sql'}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
                   builderMode === 'sql'
@@ -590,7 +860,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
               </button>
               <button
                 type="button"
-                onClick={() => setBuilderMode('visual')}
+                onClick={() => switchBuilderMode('visual')}
                 aria-pressed={builderMode === 'visual'}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
                   builderMode === 'visual'
@@ -606,23 +876,28 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
 
           {(!editingReport || builderMode === 'sql') && (
             <div hidden={builderMode !== 'sql'}>
-            <CustomSqlStudio
-              key={editingReport?.id || 'new-sql'}
-              dashboardId={dashboardId}
-              models={models}
-              editingReportId={editingReport?.id}
-              initialName={editingReport?.name || ''}
-              initialDescription={editingReport?.description || ''}
-              initialSql={editingReport?.customSql || ''}
-              onSaved={(msg) => {
-                setReportsSuccess(msg);
-                setReportsError('');
-                resetReportForm();
-                refetchReports();
-              }}
-              onRequestPin={(source) => setPinSource(source)}
-              onCancel={discardReportDraft}
-            />
+              <CustomSqlStudio
+                key={editingReport?.id || 'new-sql'}
+                dashboardId={dashboardId}
+                models={models}
+                editingReportId={editingReport?.id}
+                initialName={activeDraft.sqlName || editingReport?.name || ''}
+                initialDescription={activeDraft.sqlDescription || editingReport?.description || ''}
+                initialSql={activeDraft.sqlText || editingReport?.customSql || ''}
+                baselineName={editingReport?.name || ''}
+                baselineDescription={editingReport?.description || ''}
+                baselineSql={editingReport?.customSql || undefined}
+                onDraftChange={handleSqlDraftChange}
+                onSaved={(msg) => {
+                  setReportsSuccess(msg);
+                  setReportsError('');
+                  resetReportForm();
+                  refetchReports();
+                  router.push(baseReportsUrl);
+                }}
+                onRequestPin={(source) => setPinSource(source)}
+                onCancel={discardReportDraft}
+              />
             </div>
           )}
           {builderMode === 'visual' && (
@@ -631,27 +906,27 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
               isEditing={!!editingReport}
               isSubmitting={createReportMutation.isPending || updateReportMutation.isPending}
               submitError={reportsError}
-              reportName={reportName}
+              reportName={activeDraft.reportName}
               setReportName={setReportName}
-              reportDescription={reportDescription}
+              reportDescription={activeDraft.reportDescription}
               setReportDescription={setReportDescription}
-              reportBaseTable={reportBaseTable}
+              reportBaseTable={activeDraft.reportBaseTable}
               setReportBaseTable={setReportBaseTable}
-              reportJoins={reportJoins}
+              reportJoins={activeDraft.reportJoins}
               setReportJoins={setReportJoins}
-              reportSelectedColumns={reportSelectedColumns}
+              reportSelectedColumns={activeDraft.reportSelectedColumns}
               setReportSelectedColumns={setReportSelectedColumns}
-              reportColumnAliases={reportColumnAliases}
+              reportColumnAliases={activeDraft.reportColumnAliases}
               setReportColumnAliases={setReportColumnAliases}
-              reportColumnFunctions={reportColumnFunctions}
+              reportColumnFunctions={activeDraft.reportColumnFunctions}
               setReportColumnFunctions={setReportColumnFunctions}
-              reportDefaultSortColumn={reportDefaultSortColumn}
+              reportDefaultSortColumn={activeDraft.reportDefaultSortColumn}
               setReportDefaultSortColumn={setReportDefaultSortColumn}
-              reportDefaultSortOrder={reportDefaultSortOrder}
+              reportDefaultSortOrder={activeDraft.reportDefaultSortOrder}
               setReportDefaultSortOrder={setReportDefaultSortOrder}
-              reportFilters={reportFilters}
+              reportFilters={activeDraft.reportFilters}
               setReportFilters={setReportFilters}
-              selectedPresetId={selectedPresetId}
+              selectedPresetId={activeDraft.selectedPresetId}
               activePreset={activePreset}
               presetWarnings={presetWarnings}
               tableMappings={tableMappings}
@@ -692,20 +967,22 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 <Sparkles className="h-3.5 w-3.5" />
                 Auto-Suggest
               </button>
+              {storedDraft && (
+                <button
+                  type="button"
+                  onClick={discardReportDraft}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-rose-50 border border-card-border px-3.5 py-2.5 text-xs font-bold text-text-muted hover:text-rose-700 cursor-pointer transition-all"
+                >
+                  Discard draft
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => {
-                  if (!isCreatingReport) {
-                    setReportsError('');
-                    setBuilderMode('visual');
-                    setIsCreatingReport(true);
-                  }
-                  setShowDraft(true);
-                }}
+                onClick={openNewOrResumeDraft}
                 className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md transition-all cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
-                {isCreatingReport ? 'Resume draft' : 'New report'}
+                {storedDraft ? 'Resume draft' : 'New report'}
               </button>
             </div>
           </div>
@@ -730,7 +1007,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 </thead>
                 <tbody className="divide-y divide-card-border font-medium">
                   {reports.map((report) => {
-                    const colsCount = (JSON.parse(report.columnsJson || '[]') as unknown[]).length;
+                    const colsCount = (safeParseJson<unknown[]>(report.columnsJson, [])).length;
                     const isSql = !!report.customSql;
                     return (
                       <tr key={report.id} className="hover:bg-slate-50 transition-colors">
@@ -777,6 +1054,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                             </button>
                             <button
                               type="button"
+                              aria-label={`Edit ${report.name}`}
                               onClick={() => handleEditReport(report)}
                               className="p-1.5 text-text-muted hover:text-text-main hover:bg-slate-100 rounded-lg transition-all cursor-pointer"
                             >
@@ -784,6 +1062,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                             </button>
                             <button
                               type="button"
+                              aria-label={`Delete ${report.name}`}
                               onClick={() =>
                                 setConfirmConfig({
                                   isOpen: true,
