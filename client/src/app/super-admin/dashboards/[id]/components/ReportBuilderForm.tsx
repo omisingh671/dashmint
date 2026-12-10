@@ -1,10 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { ChevronUp, ChevronDown, Trash2, Plus, GripVertical, Save } from 'lucide-react';
 import { REPORT_PRESETS, ReportPreset } from '@/lib/presets';
 import { SchemaModelMeta } from '@/lib/types';
-import { ReportFilterItem, ReportJoinItem } from './reportPresetMapper';
+import { ReportFilterDraft, ReportJoinItem } from './reportPresetMapper';
+
+const reportFilterOptions = [
+  { value: 'equals', label: 'Equals (=)' },
+  { value: 'contains', label: 'Contains (LIKE)' },
+  { value: 'greaterThan', label: 'Greater Than (>)' },
+  { value: 'lessThan', label: 'Less Than (<)' }
+];
 
 interface ReportBuilderFormProps {
   models: SchemaModelMeta[];
@@ -29,8 +36,8 @@ interface ReportBuilderFormProps {
   setReportDefaultSortColumn: (val: string) => void;
   reportDefaultSortOrder: string;
   setReportDefaultSortOrder: (val: string) => void;
-  reportFilters: ReportFilterItem[];
-  setReportFilters: React.Dispatch<React.SetStateAction<ReportFilterItem[]>>;
+  reportFilters: ReportFilterDraft[];
+  setReportFilters: React.Dispatch<React.SetStateAction<ReportFilterDraft[]>>;
   selectedPresetId: string;
   activePreset: ReportPreset | null;
   presetWarnings: string[];
@@ -86,7 +93,14 @@ export default function ReportBuilderForm({
   onCancel
 }: ReportBuilderFormProps) {
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const joinId = useId();
   const visibleModels = models.filter(m => m.isVisible);
+  const updateJoin = (index: number, changes: Partial<ReportJoinItem>) => {
+    setReportJoins(current => current.map((join, position) => position === index ? { ...join, ...changes } : join));
+  };
+  const updateFilter = (index: number, changes: Partial<ReportFilterDraft>) => {
+    setReportFilters(current => current.map((filter, position) => position === index ? { ...filter, ...changes } : filter));
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -316,18 +330,31 @@ export default function ReportBuilderForm({
                     const remainingTables = visibleModels
                       .filter(m => !participatingTables.includes(m.name) || m.name === join.relatedTable)
                       .map(m => m.name);
+                    const sourceFields = participatingTables.flatMap(table =>
+                      (visibleModels.find(model => model.name === table)?.fields ?? [])
+                        .filter(field => field.isVisible)
+                        .map(field => ({ id: field.id, table, name: field.name }))
+                    );
+                    const sourceTable = join.fromTable ?? reportBaseTable;
+                    const sourceField = sourceFields.find(field => field.table === sourceTable && field.name === join.fromColumn);
+                    const alternatives = !join.fromTable && sourceFields.filter(field =>
+                      field.table !== reportBaseTable && field.name === join.fromColumn
+                    );
+                    const ambiguous = !!(sourceField && alternatives && alternatives.length);
+                    const sourceWarning = ambiguous
+                      ? `This join still uses ${sourceTable}.${join.fromColumn}. Choose the source column to confirm the path.`
+                      : join.fromColumn && !sourceField ? 'The saved source column is unavailable. Choose a column from the base table or an earlier join.' : '';
+                    const rowId = `${joinId}-${idx}`;
 
                     return (
-                      <div key={idx} className="p-4 bg-surface-subtle border border-card-border rounded-2xl flex flex-wrap gap-4 items-end">
+                      <fieldset key={idx} className="min-w-0 p-4 bg-surface-subtle border border-card-border rounded-2xl flex flex-wrap gap-4 items-start">
+                        <legend className="px-1 text-xs font-semibold text-text-muted">Join {idx + 1}</legend>
                         <div className="w-28">
-                          <label className="block text-[10px] font-bold text-text-muted uppercase tracking-wider mb-1.5">Join Type</label>
+                          <label htmlFor={`${rowId}-type`} className="block text-[10px] font-bold text-text-muted uppercase tracking-wider mb-1.5">Join Type</label>
                           <select
+                            id={`${rowId}-type`}
                             value={join.type}
-                            onChange={(e) => {
-                              const nextJoins = [...reportJoins];
-                              nextJoins[idx].type = e.target.value as 'LEFT' | 'INNER';
-                              setReportJoins(nextJoins);
-                            }}
+                            onChange={e => updateJoin(idx, { type: e.target.value as ReportJoinItem['type'] })}
                             className="block w-full rounded-xl border border-card-border bg-card-bg py-1.5 px-3 text-xs text-text-main font-bold"
                           >
                             <option value="LEFT">LEFT JOIN</option>
@@ -336,16 +363,12 @@ export default function ReportBuilderForm({
                         </div>
 
                         <div className="flex-1 min-w-37.5">
-                          <label className="block text-[10px] font-bold text-text-muted uppercase tracking-wider mb-1.5">Join Table</label>
+                          <label htmlFor={`${rowId}-table`} className="block text-[10px] font-bold text-text-muted uppercase tracking-wider mb-1.5">Join Table</label>
                           <select
+                            id={`${rowId}-table`}
                             required
                             value={join.relatedTable}
-                            onChange={(e) => {
-                              const nextJoins = [...reportJoins];
-                              nextJoins[idx].relatedTable = e.target.value;
-                              nextJoins[idx].toColumn = '';
-                              setReportJoins(nextJoins);
-                            }}
+                            onChange={e => updateJoin(idx, { relatedTable: e.target.value, toColumn: '' })}
                             className="block w-full rounded-xl border border-card-border bg-card-bg py-1.5 px-3 text-xs text-text-main"
                           >
                             <option value="">Select Table</option>
@@ -358,40 +381,35 @@ export default function ReportBuilderForm({
                         </div>
 
                         <div className="flex-1 min-w-37.5">
-                          <label className="block text-[10px] font-bold text-text-muted uppercase tracking-wider mb-1.5">Source Column</label>
+                          <label htmlFor={`${rowId}-source`} className="block text-[10px] font-bold text-text-muted uppercase tracking-wider mb-1.5">Source Column</label>
                           <select
+                            id={`${rowId}-source`}
                             required
-                            value={join.fromColumn}
-                            onChange={(e) => {
-                              const nextJoins = [...reportJoins];
-                              nextJoins[idx].fromColumn = e.target.value;
-                              setReportJoins(nextJoins);
+                            aria-describedby={sourceWarning ? `${rowId}-warning` : undefined}
+                            value={ambiguous ? 'legacy' : sourceField?.id ?? ''}
+                            onChange={e => {
+                              const field = sourceFields.find(option => option.id === e.target.value);
+                              if (field) updateJoin(idx, { fromTable: field.table, fromColumn: field.name });
                             }}
-                            className="block w-full rounded-xl border border-card-border bg-card-bg py-1.5 px-3 text-xs text-text-main"
+                            className="block w-full rounded-xl border border-card-border bg-card-bg py-1.5 px-3 text-xs text-text-main user-invalid:border-danger"
                           >
-                            <option value="">Select Column</option>
-                            {participatingTables.flatMap(tName => {
-                              const fields = models.find(m => m.name === tName)?.fields?.filter(f => f.isVisible) || [];
-                              return fields.map(f => (
-                                <option key={`${tName}.${f.name}`} value={f.name}>
-                                  {tName}.{f.name}
-                                </option>
-                              ));
-                            })}
+                            <option value="" disabled>Select Column</option>
+                            {ambiguous && <option value="legacy">{sourceTable}.{join.fromColumn} (legacy)</option>}
+                            {sourceFields.map(field => (
+                              <option key={field.id} value={field.id}>{field.table}.{field.name}</option>
+                            ))}
                           </select>
+                          {sourceWarning && <p id={`${rowId}-warning`} className="mt-1 text-xs text-warning-ink">{sourceWarning}</p>}
                         </div>
 
                         <div className="flex-1 min-w-37.5">
-                          <label className="block text-[10px] font-bold text-text-muted uppercase tracking-wider mb-1.5">Target Column</label>
+                          <label htmlFor={`${rowId}-target`} className="block text-[10px] font-bold text-text-muted uppercase tracking-wider mb-1.5">Target Column</label>
                           <select
+                            id={`${rowId}-target`}
                             required
                             disabled={!join.relatedTable}
                             value={join.toColumn}
-                            onChange={(e) => {
-                              const nextJoins = [...reportJoins];
-                              nextJoins[idx].toColumn = e.target.value;
-                              setReportJoins(nextJoins);
-                            }}
+                            onChange={e => updateJoin(idx, { toColumn: e.target.value })}
                             className="block w-full rounded-xl border border-card-border bg-card-bg py-1.5 px-3 text-xs text-text-main disabled:opacity-50"
                           >
                             <option value="">Select Column</option>
@@ -406,12 +424,13 @@ export default function ReportBuilderForm({
 
                         <button
                           type="button"
+                          aria-label={`Remove join ${idx + 1}`}
                           onClick={() => setReportJoins(prev => prev.filter((_, i) => i !== idx))}
-                          className="p-2 text-danger hover:bg-danger-soft rounded-xl transition-colors cursor-pointer mb-0.5"
+                          className="self-end p-2 text-danger hover:bg-danger-soft rounded-xl transition-colors cursor-pointer mb-0.5"
                         >
                           <Trash2 className="h-4.5 w-4.5" />
                         </button>
-                      </div>
+                      </fieldset>
                     );
                   })}
                 </div>
@@ -619,30 +638,33 @@ export default function ReportBuilderForm({
 
               {reportFilters.length > 0 ? (
                 <div className="grid grid-cols-1 gap-3">
-                  {reportFilters.map((filter, idx) => (
-                    <div key={idx} className="p-3.5 bg-surface-subtle border border-card-border rounded-xl flex flex-wrap gap-4 items-center">
-                      <div className="flex-1 min-w-45">
-                        <select
-                          required
-                          value={filter.table && filter.field ? `${filter.table}.${filter.field}` : ''}
-                          onChange={(e) => {
-                            const [table, field] = e.target.value ? e.target.value.split('.') : ['', ''];
-                            const nextFilters = [...reportFilters];
-                            nextFilters[idx].table = table;
-                            nextFilters[idx].field = field;
-                            setReportFilters(nextFilters);
-                          }}
-                          className="block w-full rounded-xl border border-card-border bg-card-bg py-1.5 px-3 text-xs text-text-main font-semibold"
-                        >
-                          <option value="">Select Column</option>
-                          {reportSelectedColumns.map((colKey, optionIndex) => {
-                            const [t, f] = colKey.split('.');
-                            const friendlyT = models.find(m => m.name === t)?.displayName || t;
-                            const friendlyF = models.find(m => m.name === t)?.fields?.find(fld => fld.name === f)?.displayName || f;
-                            return (
-                              <option key={`${colKey}-${optionIndex}`} value={colKey}>
-                                {friendlyT} - {friendlyF}
-                              </option>
+                  {reportFilters.map((filter, idx) => {
+                    const operatorIsSupported = reportFilterOptions.some(option => option.value === filter.operator);
+                    const warningId = `${joinId}-filter-${idx}-warning`;
+                    const value = typeof filter.value === 'string' || typeof filter.value === 'number' || typeof filter.value === 'boolean'
+                      ? String(filter.value) : '';
+                    return (
+                      <div key={idx} className="p-3.5 bg-surface-subtle border border-card-border rounded-xl flex flex-wrap gap-4 items-center">
+                        <div className="flex-1 min-w-45">
+                          <select
+                            required
+                            aria-label={`Filter ${idx + 1} column`}
+                            value={filter.table && filter.field ? `${filter.table}.${filter.field}` : ''}
+                            onChange={(e) => {
+                              const [table, field] = e.target.value ? e.target.value.split('.') : ['', ''];
+                              updateFilter(idx, { table, field });
+                            }}
+                            className="block w-full rounded-xl border border-card-border bg-card-bg py-1.5 px-3 text-xs text-text-main font-semibold"
+                          >
+                            <option value="">Select Column</option>
+                            {reportSelectedColumns.map((colKey, optionIndex) => {
+                              const [t, f] = colKey.split('.');
+                              const friendlyT = models.find(m => m.name === t)?.displayName || t;
+                              const friendlyF = models.find(m => m.name === t)?.fields?.find(fld => fld.name === f)?.displayName || f;
+                              return (
+                                <option key={`${colKey}-${optionIndex}`} value={colKey}>
+                                  {friendlyT} - {friendlyF}
+                                </option>
                             );
                           })}
                         </select>
@@ -650,18 +672,17 @@ export default function ReportBuilderForm({
 
                       <div className="w-32">
                         <select
-                          value={filter.operator}
-                          onChange={(e) => {
-                            const nextFilters = [...reportFilters];
-                            nextFilters[idx].operator = e.target.value as ReportFilterItem['operator'];
-                            setReportFilters(nextFilters);
-                          }}
-                          className="block w-full rounded-xl border border-card-border bg-card-bg py-1.5 px-3 text-xs text-text-main font-bold"
+                          required
+                          aria-label={`Filter ${idx + 1} operator`}
+                          aria-describedby={operatorIsSupported ? undefined : warningId}
+                          value={operatorIsSupported ? filter.operator : ''}
+                          onChange={e => updateFilter(idx, { operator: e.target.value })}
+                          className="block w-full rounded-xl border border-card-border bg-card-bg py-1.5 px-3 text-xs text-text-main font-bold user-invalid:border-danger"
                         >
-                          <option value="equals">Equals (=)</option>
-                          <option value="contains">Contains (LIKE)</option>
-                          <option value="greaterThan">Greater Than (&gt;)</option>
-                          <option value="lessThan">Less Than (&lt;)</option>
+                          <option value="" disabled>Choose operator</option>
+                          {reportFilterOptions.map(option => (
+                            <option key={option.value} value={option.value}>{option.label}</option>
+                          ))}
                         </select>
                       </div>
 
@@ -669,12 +690,9 @@ export default function ReportBuilderForm({
                         <input
                           type="text"
                           required
-                          value={filter.value}
-                          onChange={(e) => {
-                            const nextFilters = [...reportFilters];
-                            nextFilters[idx].value = e.target.value;
-                            setReportFilters(nextFilters);
-                          }}
+                          aria-label={`Filter ${idx + 1} value`}
+                          value={value}
+                          onChange={e => updateFilter(idx, { value: e.target.value })}
                           placeholder="Constraint value..."
                           className="block w-full rounded-xl border border-card-border bg-card-bg py-1.5 px-3 text-xs text-text-main"
                         />
@@ -682,13 +700,20 @@ export default function ReportBuilderForm({
 
                       <button
                         type="button"
+                        aria-label={`Remove filter ${idx + 1}`}
                         onClick={() => setReportFilters(prev => prev.filter((_, i) => i !== idx))}
                         className="p-2 text-danger hover:bg-danger-soft rounded-xl cursor-pointer"
                       >
                         <Trash2 className="h-4.5 w-4.5" />
                       </button>
+                      {!operatorIsSupported && (
+                        <p id={warningId} className="w-full text-xs text-warning-ink">
+                          Choose a supported operator or remove this filter.
+                        </p>
+                      )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="text-xs text-text-muted">No filters. All matching rows will be retrieved.</p>

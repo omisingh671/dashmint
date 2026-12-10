@@ -19,6 +19,7 @@ import api from '@/lib/api';
 import {
   AggFunction,
   DashboardWidgetModel,
+  SameLineFilterGroup,
   TimeGrain,
   WidgetFilter,
   WidgetJoin,
@@ -31,6 +32,7 @@ import {
   safeParseJson
 } from '@/lib/biTypes';
 import { SchemaFieldMeta, SchemaModelMeta, TableRelationMeta, getApiErrorMessage } from '@/lib/types';
+import SameLineFilterGroups from './SameLineFilterGroups';
 
 interface WidgetEditorDrawerProps {
   isOpen: boolean;
@@ -41,7 +43,7 @@ interface WidgetEditorDrawerProps {
   relations: TableRelationMeta[];
   currencySymbol?: string;
   editingWidget: DashboardWidgetModel | null;
-  sqlFilterContext?: { slicers: WidgetFilter[]; crossFilters: WidgetFilter[] };
+  filterContext?: { slicers: WidgetFilter[]; crossFilters: WidgetFilter[] };
   defaultOrder: number;
   onSaved: () => void;
 }
@@ -151,7 +153,7 @@ export default function WidgetEditorDrawer({
   relations,
   currencySymbol = '$',
   editingWidget,
-  sqlFilterContext,
+  filterContext,
   defaultOrder,
   onSaved
 }: WidgetEditorDrawerProps) {
@@ -184,6 +186,9 @@ export default function WidgetEditorDrawer({
   const [limit, setLimit] = useState<number>(initial.limit);
   const [sortMode, setSortMode] = useState<'metric_desc' | 'metric_asc' | 'dim_asc'>(initial.sortMode);
   const [tableFields, setTableFields] = useState<string[]>(initial.tableFields);
+  const [sameLineFilterGroups, setSameLineFilterGroups] = useState<SameLineFilterGroup[]>(
+    initial.rawQueryConfig?.sameLineFilterGroups ?? []
+  );
   const [error, setError] = useState('');
 
   // Inline orphan ID linker state
@@ -274,6 +279,21 @@ export default function WidgetEditorDrawer({
     }
     return opts;
   }, [activeModel, models, relations]);
+
+  const useSavedQueryShape = type === initial.type && baseTable === initial.baseTable &&
+    metricFn === initial.metricFn && metricField === initial.metricField &&
+    dimSpec === initial.dimSpec && timeGrain === initial.timeGrain &&
+    sortMode === initial.sortMode && tableFields === initial.tableFields;
+  const selectedJoinedDimension = joinedDimOptions.find(option => option.value === dimSpec);
+  const widgetJoins = initial.rawQueryConfig && useSavedQueryShape
+    ? initial.rawQueryConfig.joins
+    : type !== 'kpi' && type !== 'table' ? selectedJoinedDimension?.joins : undefined;
+  const joinedTables = new Set([baseTable, ...(widgetJoins ?? []).map(join => join.relatedTable)]);
+  const previewFilters = filterContext && {
+    slicers: filterContext.slicers,
+    crossFilters: filterContext.crossFilters.filter(filter => filter.sourceWidgetId !== editingWidget?.id)
+  };
+  const previewHasFilters = !isCustomSqlWidget && !!(previewFilters?.slicers.length || previewFilters?.crossFilters.length);
 
   const selectedDirectField: SchemaFieldMeta | undefined = useMemo(() => {
     if (!dimSpec.startsWith('direct:')) return undefined;
@@ -368,12 +388,12 @@ export default function WidgetEditorDrawer({
     }
 
     if (!baseTable) throw new Error('Please choose a data table');
-    const unchangedFields = tableFields === initial.tableFields;
-    if (saved && type === initial.type && baseTable === initial.baseTable &&
-        metricFn === initial.metricFn && metricField === initial.metricField &&
-        dimSpec === initial.dimSpec && timeGrain === initial.timeGrain &&
-        sortMode === initial.sortMode && unchangedFields) {
-      return { ...saved, currencyCode: declaredCode, limit: limit === initial.limit ? saved.limit : limit };
+    const filterGroups = sameLineFilterGroups.length ? sameLineFilterGroups : undefined;
+    if (saved && useSavedQueryShape) {
+      return {
+        ...saved, currencyCode: declaredCode, limit: limit === initial.limit ? saved.limit : limit,
+        sameLineFilterGroups: filterGroups
+      };
     }
 
     let queryConfig: WidgetQueryConfig;
@@ -417,7 +437,7 @@ export default function WidgetEditorDrawer({
             timeGrain: fMeta?.semanticRole === 'date' ? timeGrain : 'none'
           });
         } else if (dimSpec.startsWith('joined:')) {
-          const opt = joinedDimOptions.find(o => o.value === dimSpec);
+          const opt = selectedJoinedDimension;
           if (opt) {
             joins = opt.joins;
             dimensions.push({
@@ -457,7 +477,7 @@ export default function WidgetEditorDrawer({
       queryConfig.filters = saved.filters;
       queryConfig.dateField ??= saved.dateField;
     }
-    return { ...queryConfig, currencyCode: declaredCode };
+    return { ...queryConfig, currencyCode: declaredCode, sameLineFilterGroups: filterGroups };
   };
 
   const preview = useMutation({
@@ -465,7 +485,7 @@ export default function WidgetEditorDrawer({
       const queryConfig = buildQueryConfig();
       return api.post<WidgetQueryResult>('/widgets/preview', {
         dashboardId, queryConfig, presentation: { widgetType: type, format },
-        runtime: { limit: Math.min(5, queryConfig.limit ?? 5) }
+        runtime: { ...(previewHasFilters ? previewFilters : {}), limit: Math.min(5, queryConfig.limit ?? 5) }
       }).then(response => response.data);
     }
   });
@@ -474,7 +494,7 @@ export default function WidgetEditorDrawer({
     mutationFn: async () => {
       const result = await api.post<{ sql: string; parameters: unknown[]; unappliedFilters: string[] }>(
         '/widgets/preview/sql',
-        { dashboardId, queryConfig: buildQueryConfig(), presentation: { widgetType: type, format }, runtime: sqlFilterContext }
+        { dashboardId, queryConfig: buildQueryConfig(), presentation: { widgetType: type, format }, runtime: previewFilters }
       );
       return result.data;
     }
@@ -970,6 +990,19 @@ export default function WidgetEditorDrawer({
               </>
             )}
           </div>
+          {!isCustomSqlWidget && (
+            <SameLineFilterGroups
+              groups={sameLineFilterGroups}
+              onChange={groups => {
+                setSameLineFilterGroups(groups);
+                setError('');
+                preview.reset();
+              }}
+              models={models}
+              relations={relations}
+              joinedTables={joinedTables}
+            />
+          )}
           {(type !== 'table' || format === 'currency') && (
             <label className="block space-y-1 text-xs font-semibold text-text-main">
               Currency code (optional)
@@ -1037,7 +1070,7 @@ export default function WidgetEditorDrawer({
               {sqlPreview.data && (
                 <>
                   <p className="text-xs text-text-muted">
-                    {sqlFilterContext ? 'Uses the current widget settings and applicable dashboard filters.' : 'Uses the current widget settings.'}
+                    {previewFilters ? 'Uses the current widget settings and applicable dashboard filters.' : 'Uses the current widget settings.'}
                   </p>
                   {sqlPreview.data.unappliedFilters.length > 0 && (
                     <p className="text-xs text-warning-ink">Filters this KPI could not apply: {sqlPreview.data.unappliedFilters.join(', ')}</p>
@@ -1068,10 +1101,14 @@ export default function WidgetEditorDrawer({
                   {preview.data && `${preview.data.data.length} preview ${preview.data.data.length === 1 ? 'row' : 'rows'}`}
                 </span>
               </div>
+              {previewHasFilters && <p className="text-xs text-text-muted">Preview uses the active page filters.</p>}
               {preview.error && (
                 <p role="alert" className="text-sm text-danger-ink">
                   {getApiErrorMessage(preview.error, preview.error.message)}
                 </p>
+              )}
+              {!!preview.data?.unappliedFilters?.length && (
+                <p role="status" className="text-xs text-warning-ink">Filters not applied: {preview.data.unappliedFilters.join(', ')}</p>
               )}
               {preview.data && (
                 <div className="overflow-x-auto">

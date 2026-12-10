@@ -6,6 +6,7 @@ import api, { API_BASE_URL } from '@/lib/api';
 import { Download, Search, ChevronUp, ChevronDown, RefreshCw, AlertCircle, Layers, X } from 'lucide-react';
 import { formatDisplayName } from '@/lib/utils';
 import PaginationBar from '@/components/PaginationBar';
+import ReportJoinWarnings from '@/components/ReportJoinWarnings';
 import TableCellValue from '@/components/TableCellValue';
 import { getApiErrorMessage } from '@/lib/types';
 
@@ -21,6 +22,7 @@ interface ReportResult {
   columns: Array<{ name: string; displayName: string; type: string; isPrimaryKey?: boolean }>;
   data: Array<Record<string, unknown>>;
   totalCount: number;
+  joinWarnings?: string[];
 }
 
 export default function ReportViewer({ reportId }: { reportId: string }) {
@@ -210,6 +212,8 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
           )}
         </div>
       </div>
+
+      <ReportJoinWarnings warnings={queryData?.joinWarnings} />
 
       {/* Data Table Container */}
       <div className="bg-card-bg border border-card-border rounded-2xl flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full shadow-md overflow-hidden relative z-10">

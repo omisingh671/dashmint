@@ -2,6 +2,7 @@
 
 import React, { useId, useMemo, useRef, useState } from 'react';
 import { Eye, Search } from 'lucide-react';
+import ReportJoinWarnings from '@/components/ReportJoinWarnings';
 import TableCellValue from '@/components/TableCellValue';
 import { formatDisplayName } from '@/lib/utils';
 import { AdminUserSummary, getApiErrorMessage } from '@/lib/types';
@@ -131,6 +132,7 @@ export interface ReportPreviewPayload {
   columns?: Array<{ name: string; displayName: string }>;
   data?: Record<string, unknown>[];
   totalCount?: number;
+  joinWarnings?: string[];
   pagination?: { total?: number };
 }
 
@@ -186,6 +188,7 @@ export function ReportPreviewModal({
           </button>
         </div>
 
+        <ReportJoinWarnings warnings={previewData?.joinWarnings} />
         <div className="flex-1 overflow-auto bg-surface-subtle border border-card-border rounded-2xl p-4.5 min-h-62.5 flex flex-col justify-center relative">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-12 gap-3 text-text-muted">

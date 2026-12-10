@@ -40,11 +40,13 @@ import {
 import {
   ReportAssignmentRecord,
   ReportColumnItem,
+  ReportFilterDraft,
   ReportFilterItem,
   ReportJoinItem,
   ReportRecord,
   ReportSuggestionItem,
-  autoMapPreset
+  autoMapPreset,
+  readReportFilterDrafts
 } from './reportPresetMapper';
 
 interface ReportsTabProps {
@@ -71,7 +73,7 @@ interface StoredReportDraft {
   reportColumnFunctions: Record<string, string>;
   reportDefaultSortColumn: string;
   reportDefaultSortOrder: string;
-  reportFilters: ReportFilterItem[];
+  reportFilters: ReportFilterDraft[];
   selectedPresetId: string;
   sqlName: string;
   sqlDescription: string;
@@ -99,7 +101,7 @@ function readStoredDraft(dashboardId: string): StoredReportDraft | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredReportDraft;
     if (!parsed || (parsed.kind !== 'new' && parsed.kind !== 'edit')) return null;
-    return parsed;
+    return { ...parsed, reportFilters: readReportFilterDrafts(parsed.reportFilters ?? []) };
   } catch {
     return null;
   }
@@ -136,7 +138,7 @@ function parseReportVisualBaseline(report: ReportRecord) {
     reportDefaultSortColumn: report.defaultSortColumn || '',
     reportDefaultSortOrder: report.defaultSortOrder || 'ASC',
     reportJoins: safeParseJson<ReportJoinItem[]>(report.joinsJson, []),
-    reportFilters: safeParseJson<ReportFilterItem[]>(report.filtersJson, [])
+    reportFilters: readReportFilterDrafts(safeParseJson<unknown>(report.filtersJson || '[]', null))
   };
 }
 
@@ -523,6 +525,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
       }
       return {
         type: j.type,
+        fromTable: mappedBase,
         relatedTable: mappedJoinTable,
         fromColumn: cMap[`${preset.baseTable}.${j.fromColumn}`] || j.fromColumn,
         toColumn: cMap[`${j.relatedTable}.${j.toColumn}`] || j.toColumn
@@ -802,7 +805,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
     }));
   const setReportDefaultSortColumn = (val: string) => updateDraft(prev => ({ ...prev, reportDefaultSortColumn: val }));
   const setReportDefaultSortOrder = (val: string) => updateDraft(prev => ({ ...prev, reportDefaultSortOrder: val }));
-  const setReportFilters: React.Dispatch<React.SetStateAction<ReportFilterItem[]>> = (val) =>
+  const setReportFilters: React.Dispatch<React.SetStateAction<ReportFilterDraft[]>> = (val) =>
     updateDraft(prev => ({ ...prev, reportFilters: typeof val === 'function' ? val(prev.reportFilters) : val }));
 
   if (editParam && loadingReports) {

@@ -51,4 +51,4 @@ The inventory lists currently visible fields that match the application's sensit
 
 - The fixture intentionally has an exact zero, a missing amount, a repeated external order reference, two customers with the same person label, multiple child lines, payment/finance statuses, exact decimals, adjacent large IDs, fractional date boundaries and quoted multiline operations notes.
 - [Existing report integration tests](../../../server/test/report-workflows.test.mjs) use the bundled ecommerce fixture separately. Load the bundled fixture and grant the same disposable reader access before running that suite. See its package script and environment settings.
-- Add a new literal expectation and independent SQL or Python calculation for each new analytical feature. Use the [coverage matrix](../ACCURACY.md) to track failures and scope separately from fixture startup or deployment blockers.
+- Add a new literal expectation and independent SQL or Python calculation for each new analytical feature. Use the [release test matrix](../BI_VALIDATION.md#release-test-matrix) to track failures and scope separately from fixture startup or deployment blockers.

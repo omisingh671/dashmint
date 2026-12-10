@@ -27,7 +27,8 @@ function client(cookie) {
     return {
       data: response.headers.get('content-type')?.includes('application/json') ? JSON.parse(value) : value,
       cookie: response.headers.getSetCookie()[0]?.split(';')[0],
-      disposition: response.headers.get('content-disposition')
+      disposition: response.headers.get('content-disposition'),
+      joinWarnings: response.headers.get('x-dashmint-join-warnings')
     };
   };
 }
@@ -206,6 +207,242 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
     });
   });
 
+  await t.test('qualified multi-hop report joins reconcile with MySQL and CSV while legacy paths stay explicit', async () => {
+    const fromLine = { type: 'INNER', relatedTable: 'orders', fromColumn: 'order_id', toColumn: 'id' };
+    const fromOrder = { type: 'INNER', relatedTable: 'payments', fromColumn: 'id', toColumn: 'order_id' };
+    const shape = {
+      baseTable: 'order_items',
+      columnsJson: [
+        { table: 'order_items', field: 'id', alias: 'Line' },
+        { table: 'orders', field: 'id', alias: 'Order' }
+      ],
+      filtersJson: [
+        { table: 'order_items', field: 'id', operator: 'greaterThan', value: '2' },
+        { table: 'order_items', field: 'id', operator: 'lessThan', value: '5' }
+      ],
+      defaultSortColumn: 'order_items.id'
+    };
+    const values = rows => rows.map(row => Object.values(row));
+    const csvRows = csv => csv.trimEnd().split('\n').slice(1);
+    const assertReport = async (id, expected, params = '', warnings = []) => {
+      const { data: result } = await superAdmin('GET', `/api/reports/${id}/query${params}`);
+      const csv = await superAdmin('GET', `/api/reports/${id}/export${params}`);
+      assert.equal(result.totalCount, expected.length);
+      assert.deepEqual(result.data.map(row => result.columns.map(column => row[column.name])), expected);
+      assert.deepEqual(csvRows(csv.data), expected.map(row => row.map(value => `"${value}"`).join(',')));
+      assert.deepEqual(result.joinWarnings ?? [], warnings);
+      assert.equal(csv.joinWarnings, warnings.length ? String(warnings.length) : null);
+    };
+
+    const [baseOracle] = await db.query(
+      `SELECT i.id, o.id AS order_id, p.id AS product_id
+       FROM sample_ecommerce_db.order_items i
+       JOIN sample_ecommerce_db.orders o ON o.id = i.order_id
+       JOIN sample_ecommerce_db.products p ON p.id = i.product_id
+       WHERE i.id IN (3, 4) ORDER BY i.id`
+    );
+    assert.deepEqual(values(baseOracle), [[3, 3, 2], [4, 3, 3]]);
+    const { data: legacyBase } = await saveReport('BI-02 base-table joins', {
+      ...shape,
+      joinsJson: [fromLine, { type: 'INNER', relatedTable: 'products', fromColumn: 'product_id', toColumn: 'id' }],
+      columnsJson: [...shape.columnsJson, { table: 'products', field: 'id', alias: 'Product' }]
+    });
+    await assertReport(legacyBase.id, values(baseOracle));
+
+    // Both sample lines belong to order 3. The other join connects line 4 to order 4's payment.
+    const multiHopSql = `SELECT i.id AS line_id, o.id AS order_id, p.paid_amount
+      FROM order_items i
+      JOIN orders o ON o.id = i.order_id
+      JOIN payments p ON p.order_id = o.id
+      WHERE i.id IN (3, 4)`;
+    const [intended] = await db.query(
+      `SELECT i.id AS line_id, i.order_id, p.paid_amount
+       FROM sample_ecommerce_db.order_items i
+       JOIN sample_ecommerce_db.payments p ON p.order_id = i.order_id
+       WHERE i.id IN (3, 4) ORDER BY i.id`
+    );
+    assert.deepEqual(values(intended), [[3, 3, '223.00'], [4, 3, '223.00']]);
+    const { data: sqlReport } = await saveReport('BI-02 authored multi-hop SQL', { customSql: multiHopSql });
+    await assertReport(sqlReport.id, values(intended), '?sortBy=line_id&sortOrder=ASC');
+
+    const paymentShape = { ...shape, columnsJson: [...shape.columnsJson, { table: 'payments', field: 'paid_amount', alias: 'Paid' }] };
+    const { data: ambiguous } = await saveReport('BI-02 unqualified payment source', {
+      ...paymentShape, joinsJson: [fromLine, fromOrder]
+    });
+    const { data: qualified } = await saveReport('BI-02 qualified payment source', {
+      ...paymentShape, joinsJson: [fromLine, { ...fromOrder, fromTable: 'orders' }]
+    });
+    assert.equal(JSON.parse(qualified.joinsJson)[1].fromTable, 'orders');
+    await assertReport(ambiguous.id, [[3, 3, '223.00'], [4, 3, '423.00']], '', [
+      "Join 2 to 'payments' uses the legacy source 'order_items.id'. The column also exists on orders. Ask a report author to confirm the source column."
+    ]);
+    await assertReport(qualified.id, values(intended));
+    const { data: secondPage } = await superAdmin('GET', `/api/reports/${qualified.id}/query?limit=1&page=2`);
+    assert.equal(secondPage.totalCount, 2);
+    assert.equal(secondPage.data[0]['payments.paid_amount'], '223.00');
+
+    const laterTableOnly = randomUUID();
+    const customerJoin = { type: 'INNER', fromColumn: 'customer_id', relatedTable: 'customers', toColumn: 'id' };
+    await db.execute(
+      `INSERT INTO reports (id, dashboardId, name, baseTable, columnsJson, joinsJson, filtersJson, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+      [laterTableOnly, dashboard.id, 'BI-02 later-table-only key', shape.baseTable, JSON.stringify(shape.columnsJson),
+        JSON.stringify([fromLine, customerJoin]),
+        JSON.stringify(shape.filtersJson)]
+    );
+    const brokenQuery = await superAdmin('GET', `/api/reports/${laterTableOnly}/query`, { status: 409 });
+    const brokenCsv = await superAdmin('GET', `/api/reports/${laterTableOnly}/export`, { status: 409 });
+    assert.equal(brokenQuery.data.code, 'REPORT_JOIN_REVIEW_REQUIRED');
+    assert.match(brokenQuery.data.error, /Select the source and target columns explicitly/);
+    assert.deepEqual(brokenCsv.data, brokenQuery.data);
+
+    const invalidOrder = await superAdmin('PUT', `/api/reports/${qualified.id}`, {
+      status: 422,
+      body: { joinsJson: [{ ...fromOrder, fromTable: 'orders' }, fromLine] }
+    });
+    assert.equal(invalidOrder.data.code, 'REPORT_JOIN_REVIEW_REQUIRED');
+    assert.match(invalidOrder.data.error, /base table or an earlier join/);
+    await assertReport(qualified.id, values(intended));
+
+    const verifiedJoins = [fromLine, { ...customerJoin, fromTable: 'orders' }];
+    await superAdmin('PUT', `/api/reports/${laterTableOnly}`, {
+      body: {
+        joinsJson: verifiedJoins,
+        columnsJson: [
+          { table: 'customers', field: 'id', alias: 'Customer' },
+          { table: 'order_items', field: 'id', alias: 'Lines', function: 'COUNT' }
+        ]
+      }
+    });
+    const [customerOracle] = await db.query(
+      `SELECT o.customer_id, COUNT(*) AS line_count
+       FROM sample_ecommerce_db.order_items i
+       JOIN sample_ecommerce_db.orders o ON o.id = i.order_id
+       WHERE i.id IN (3, 4) GROUP BY o.customer_id`
+    );
+    assert.deepEqual(values(customerOracle), [[3, 2]]);
+    await assertReport(laterTableOnly, values(customerOracle));
+
+    await superAdmin('PUT', `/api/reports/${ambiguous.id}`, {
+      body: { joinsJson: [fromLine, { ...fromOrder, fromTable: 'order_items' }] }
+    });
+    await assertReport(ambiguous.id, [[3, 3, '223.00'], [4, 3, '423.00']]);
+  });
+
+  await t.test('saved report filters preserve supported operators and reject invalid filters until repaired', async () => {
+    const definition = {
+      baseTable: 'orders',
+      columnsJson: [
+        { table: 'orders', field: 'id', alias: 'Order' },
+        { table: 'orders', field: 'final_amount', alias: 'Amount' }
+      ],
+      defaultSortColumn: 'orders.id'
+    };
+    const shipped = { table: 'orders', field: 'status', operator: 'equals', value: 'SHIPPED' };
+    const cases = [
+      { filter: shipped, where: 'status = ?', parameter: 'SHIPPED', ids: [11, 15] },
+      { filter: { table: 'orders', field: 'order_number', operator: 'contains', value: '1009' }, where: 'order_number LIKE ?', parameter: '%1009%', ids: [9] },
+      { filter: { table: 'orders', field: 'id', operator: 'greaterThan', value: 16 }, where: 'id > ?', parameter: 16, ids: [17, 18] },
+      { filter: { table: 'orders', field: 'id', operator: 'lessThan', value: '3' }, where: 'id < ?', parameter: '3', ids: [1, 2] }
+    ];
+
+    const assertQueryAndCsv = async (reportId, expected, request = superAdmin) => {
+      const { data: reportRows } = await request('GET', `/api/reports/${reportId}/query`);
+      const { data: reportCsv } = await request('GET', `/api/reports/${reportId}/export`);
+      assert.equal(reportRows.totalCount, expected.length);
+      assert.deepEqual(
+        reportRows.data.map(row => [row['orders.id'], row['orders.final_amount']]),
+        expected.map(row => [row.id, row.final_amount])
+      );
+      assert.equal(reportCsv.trimEnd(), [
+        '"Order","Amount"',
+        ...expected.map(row => `"${row.id}","${row.final_amount}"`)
+      ].join('\n'));
+    };
+
+    for (const { filter, where, parameter, ids } of cases) {
+      const [expected] = await db.execute(
+        `SELECT id, final_amount FROM sample_ecommerce_db.orders WHERE ${where} ORDER BY id`,
+        [parameter]
+      );
+      assert.deepEqual(expected.map(row => row.id), ids);
+      const { data: saved } = await saveReport(`BI-03 supported ${filter.operator}`, {
+        ...definition, filtersJson: JSON.stringify([filter])
+      });
+      await assertQueryAndCsv(saved.id, expected);
+    }
+
+    const selectedOrders = { table: 'orders', field: 'id', operator: 'in', value: ['11'] };
+    const invalidFilters = [shipped, selectedOrders];
+    const reviewCode = 'REPORT_FILTER_REVIEW_REQUIRED';
+    const unsupportedMessage = /Filter 2 uses an unsupported operator/;
+    for (const { filtersJson, error } of [
+      { filtersJson: invalidFilters, error: unsupportedMessage },
+      { filtersJson: [{ ...shipped, value: ['SHIPPED'] }], error: /Filter 1 needs a text, numeric or boolean value/ },
+      { filtersJson: '[', error: /invalid JSON/ },
+      { filtersJson: null, error: /must be a list/ }
+    ]) {
+      const invalidSave = await superAdmin('POST', '/api/reports', {
+        status: 422,
+        body: { dashboardId: dashboard.id, name: 'BI-03 invalid filter', ...definition, filtersJson }
+      });
+      assert.equal(invalidSave.data.code, reviewCode);
+      assert.match(invalidSave.data.error, error);
+    }
+
+    const [intended] = await db.execute(
+      'SELECT id, final_amount FROM sample_ecommerce_db.orders WHERE status = ? AND id IN (?) ORDER BY id',
+      ['SHIPPED', 11]
+    );
+    assert.deepEqual(intended.map(row => [row.id, row.final_amount]), [[11, '307.00']]);
+    const repairedFilters = [shipped, { ...selectedOrders, operator: 'equals', value: '11' }];
+    const { data: valid } = await saveReport('BI-03 valid order selection', {
+      ...definition, filtersJson: repairedFilters
+    });
+    const invalidUpdate = await superAdmin('PUT', `/api/reports/${valid.id}`, {
+      status: 422, body: { filtersJson: invalidFilters }
+    });
+    assert.equal(invalidUpdate.data.code, reviewCode);
+    assert.match(invalidUpdate.data.error, unsupportedMessage);
+    const { data: unchanged } = await superAdmin('GET', `/api/reports/${valid.id}`);
+    assert.deepEqual(JSON.parse(unchanged.filtersJson), repairedFilters);
+    await assertQueryAndCsv(valid.id, intended);
+
+    // This row represents a report persisted before validation was introduced.
+    const legacyId = randomUUID();
+    await db.execute(
+      `INSERT INTO reports (id, dashboardId, name, baseTable, columnsJson, joinsJson, filtersJson, defaultSortColumn, updatedAt)
+       VALUES (?, ?, ?, ?, ?, '[]', ?, ?, NOW())`,
+      [legacyId, dashboard.id, 'BI-03 legacy order selection', definition.baseTable,
+        JSON.stringify(definition.columnsJson), JSON.stringify(invalidFilters), definition.defaultSortColumn]
+    );
+    const { data: legacy } = await superAdmin('GET', `/api/reports/${legacyId}`);
+    assert.deepEqual(JSON.parse(legacy.filtersJson), invalidFilters);
+    await shareReport(legacyId, true);
+    for (const endpoint of ['query', 'export']) {
+      const blockedAuthor = await superAdmin('GET', `/api/reports/${legacyId}/${endpoint}`, { status: 409 });
+      assert.equal(blockedAuthor.data.code, reviewCode);
+      assert.match(blockedAuthor.data.error, unsupportedMessage);
+      assert.equal(blockedAuthor.disposition, null);
+      const blockedReader = await admin('GET', `/api/reports/${legacyId}/${endpoint}`, { status: 409 });
+      assert.deepEqual(blockedReader.data, {
+        code: reviewCode, error: 'A filter in this report needs review. Ask a super admin to check the report definition.'
+      });
+      assert.equal(blockedReader.disposition, null);
+    }
+    await superAdmin('PUT', `/api/reports/${legacyId}`, { body: { filtersJson: repairedFilters } });
+    await assertQueryAndCsv(legacyId, intended, admin);
+
+    // For authored SQL, filtering remains in the statement.
+    const { data: authored } = await saveReport('BI-03 authored SQL filters', {
+      customSql: 'SELECT id FROM orders WHERE id = 11', filtersJson: invalidFilters
+    });
+    const { data: authoredRows } = await superAdmin('GET', `/api/reports/${authored.id}/query`);
+    const { data: authoredCsv } = await superAdmin('GET', `/api/reports/${authored.id}/export`);
+    assert.deepEqual(authoredRows.data, [{ id: 11 }]);
+    assert.equal(authoredCsv.trimEnd().split('\n').at(-1), '"11"');
+  });
+
   await t.test('generated payments state their scope and order items use the extended amount', async () => {
     const { data: generated } = await superAdmin('POST', `/api/dashboards/${dashboard.id}/auto-generate`, {
       status: 201, body: { replaceExisting: true }
@@ -328,6 +565,144 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
     await admin('POST', '/api/widgets/export', { body: shipmentRequest, status: 403 });
     await superAdmin('DELETE', `/api/assignments/${grant.id}`);
     await admin('POST', '/api/widgets/query', { body: shipmentRequest, status: 403 });
+  });
+
+  await t.test('related order filters honor both matching modes in preview, dashboard, and CSV', async () => {
+    const { data: linePage } = await superAdmin('POST', '/api/pages', {
+      status: 201,
+      body: {
+        dashboardId: dashboard.id,
+        name: 'Order line filter reconciliation',
+        slicers: [
+          { id: 'product', type: 'dropdown', table: 'order_items', field: 'product_id', label: 'Product' },
+          { id: 'quantity', type: 'dropdown', table: 'order_items', field: 'quantity', label: 'Quantity' },
+          { id: 'line-total', type: 'dropdown', table: 'order_items', field: 'line_total', label: 'Line total' }
+        ]
+      }
+    });
+    const saveLineWidget = (title, type, queryConfig) => superAdmin('POST', `/api/pages/${linePage.id}/widgets`, {
+      status: 201, body: { title, type, queryConfig }
+    });
+    const orderQuery = {
+      baseTable: 'orders',
+      metrics: [{ key: 'total', table: 'orders', field: 'final_amount', function: 'SUM' }]
+    };
+    const relatedFields = {
+      relation: { fromTable: 'order_items', fromColumn: 'order_id', toTable: 'orders', toColumn: 'id' },
+      fields: ['product_id', 'quantity']
+    };
+    const sameLineQuery = { ...orderQuery, sameLineFilterGroups: [relatedFields] };
+    const { data: orderKpi } = await saveLineWidget('Order totals, separate lines', 'kpi', orderQuery);
+    const { data: sameLineKpi } = await saveLineWidget('Order totals, same line', 'kpi', sameLineQuery);
+    const { data: lineDetail } = await saveLineWidget('Matching lines', 'table', {
+      baseTable: 'order_items',
+      dimensions: [{ key: 'orderId', table: 'order_items', field: 'order_id' }],
+      sortBy: 'orderId'
+    });
+    const { data: productChart } = await saveLineWidget('Lines by product', 'bar', {
+      baseTable: 'order_items',
+      dimensions: [{ key: 'product', table: 'order_items', field: 'product_id' }],
+      metrics: [{ key: 'count', table: 'order_items', field: 'id', function: 'COUNT' }]
+    });
+    const scope = { dashboardId: dashboard.id, pageId: linePage.id };
+    const { data: savedPages } = await superAdmin('GET', `/api/pages/dashboard/${dashboard.id}`);
+    const savedWidgets = savedPages.find(candidate => candidate.id === linePage.id).widgets;
+    const savedQuery = id => JSON.parse(savedWidgets.find(widget => widget.id === id).queryConfigJson);
+    assert.equal(savedQuery(orderKpi.id).sameLineFilterGroups, undefined);
+    assert.deepEqual(savedQuery(sameLineKpi.id).sameLineFilterGroups, [relatedFields]);
+
+    const invalidGroup = { ...relatedFields, relation: { ...relatedFields.relation, fromColumn: 'id' } };
+    const invalidSave = await superAdmin('POST', `/api/pages/${linePage.id}/widgets`, {
+      status: 400,
+      body: { title: 'Invalid child relationship', type: 'kpi', queryConfig: { ...orderQuery, sameLineFilterGroups: [invalidGroup] } }
+    });
+    assert.match(invalidSave.data.error, /needs a saved relationship/);
+    const overlappingGroups = await superAdmin('POST', '/api/widgets/preview', {
+      status: 400,
+      body: { dashboardId: dashboard.id, queryConfig: { ...orderQuery, sameLineFilterGroups: [relatedFields, relatedFields] } }
+    });
+    assert.match(overlappingGroups.data.error, /assign each field to one same-line group/);
+
+    const option = (field, value) => ({ table: 'order_items', field, operator: 'in', value: [String(value)] });
+    const scenarios = [
+      { product: 4, quantity: 1, sameLineIds: [13], separateLineIds: [9, 13], sameLineTotal: 393, separateLineTotal: 667 },
+      { product: 3, quantity: 2, sameLineIds: [], separateLineIds: [9], sameLineTotal: null, separateLineTotal: 274 }
+    ];
+
+    for (const scenario of scenarios) {
+      const { product, quantity } = scenario;
+      const [sameLine] = await db.execute(
+        `SELECT o.id, o.final_amount FROM sample_ecommerce_db.orders o
+         WHERE o.id IN (
+           SELECT order_id FROM sample_ecommerce_db.order_items WHERE product_id = ? AND quantity = ?
+         ) ORDER BY o.id`,
+        [product, quantity]
+      );
+      const [separateLine] = await db.execute(
+        `SELECT o.id, o.final_amount FROM sample_ecommerce_db.orders o
+         WHERE o.id IN (
+           SELECT order_id FROM sample_ecommerce_db.order_items GROUP BY order_id
+           HAVING MAX(product_id = ?) = 1 AND MAX(quantity = ?) = 1
+         ) ORDER BY o.id`,
+        [product, quantity]
+      );
+      const total = rows => rows.length ? rows.reduce((sum, row) => sum + Number(row.final_amount), 0) : null;
+      assert.deepEqual(sameLine.map(row => row.id), scenario.sameLineIds);
+      assert.deepEqual(separateLine.map(row => row.id), scenario.separateLineIds);
+      assert.equal(total(sameLine), scenario.sameLineTotal);
+      assert.equal(total(separateLine), scenario.separateLineTotal);
+
+      const runtimeContexts = [
+        { slicers: [option('product_id', product), option('quantity', quantity)] },
+        {
+          slicers: [option('quantity', quantity)],
+          crossFilters: [{
+            table: 'order_items', field: 'product_id', operator: 'equals',
+            value: String(product), sourceWidgetId: productChart.id
+          }]
+        }
+      ];
+
+      for (const runtime of runtimeContexts) {
+        const { data: batch } = await superAdmin('POST', '/api/widgets/query-batch', {
+          body: { ...scope, widgets: [{ id: orderKpi.id }, { id: sameLineKpi.id }, { id: lineDetail.id }], runtime }
+        });
+        assert.deepEqual(batch.results[lineDetail.id].data, sameLine.map(row => ({ orderId: row.id })));
+        const modes = [
+          { widgetId: orderKpi.id, queryConfig: orderQuery, expected: scenario.separateLineTotal },
+          { widgetId: sameLineKpi.id, queryConfig: sameLineQuery, expected: scenario.sameLineTotal }
+        ];
+        for (const { widgetId, queryConfig, expected } of modes) {
+          const previewRequest = { dashboardId: dashboard.id, queryConfig, runtime };
+          const { data: preview } = await superAdmin('POST', '/api/widgets/preview', { body: previewRequest });
+          assert.deepEqual(preview.data, [{ total: expected }]);
+          assert.deepEqual(batch.results[widgetId].data, preview.data);
+
+          const { data: csv } = await superAdmin('POST', '/api/widgets/export', {
+            body: { ...scope, widgetId, runtime }
+          });
+          const { data: previewCsv } = await superAdmin('POST', '/api/widgets/preview/export', { body: previewRequest });
+          assert.equal(csv.trimEnd().split('\n').at(-1), `"${expected ?? ''}"`);
+          assert.equal(previewCsv, csv);
+        }
+      }
+    }
+
+    const ungroupedFilter = await superAdmin('POST', '/api/widgets/query', {
+      body: {
+        ...scope, widgetId: sameLineKpi.id,
+        runtime: { slicers: [option('product_id', 4), option('quantity', 1), option('line_total', 199)] }
+      }
+    });
+    assert.deepEqual(ungroupedFilter.data.data, [{ total: 393 }]);
+
+    for (const slicers of [[], [option('product_id', 4)]]) {
+      const { data: batch } = await superAdmin('POST', '/api/widgets/query-batch', {
+        body: { ...scope, widgets: [{ id: orderKpi.id }, { id: sameLineKpi.id }], runtime: { slicers } }
+      });
+      assert.equal(batch.results[sameLineKpi.id].error, undefined);
+      assert.deepEqual(batch.results[sameLineKpi.id].data, batch.results[orderKpi.id].data);
+    }
   });
 
   await t.test('structured, SQL, table, and widget CSVs contain all matching rows', async () => {

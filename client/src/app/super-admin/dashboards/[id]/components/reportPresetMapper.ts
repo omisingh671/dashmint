@@ -3,6 +3,7 @@ import { ReportPreset } from '@/lib/presets';
 
 export interface ReportJoinItem {
   type: 'LEFT' | 'INNER';
+  fromTable?: string;
   relatedTable: string;
   fromColumn: string;
   toColumn: string;
@@ -13,6 +14,25 @@ export interface ReportFilterItem {
   field: string;
   operator: 'equals' | 'contains' | 'greaterThan' | 'lessThan';
   value: string;
+}
+
+export type ReportFilterDraft = Omit<ReportFilterItem, 'operator' | 'value'> & {
+  operator: string;
+  value: unknown;
+};
+
+export function readReportFilterDrafts(input: unknown): ReportFilterDraft[] {
+  // A malformed definition becomes a draft row that the author can repair or remove.
+  const entries = Array.isArray(input) ? input : [input];
+  return entries.map((entry: unknown) => {
+    const fields = entry && typeof entry === 'object' ? entry as Partial<ReportFilterDraft> : {};
+    return {
+      table: typeof fields.table === 'string' ? fields.table : '',
+      field: typeof fields.field === 'string' ? fields.field : '',
+      operator: typeof fields.operator === 'string' ? fields.operator : '',
+      value: fields.value
+    };
+  });
 }
 
 export interface ReportColumnItem {

@@ -62,10 +62,10 @@ function SuperAdminWorkspace({ user, children, onLogout }: {
             {pinned.length > 0 && (
               <div data-sidebar-section="pins" className="space-y-1 border-t border-sidebar-border pt-3">
                 {collapsed ? (
-                  <SidebarGroupButton label="Pinned sources" icon={Pin} onClick={() => expand('pins')} />
+                  <SidebarGroupButton label="Pinned Sources" icon={Pin} onClick={() => expand('pins')} />
                 ) : (
                   <>
-                    <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-rail-muted">Pinned sources</p>
+                    <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-rail-muted">Pinned Sources</p>
                     {pinned.map(source => {
                       const href = `/super-admin/data-sources/${source.id}`;
                       return (

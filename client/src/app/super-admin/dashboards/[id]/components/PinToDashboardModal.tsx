@@ -56,8 +56,8 @@ export default function PinToDashboardModal({
     }
     const cols = JSON.parse(source.report.columnsJson || '[]') as ReportColumnItem[];
     return cols.map(c => ({
-      key: c.field,
-      label: c.alias || c.field,
+      key: source.report.customSql ? c.field : `${c.table}.${c.field}`,
+      label: c.alias || (source.report.customSql ? c.field : `${c.table}.${c.field}`),
       isNumeric: ['SUM', 'COUNT', 'AVG', 'MIN', 'MAX'].includes(c.function || ''),
       table: c.table,
       field: c.field,
@@ -165,17 +165,17 @@ export default function PinToDashboardModal({
         const rawFilters = JSON.parse(rep.filtersJson || '[]') as ReportFilterItem[];
 
         const metricCol =
-          rawCols.find(c => c.field === effectiveValueCol) ||
+          rawCols.find(c => `${c.table}.${c.field}` === effectiveValueCol) ||
           rawCols.find(c => ['SUM', 'COUNT', 'AVG', 'MIN', 'MAX'].includes(c.function || '')) ||
           rawCols[0];
         const dimCol =
-          rawCols.find(c => c.field === effectiveLabelCol) ||
+          rawCols.find(c => `${c.table}.${c.field}` === effectiveLabelCol) ||
           rawCols.find(c => !c.function || c.function === 'NONE') ||
           rawCols[0];
 
         const joins = rawJoins.map(j => ({
           type: j.type,
-          fromTable: rep.baseTable,
+          fromTable: j.fromTable ?? rep.baseTable,
           fromColumn: j.fromColumn,
           relatedTable: j.relatedTable,
           toColumn: j.toColumn
@@ -214,16 +214,16 @@ export default function PinToDashboardModal({
             filters,
             dimensions: rawCols
               .filter(c => !c.function || c.function === 'NONE')
-              .map(c => ({
-                key: `col_${c.field}`,
+              .map((c, index) => ({
+                key: `col_${index}`,
                 table: c.table,
                 field: c.field,
                 label: c.alias || c.field
               })),
             metrics: rawCols
               .filter(c => c.function && c.function !== 'NONE')
-              .map(c => ({
-                key: `met_${c.field}`,
+              .map((c, index) => ({
+                key: `met_${index}`,
                 table: c.table,
                 field: c.field,
                 label: c.alias || c.field,

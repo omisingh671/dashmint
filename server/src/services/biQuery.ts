@@ -2,6 +2,7 @@ import prisma from '../lib/prisma.js';
 import { dbPoolManager } from './query.js';
 import { executeCustomSqlReport, prepareCustomSqlReport } from './customSql.js';
 import type { CsvQuery } from './csv.js';
+import type { SameLineFilterGroup } from '../lib/widgetConfig.js';
 import { validateReportGrain } from './reportGrain.js';
 import { CurrencyScopeError, currencyCode, exactCurrencyCondition, invalidCurrencyCheck, isCurrencyField, requireValidGroupedCurrencies, resolveMoneyScope } from './currencyScope.js';
 
@@ -61,6 +62,7 @@ export interface WidgetQueryConfig {
   dimensions?: WidgetDimension[];
   metrics?: WidgetMetric[];
   filters?: WidgetFilter[];
+  sameLineFilterGroups?: SameLineFilterGroup[];
   sortBy?: string;
   sortOrder?: 'ASC' | 'DESC';
   limit?: number;
@@ -305,6 +307,9 @@ async function runWidgetQuery(
 
   // Handle Custom Read-Only SQL Widget / KPI pinned by Super Admin
   if (config.customSql && config.customSql.trim()) {
+    if (config.sameLineFilterGroups?.length) {
+      throw new WidgetFilterApplicabilityError('Same-line matching requires a structured widget.');
+    }
     if (mode === 'sql') throw new Error('Open the widget’s SQL editor to see its saved statement.');
     if (runtimeFilters.length || config.filters?.length) {
       throw new WidgetFilterApplicabilityError('This SQL widget cannot apply the active filters. Clear those filters to see or export its SQL results.');
@@ -665,13 +670,53 @@ async function runWidgetQuery(
     }
   }
   const existsConditions: string[] = [];
-  const existsParams: any[] = [];
+  const existsParams: unknown[] = [];
   const unappliedFilters = new Set<string>();
+
+  const hasVisibleRelationFields = (relation: SameLineFilterGroup['relation']) =>
+    validFieldKeys.has(`${relation.fromTable}.${relation.fromColumn}`) &&
+    validFieldKeys.has(`${relation.toTable}.${relation.toColumn}`);
+  const sameLineGroups = (config.sameLineFilterGroups ?? []).map(({ relation, fields }) => {
+    const savedRelation = relations.find(candidate =>
+      candidate.fromTable === relation.fromTable && candidate.fromColumn === relation.fromColumn &&
+      candidate.toTable === relation.toTable && candidate.toColumn === relation.toColumn
+    );
+    if (!savedRelation || !hasVisibleRelationFields(savedRelation) ||
+      !joinedTables.has(savedRelation.toTable) || joinedTables.has(savedRelation.fromTable)) {
+      throw new WidgetFilterApplicabilityError('A same-line filter group needs a saved relationship from an unjoined child table to a table in this widget.');
+    }
+    return { relation: savedRelation, fields, activeFilters: [] as WidgetFilter[] };
+  });
+  const sameLineGroupByField = new Map<string, (typeof sameLineGroups)[number]>();
+  for (const group of sameLineGroups) {
+    for (const field of group.fields) {
+      const key = `${group.relation.fromTable}.${field}`;
+      if (!validFieldKeys.has(key) || sameLineGroupByField.has(key)) {
+        throw new WidgetFilterApplicabilityError(`Choose visible child fields and assign each field to one same-line group. Review '${key}'.`);
+      }
+      sameLineGroupByField.set(key, group);
+    }
+  }
+
+  const addRelatedExists = (relation: SameLineFilterGroup['relation'], filters: WidgetFilter[]) => {
+    const { conditions, params } = buildWhereParts(filters, validFieldKeys, fieldTypeMap);
+    if (conditions.length === 0) return;
+    existsConditions.push(
+      `EXISTS (SELECT 1 FROM \`${relation.fromTable}\` WHERE \`${relation.fromTable}\`.\`${relation.fromColumn}\` = \`${relation.toTable}\`.\`${relation.toColumn}\` AND ${conditions.join(' AND ')})`
+    );
+    existsParams.push(...params);
+  };
 
   for (const f of runtimeFilters) {
     const filterKey = `${f.table}.${f.field}`;
     if (!validFieldKeys.has(filterKey)) {
       unappliedFilters.add(filterKey);
+      continue;
+    }
+
+    const sameLineGroup = sameLineGroupByField.get(filterKey);
+    if (sameLineGroup) {
+      sameLineGroup.activeFilters.push(f);
       continue;
     }
 
@@ -702,20 +747,16 @@ async function runWidgetQuery(
       r =>
         r.fromTable === f.table &&
         joinedTables.has(r.toTable) &&
-        validFieldKeys.has(`${r.fromTable}.${r.fromColumn}`) &&
-        validFieldKeys.has(`${r.toTable}.${r.toColumn}`)
+        hasVisibleRelationFields(r)
     );
     if (reverseRel) {
-      const subWhere = buildWhereParts([f], validFieldKeys, fieldTypeMap);
-      if (subWhere.conditions.length > 0) {
-        existsConditions.push(
-          `EXISTS (SELECT 1 FROM \`${reverseRel.fromTable}\` WHERE \`${reverseRel.fromTable}\`.\`${reverseRel.fromColumn}\` = \`${reverseRel.toTable}\`.\`${reverseRel.toColumn}\` AND ${subWhere.conditions.join(' AND ')})`
-        );
-        existsParams.push(...subWhere.params);
-      }
+      addRelatedExists(reverseRel, [f]);
     } else {
       unappliedFilters.add(filterKey);
     }
+  }
+  for (const { relation, activeFilters } of sameLineGroups) {
+    addRelatedExists(relation, activeFilters);
   }
 
   if (csv && unappliedFilters.size) {

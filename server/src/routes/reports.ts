@@ -3,7 +3,9 @@ import prisma from '../lib/prisma.js';
 import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
 import { GlobalRole, Prisma } from '@prisma/client';
-import { getReportRecords, prepareReportRecords, ReportSourceUnavailable } from '../services/query.js';
+import {
+  getReportRecords, prepareReportRecords, ReportFilterReviewRequired, ReportJoinReviewRequired, ReportSourceUnavailable
+} from '../services/query.js';
 import { isMissingMySqlObject } from '../lib/customerMysql.js';
 import { executeCustomSqlReport, prepareCustomSqlReport } from '../services/customSql.js';
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
@@ -16,6 +18,18 @@ const unusableSourceResponse = {
   code: 'REPORT_SOURCE_UNAVAILABLE',
   error: 'This report references a table or field that is unavailable. Ask a super admin to review the connected source and report fields.'
 };
+
+function isReportReviewRequired(error: unknown): error is ReportFilterReviewRequired | ReportJoinReviewRequired {
+  return error instanceof ReportFilterReviewRequired || error instanceof ReportJoinReviewRequired;
+}
+
+function reportReviewResponse(error: ReportFilterReviewRequired | ReportJoinReviewRequired, isAuthor: boolean) {
+  const subject = error instanceof ReportFilterReviewRequired ? 'filter' : 'join';
+  return {
+    code: subject === 'filter' ? 'REPORT_FILTER_REVIEW_REQUIRED' : 'REPORT_JOIN_REVIEW_REQUIRED',
+    error: isAuthor ? error.message : `A ${subject} in this report needs review. Ask a super admin to check the report definition.`
+  };
+}
 
 router.use(authenticateToken);
 
@@ -160,7 +174,7 @@ router.get('/suggestions', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (r
         name: `${modelA.displayName} with ${modelB.displayName} Info`,
         description: `Joined report linking ${modelA.displayName} with ${modelB.displayName}.`,
         baseTable: modelA.name,
-        joins: [{ type: 'LEFT', relatedTable: modelB.name, fromColumn: rel.fromColumn, toColumn: rel.toColumn }],
+        joins: [{ type: 'LEFT', fromTable: modelA.name, relatedTable: modelB.name, fromColumn: rel.fromColumn, toColumn: rel.toColumn }],
         columns: cols,
         filters: [],
         defaultSortColumn: `${modelA.name}.${pKeyA.name}`,
@@ -344,7 +358,7 @@ router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Authen
       baseTable: effectiveBaseTable,
       columnsJson: reportJson(columnsJson ?? undefined),
       joinsJson: reportJson(joinsJson ?? undefined),
-      filtersJson: reportJson(filtersJson ?? undefined),
+      filtersJson: reportJson(filtersJson),
       defaultSortColumn,
       defaultSortOrder
     };
@@ -368,6 +382,7 @@ router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Authen
 
     return res.status(201).json(report);
   } catch (error: any) {
+    if (isReportReviewRequired(error)) return res.status(422).json(reportReviewResponse(error, true));
     if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     console.error('Create report error:', error);
     return res.status(error.message?.includes('Only') || error.message?.includes('Unsafe') ? 400 : 500).json({
@@ -423,6 +438,7 @@ router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Auth
 
     return res.json(updatedReport);
   } catch (error) {
+    if (isReportReviewRequired(error)) return res.status(422).json(reportReviewResponse(error, true));
     if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     console.error('Update report error:', error);
     return res.status(500).json({ error: 'Internal server error' });
@@ -493,8 +509,12 @@ router.get('/:id/query', async (req: AuthenticatedRequest, res: Response): Promi
       ? await executeCustomSqlReport(report.dashboardId, report.customSql, queryOpts)
       : await getReportRecords(report, queryOpts);
 
+    if (!isSuper && 'joinWarnings' in results && results.joinWarnings?.length) {
+      return res.json({ ...results, joinWarnings: ['This report uses a legacy join whose source needs confirmation. Ask a report author to review it.'] });
+    }
     return res.json(results);
   } catch (error: any) {
+    if (isReportReviewRequired(error)) return res.status(409).json(reportReviewResponse(error, isSuper));
     if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     if (error instanceof ReportSourceUnavailable || isMissingMySqlObject(error)) {
       return res.status(409).json(unusableSourceResponse);
@@ -544,6 +564,9 @@ router.get('/:id/export', async (req: AuthenticatedRequest, res: Response): Prom
     if (!query?.columns.length) {
       return res.status(400).json({ error: 'No columns available to export' });
     }
+    if ('joinWarnings' in query && query.joinWarnings?.length) {
+      res.set('X-DashMint-Join-Warnings', String(query.joinWarnings.length));
+    }
     const filename = `${report.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}_export.csv`;
     await sendCsv(res, query, filename, rowCount => createAuditLog(
       req.user!.id,
@@ -552,6 +575,9 @@ router.get('/:id/export', async (req: AuthenticatedRequest, res: Response): Prom
       req.ip
     ));
   } catch (error: any) {
+    if (isReportReviewRequired(error)) {
+      return res.status(409).json(reportReviewResponse(error, req.user?.globalRole === GlobalRole.SUPER_ADMIN));
+    }
     if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     if (error instanceof ReportSourceUnavailable || isMissingMySqlObject(error)) {
       return res.status(409).json(unusableSourceResponse);
