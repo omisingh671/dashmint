@@ -9,6 +9,7 @@ Use a fresh, private MySQL 8 instance bound to loopback. The audit creates and m
 3. Grant the app an account with SELECT and SHOW VIEW on the fixture schema. The runner uses the project’s existing isolated regression reader, dashmint_reader, with the disposable fixture password recorded in the runner. Do not reuse these credentials outside synthetic environments.
 4. Run [oracle.sql](oracle.sql) directly in MySQL if desired. The audit runner executes it and checks all results against [expected.json](expected.json) before running app queries. For example, paid orders are 100.01 + 50.02 + 0.00 + 100.01 = 250.04, units on hand are 90 + 40 = 130, and conversion is (3 + 20)/(10 + 100) = .20909091. SQL handles exact money and IDs without passing those values through floating-point arithmetic.
 5. Use the repository root with already installed project dependencies.
+6. Before starting the disposable API, supply the restricted SQL fixture profiles with `$env:DASHMINT_RESTRICTED_SQL_SOURCES = node server/test/restricted-sql-fixture.mjs 13389`, substituting the isolated MySQL port. Set `DASHMINT_AUDIT_PLATFORM_DB` to the disposable operator connection URL for `dashmint_audit_platform` or `dashmint_review_platform`. The audit scripts create approved test views and account grants on that same private instance. The report workflow suite provisions its own equivalent approved views and grants from the bundled fixture.
 
 ```powershell
 $env:DASHMINT_AUDIT_API = 'http://127.0.0.1:15084'

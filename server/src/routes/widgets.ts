@@ -14,6 +14,8 @@ import { createAuditLog } from '../services/audit.js';
 import { sendCsv } from '../services/csv.js';
 import { widgetPresentationSchema, widgetQueryConfigSchema } from '../lib/widgetConfig.js';
 import { CurrencyScopeError } from '../services/currencyScope.js';
+import { SqlKpiReviewRequired } from '../services/customSql.js';
+import { restrictedSqlError } from '../services/restrictedSql.js';
 
 const router = Router();
 router.use(authenticateToken);
@@ -28,15 +30,20 @@ const previewRequest = z.object({
 }).strict();
 
 function widgetError(req: AuthenticatedRequest, error: unknown, fallback: string) {
-  if (error instanceof SavedWidgetError || error instanceof WidgetFilterApplicabilityError || error instanceof CurrencyScopeError) return error.message;
+  const sourceError = restrictedSqlError(error);
+  if (sourceError) return req.user?.globalRole === GlobalRole.SUPER_ADMIN
+    ? sourceError.message : 'This SQL widget requires source review by a super admin.';
+  if (error instanceof SavedWidgetError || error instanceof WidgetFilterApplicabilityError ||
+      error instanceof CurrencyScopeError || error instanceof SqlKpiReviewRequired) return error.message;
   if (req.user?.globalRole === GlobalRole.SUPER_ADMIN && error instanceof Error) return error.message;
   return fallback;
 }
 
 function failure(req: AuthenticatedRequest, res: Response, error: unknown, fallback: string) {
-  if (!(error instanceof SavedWidgetError)) console.error('Widget operation failed:', error);
+  const sourceError = restrictedSqlError(error);
+  if (!sourceError && !(error instanceof SavedWidgetError || error instanceof SqlKpiReviewRequired)) console.error('Widget operation failed:', error);
   const status = error instanceof SavedWidgetError ? error.status : 400;
-  return res.status(status).json({ error: widgetError(req, error, fallback) });
+  return res.status(status).json({ error: widgetError(req, error, fallback), ...(sourceError && { code: sourceError.code }) });
 }
 
 type BatchResult = WidgetQueryResult & { error?: string };
@@ -157,13 +164,16 @@ router.post('/preview/sql', author, async (req: AuthenticatedRequest, res: Respo
 router.post('/preview/batch', author, async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const parsed = z.object({
     dashboardId: identifier,
-    widgets: z.array(z.object({ id: identifier, queryConfig: widgetQueryConfigSchema, runtime: previewRuntimeSchema })),
+    widgets: z.array(z.object({
+      id: identifier, queryConfig: widgetQueryConfigSchema, runtime: previewRuntimeSchema,
+      presentation: widgetPresentationSchema.optional()
+    })),
     runtime: previewRuntimeSchema
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid widget batch preview payload.' });
   const { dashboardId, widgets, runtime } = parsed.data;
   const results = await executeBatch(req, widgets, widget => executeWidgetQuery(dashboardId, widget.queryConfig, {
-    ...runtime, ...widget.runtime,
+    ...runtime, ...widget.runtime, ...widget.presentation,
     crossFilters: (widget.runtime?.crossFilters ?? runtime?.crossFilters)?.filter(filter => filter.sourceWidgetId !== widget.id)
   }));
   return res.json({ results });

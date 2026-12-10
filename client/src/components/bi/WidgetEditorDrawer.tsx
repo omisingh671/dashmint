@@ -359,6 +359,7 @@ export default function WidgetEditorDrawer({
     if (isCustomSqlWidget && saved) {
       if (!customSql.trim()) throw new Error('Enter a read-only SQL query.');
       const value = valueField.trim() || undefined;
+      if (type === 'kpi' && !value) throw new Error('Enter the SQL result alias for this KPI value.');
       const label = labelField.trim() || undefined;
       const chart = type !== 'kpi' && type !== 'table';
       const metric: WidgetMetric = saved.metrics?.[0] || { key: 'metric_val', table: 'custom_sql', field: 'value', function: 'NONE' };
@@ -736,9 +737,10 @@ export default function WidgetEditorDrawer({
               />
               {type !== 'table' && (
                 <div className="grid gap-2 sm:grid-cols-2">
-                  <label className="text-xs font-semibold">Value column
+                  <label className="text-xs font-semibold">{type === 'kpi' ? 'Value alias' : 'Value column'}
                     <input value={valueField} onChange={e => setValueField(e.target.value)}
-                      placeholder="Automatic" className="mt-1 w-full rounded-lg border border-card-border bg-card-bg px-2 py-1.5" />
+                      required={type === 'kpi'} placeholder={type === 'kpi' ? 'e.g. payment_count' : 'Automatic'}
+                      className="mt-1 w-full rounded-lg border border-card-border bg-card-bg px-2 py-1.5" />
                   </label>
                   {type !== 'kpi' && (
                     <label className="text-xs font-semibold">Label column

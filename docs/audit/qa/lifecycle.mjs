@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import mysql from 'mysql2/promise';
+import { bindAuditSqlFixture, lifecycleSourceId } from '../../../server/test/restricted-sql-fixture.mjs';
 
 const origin = new URL(process.env.DASHMINT_AUDIT_API ?? 'http://127.0.0.1:15084');
 assert.equal(origin.hostname, '127.0.0.1');
@@ -37,15 +38,18 @@ try {
   await db.query(`CREATE TABLE ${escaped} (id INT PRIMARY KEY, status VARCHAR(20), amount DECIMAL(10,2) NOT NULL)`);
   tableCreated = true;
   await db.query(`INSERT INTO ${escaped} VALUES (1, 'READY', 12.34), (2, 'WAITING', 7.66)`);
-  const newSource = async database => {
+  const newSource = async (database, bindSql = false) => {
     const source = ok(await call('POST', '/data-sources', {
       name: `Lifecycle ${database} ${suffix}`, database, host: '127.0.0.1', port,
       username: 'dashmint_reader', password: 'DashmintFixtureRead28', currencySymbol: 'USD'
     }), 201);
+    if (bindSql) await bindAuditSqlFixture(port, source, lifecycleSourceId, operator => operator.query(
+      `CREATE SQL SECURITY DEFINER VIEW dashmint_audit_customer.dm_audit_lifecycle AS SELECT amount FROM dashmint_audit_customer.${escaped}`
+    ));
     ok(await call('POST', `/data-sources/${source.id}/introspect`, {}));
     return source;
   };
-  const source = await newSource('dashmint_audit_customer');
+  const source = await newSource('dashmint_audit_customer', true);
   const dashboard = ok(await call('POST', '/dashboards', {
     name: 'Lifecycle assurance ' + suffix, dataSourceId: source.id
   }), 201);
@@ -109,7 +113,7 @@ try {
   const sqlPath = '/dashboards/' + sqlDashboard.id;
   const sqlReport = ok(await call('POST', '/reports', {
     dashboardId: sqlDashboard.id, name: 'Source SQL',
-    customSql: `SELECT SUM(amount) AS total FROM ${escaped}`
+    customSql: 'SELECT SUM(amount) AS total FROM dm_audit_lifecycle'
   }), 201);
   const sqlSwitch = await call('PUT', sqlPath, { dataSourceId: replacement.id });
   const currentSql = ok(await call('GET', `/reports/${sqlReport.id}/query`));
@@ -159,6 +163,7 @@ try {
   verify('EXT-12', (await call('GET', path)).status, 404);
 } finally {
   try {
+    if (tableCreated) await db.query('DROP VIEW IF EXISTS dm_audit_lifecycle');
     if (tableCreated) await db.query(`DROP TABLE ${escaped}`);
   } finally {
     await db.end();

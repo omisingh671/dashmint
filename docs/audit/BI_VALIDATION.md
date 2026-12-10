@@ -87,7 +87,27 @@ The visual report builder offers four operators, `equals`, `contains`, `greaterT
 
 The bundled e-commerce fixture uses `status equals SHIPPED` plus `id in [11]`. The independent MySQL oracle for both conditions returns **order 11 (307.00)**. Before the fix, both report query and CSV included order 15 as well, and the two rows added up to **637.00**. The regression now requires rejection on new save and update, blocks both query and CSV for a pre-existing invalid report, and verifies that the assigned reader gets only order 11 after the author repairs the definition. The four supported operators reconcile with independent SQL and CSV, and the authored-SQL path keeps its own scope. [Regression test](../../server/test/report-workflows.test.mjs#L332) · [E-commerce fixture](../../sample-databases/01_sample_ecommerce_db.sql#L107)
 
-The builder shows a required operator choice for an unsupported saved value and prompts the author to replace or remove the affected filter. An unreadable filter definition opens as a draft row that requires the same review.
+The builder shows a required operator choice for an unsupported saved value and prompts the author to replace or remove the affected filter. An unreadable filter definition opens as a draft row that requires the same review. A valid saved filter column stays selected even when it is absent from the displayed report columns.
+
+All 16 server checks and 10 client tests passed. The browser check used the disposable MySQL fixture. The author kept the saved Status filter, replaced the invalid operator with Equals, saved the report and saw only order 11 (307.00). The MySQL regression independently checked the restored CSV content.
+
+## Phase 1 SQL KPI result validation
+
+The 10 December 2026 read-only inventory of the configured local platform found **2 dashboards, 4 pages, 34 widgets, 2 authored SQL reports and 0 saved revisions**. All 16 KPI cards were structured widgets. The two SQL widgets, **Monthly Enrollment Trend** and **Monthly Enrollment Trend - FY 2026-27**, were bar charts on **IFACET Production (Read Replica) Dashboard**. **PeopleOps HR & Payroll** had only structured widgets. Both standalone reports, **Monthly Enrollment Trend** and **Total Unique Enrollments**, use the SQL report path. The inventory read saved definitions only.
+
+SQL KPIs now require an explicit result alias at save and execution. The shared check reads at most two rows from the authored result before widget paging or search. CSV uses the validated rows directly. Empty results show **No data** and produce only the CSV header. One NULL row shows **Unavailable** and exports a blank cell, while a numeric zero displays and exports `0`. Saved SQL KPI definitions with a missing or stale alias or multiple rows require author repair. [KPI query path](../../server/src/services/biQuery.ts#L324)
+
+The disposable MySQL fixture returned **18** payments and three independent status counts, **PENDING 1, REFUNDED 1, SUCCESS 16**. The regression compared author preview, saved query, dashboard batch, preview CSV and saved CSV with exact values. It rejected grouped KPI saves and exports, verified repair and permission checks, and kept the three grouped rows available in SQL charts, tables and reports. An authored top-one query returned **16**. All 17 server checks and 10 client tests passed. [Workflow regression](../../server/test/report-workflows.test.mjs#L570)
+
+In the browser, pinning required a value alias. A grouped report with no stored column list accepted manual alias entry and showed the multi-row error. Selecting **Payment count** for a scalar report pinned a KPI showing **18**. The dashboard also rendered **No data**, **Unavailable**, and `0` for the three corresponding fixture queries.
+
+## Phase 1 restricted SQL and enrollment reconciliation
+
+The four IFACET definitions reference the hidden `orders.billing_email` field for deduplication. Their output columns contain aggregate results. The local metadata inventory found zero ordinary-user grants for the two reports or their dashboard. The total report uses fixed FY 2026–27 timestamps. The monthly report and both widgets have identical SQL and use a rolling April-to-March window.
+
+The disposable MySQL test compared every fixture definition with the approved view before updating the four definitions. A repeated learner/product counted once, a different product counted again, a partial refund remained eligible, and the excluded product, full refund and missing key contributed no enrollment. Expected results were **April 1, May 2, total 3**. Reads and exports preserved existing assignments. A raw hidden-field dependency, broader MySQL privileges, and a hidden view were rejected. **18 server checks, 41 quantitative probes, and 14 lifecycle probes passed.** [MySQL regression](../../server/test/report-workflows.test.mjs#L709)
+
+The live preflight matched the four audited definitions and stopped before source queries because the configured IFACET source had no approved SQL profile. The live comparison and cutover are pending. [Read-only preflight and rollout](BI05_SQL_ROLLOUT.md)
 
 ## Historical browser and performance evidence
 

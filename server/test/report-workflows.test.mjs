@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import mysql from 'mysql2/promise';
+import { approvedSqlFixtures, enrollmentDatabase, enrollmentSourceId, enrollmentView, grantApprovedSqlFixture, workflowSourceId } from './restricted-sql-fixture.mjs';
+import { monthlySql, totalSql } from '../../docs/audit/sql/ifacet-enrollment.mjs';
 
 // Run against a disposable local app and bundled ecommerce fixture. The platform
 // schema must have been initialized and seeded before running this suite.
@@ -50,6 +53,7 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
   const composite = `qa_order_labels_${suffix}`;
   const finance = `qa_financial_entries_${suffix}`;
   const financeTable = mysql.escapeId(`sample_ecommerce_db.${finance}`);
+  const sqlFixtures = approvedSqlFixtures(Number(platformUrl.port));
   await db.query(`CREATE TABLE ${financeTable} (id INT PRIMARY KEY, amount DECIMAL(26,4) NOT NULL, currency_code CHAR(3), state VARCHAR(16))`);
   await db.query(`INSERT INTO ${financeTable} VALUES
     (1, 9007199254740992.0100, 'USD', 'POSTED'), (2, 0.0200, 'USD', 'POSTED'),
@@ -65,6 +69,11 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
      WITH RECURSIVE seq AS (SELECT 1 n UNION ALL SELECT n + 1 FROM seq WHERE n < ?)
      SELECT n, CONCAT('Shipment ', n) FROM seq`, [count]
   );
+  await db.query('CREATE SQL SECURITY DEFINER VIEW sample_ecommerce_db.dm_orders AS SELECT id FROM sample_ecommerce_db.orders');
+  await db.query('CREATE SQL SECURITY DEFINER VIEW sample_ecommerce_db.dm_items AS SELECT id, order_id FROM sample_ecommerce_db.order_items');
+  await db.query('CREATE SQL SECURITY DEFINER VIEW sample_ecommerce_db.dm_payments AS SELECT order_id, payment_status, paid_amount FROM sample_ecommerce_db.payments');
+  await db.query(`CREATE SQL SECURITY DEFINER VIEW sample_ecommerce_db.dm_events AS SELECT id, label FROM ${table}`);
+  await grantApprovedSqlFixture(db, sqlFixtures[workflowSourceId]);
 
   const { data: source } = await superAdmin('POST', '/api/data-sources', {
     status: 201,
@@ -74,6 +83,8 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
       domainHint: 'ecommerce', currencySymbol: 'USD'
     }
   });
+  await db.execute('UPDATE data_sources SET id = ? WHERE id = ?', [workflowSourceId, source.id]);
+  source.id = workflowSourceId;
   await superAdmin('POST', `/api/data-sources/${source.id}/introspect`, { body: {} });
   const { data: dashboard } = await superAdmin('POST', '/api/dashboards', {
     status: 201, body: { name: `Sales QA ${suffix}`, dataSourceId: source.id }
@@ -251,9 +262,9 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
 
     // Both sample lines belong to order 3. The other join connects line 4 to order 4's payment.
     const multiHopSql = `SELECT i.id AS line_id, o.id AS order_id, p.paid_amount
-      FROM order_items i
-      JOIN orders o ON o.id = i.order_id
-      JOIN payments p ON p.order_id = o.id
+      FROM dm_items i
+      JOIN dm_orders o ON o.id = i.order_id
+      JOIN dm_payments p ON p.order_id = o.id
       WHERE i.id IN (3, 4)`;
     const [intended] = await db.query(
       `SELECT i.id AS line_id, i.order_id, p.paid_amount
@@ -435,7 +446,7 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
 
     // For authored SQL, filtering remains in the statement.
     const { data: authored } = await saveReport('BI-03 authored SQL filters', {
-      customSql: 'SELECT id FROM orders WHERE id = 11', filtersJson: invalidFilters
+      customSql: 'SELECT id FROM dm_orders WHERE id = 11', filtersJson: invalidFilters
     });
     const { data: authoredRows } = await superAdmin('GET', `/api/reports/${authored.id}/query`);
     const { data: authoredCsv } = await superAdmin('GET', `/api/reports/${authored.id}/export`);
@@ -471,7 +482,7 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
   };
   const { data: shipmentWidget } = await saveWidget('Shipment table', 'table', shipmentQuery);
   const { data: sqlWidget } = await saveWidget('Shipment SQL table', 'table', {
-    baseTable: events, customSql: `SELECT id, label FROM ${mysql.escapeId(events)}`
+    baseTable: events, customSql: 'SELECT id, label FROM dm_events'
   });
   const savedPage = { dashboardId: dashboard.id, pageId: page.id };
   const shipmentRequest = { ...savedPage, widgetId: shipmentWidget.id };
@@ -565,6 +576,283 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
     await admin('POST', '/api/widgets/export', { body: shipmentRequest, status: 403 });
     await superAdmin('DELETE', `/api/assignments/${grant.id}`);
     await admin('POST', '/api/widgets/query', { body: shipmentRequest, status: 403 });
+  });
+
+  await t.test('SQL KPIs require an explicit alias and a scalar result across preview, dashboard and CSV', async () => {
+    const [[{ total }]] = await db.query('SELECT COUNT(*) AS total FROM sample_ecommerce_db.payments');
+    assert.equal(total, 18);
+    const [counts] = await db.query(`SELECT payment_status, COUNT(*) AS payment_count
+      FROM sample_ecommerce_db.payments GROUP BY payment_status ORDER BY payment_status`);
+    assert.deepEqual(counts.map(row => [row.payment_status, row.payment_count]), [['PENDING', 1], ['REFUNDED', 1], ['SUCCESS', 16]]);
+
+    const groupedSql = `WITH counts AS (SELECT payment_status, COUNT(*) AS payment_count
+      FROM dm_payments GROUP BY payment_status) SELECT payment_status, payment_count FROM counts`;
+    const scalarSql = 'SELECT -999 AS other_number, COUNT(*) AS payment_count FROM dm_payments';
+    const config = (customSql, valueField = 'payment_count') => ({
+      baseTable: 'custom_sql', customSql, valueField, limit: 1,
+      metrics: [{ key: 'total', table: 'custom_sql', field: 'payment_count', label: 'Payment count', function: 'NONE' }]
+    });
+    const preview = (queryConfig, runtime = {}) => ({ dashboardId: dashboard.id, queryConfig, runtime, presentation: { widgetType: 'kpi' } });
+    const saved = widgetId => ({ ...savedPage, widgetId });
+    const save = (queryConfig, type = 'kpi') => ({ title: 'Payments KPI', type, queryConfig });
+    const mismatch = /returns more than one row/;
+
+    const { data: grant } = await superAdmin('POST', '/api/assignments', {
+      body: { dashboardId: dashboard.id, userId: account.id, permissions: { read: true, export: false } }
+    });
+    const { data: valid } = await saveWidget('Selected count', 'kpi', config(scalarSql));
+    await admin('POST', '/api/widgets/preview', { body: preview(config(scalarSql)), status: 403 });
+    await admin('POST', '/api/widgets/export', { body: saved(valid.id), status: 403 });
+    await superAdmin('POST', '/api/assignments', {
+      body: { dashboardId: dashboard.id, userId: account.id, permissions: { read: true, export: true } }
+    });
+
+    const cases = [
+      { widget: valid, sql: scalarSql, rows: [{ total }], csv: `\n"${total}"` },
+      { sql: `${groupedSql} ORDER BY payment_count DESC, payment_status ASC LIMIT 1`, rows: [{ total: 16 }], csv: '\n"16"' },
+      { sql: 'SELECT paid_amount AS payment_count FROM dm_payments WHERE order_id = -1', rows: [], csv: '' },
+      { sql: 'SELECT SUM(paid_amount) AS payment_count FROM dm_payments WHERE order_id = -1', rows: [{ total: null }], csv: '\n""' },
+      { sql: 'SELECT COUNT(*) AS payment_count FROM dm_payments WHERE order_id = -1', rows: [{ total: 0 }], csv: '\n"0"' }
+    ];
+    for (const [index, scenario] of cases.entries()) {
+      const queryConfig = config(scenario.sql);
+      const [oracle] = await db.query(`SELECT payment_count FROM (${scenario.sql.replaceAll('FROM dm_payments', 'FROM sample_ecommerce_db.payments')}) AS payment_oracle`);
+      assert.deepEqual(oracle.map(row => ({ total: row.payment_count == null ? null : Number(row.payment_count) })), scenario.rows);
+      const widget = scenario.widget ?? (await saveWidget(`Scalar payment case ${index}`, 'kpi', queryConfig)).data;
+      const draft = preview(queryConfig);
+      const { data: previewResult } = await superAdmin('POST', '/api/widgets/preview', { body: draft });
+      const { data: savedResult } = await admin('POST', '/api/widgets/query', { body: saved(widget.id) });
+      const { data: batch } = await admin('POST', '/api/widgets/query-batch', {
+        body: { ...savedPage, widgets: [{ id: widget.id }] }
+      });
+      for (const result of [previewResult, savedResult, batch.results[widget.id]]) {
+        assert.deepEqual(result.data, scenario.rows);
+        assert.equal(result.totalCount, scenario.rows.length);
+        assert.equal(result.columns[0].name, 'payment_count');
+      }
+      const previewCsv = await superAdmin('POST', '/api/widgets/preview/export', { body: draft });
+      const savedCsv = await admin('POST', '/api/widgets/export', { body: saved(widget.id) });
+      assert.match(savedCsv.disposition, /attachment/);
+      assert.equal(previewCsv.data, `"Payment count"${scenario.csv}`);
+      assert.equal(savedCsv.data, previewCsv.data);
+    }
+
+    const { valueField, ...withoutAlias } = config(scalarSql);
+    for (const [queryConfig, errorPattern] of [
+      [config(groupedSql), mismatch],
+      [{ ...config(groupedSql), metrics: [] }, mismatch],
+      [withoutAlias, /explicit value alias/],
+      [config(scalarSql, 'renamed_count'), /does not return its selected value alias/]
+    ]) {
+      // Viewer options cannot narrow a grouped query to one row and make it pass.
+      const draft = preview(queryConfig, { limit: 1, page: 2, search: 'PENDING', includeTotal: false });
+      const invalidPreview = await superAdmin('POST', '/api/widgets/preview', { body: draft, status: 400 });
+      const invalidCsv = await superAdmin('POST', '/api/widgets/preview/export', { body: draft, status: 400 });
+      const invalidSave = await superAdmin('POST', `/api/pages/${page.id}/widgets`, { body: save(queryConfig), status: 400 });
+      for (const result of [invalidPreview, invalidCsv, invalidSave]) assert.match(result.data.error, errorPattern);
+      assert.equal(invalidCsv.disposition, null);
+    }
+    const failedUpdate = await superAdmin('PUT', `/api/pages/widgets/${valid.id}`, { body: save(config(groupedSql)), status: 400 });
+    assert.match(failedUpdate.data.error, mismatch);
+    assert.deepEqual((await admin('POST', '/api/widgets/query', { body: saved(valid.id) })).data.data, [{ total }]);
+    assert.equal((await admin('POST', '/api/widgets/export', { body: saved(valid.id) })).data, '"Payment count"\n"18"');
+
+    // Simulate a definition saved before BI-04 with the current API now enforcing the rule.
+    const legacyId = randomUUID();
+    const [legacy] = await db.execute(`INSERT INTO dashboard_widgets
+      (id, pageId, title, type, layoutJson, queryConfigJson, visualConfigJson, createdAt, updatedAt)
+      VALUES (?, ?, 'Legacy grouped KPI', 'kpi', '{}', ?, '{}', NOW(), NOW())`,
+    [legacyId, page.id, JSON.stringify(config(groupedSql))]);
+    assert.equal(legacy.affectedRows, 1);
+    const invalidSaved = await admin('POST', '/api/widgets/query', { body: saved(legacyId), status: 400 });
+    const invalidExport = await admin('POST', '/api/widgets/export', { body: saved(legacyId), status: 400 });
+    assert.match(invalidSaved.data.error, mismatch);
+    assert.match(invalidExport.data.error, mismatch);
+    assert.equal(invalidExport.disposition, null);
+    const { data: batch } = await admin('POST', '/api/widgets/query-batch', {
+      body: { ...savedPage, widgets: [{ id: legacyId }, { id: valid.id }] }
+    });
+    assert.match(batch.results[legacyId].error, mismatch);
+    assert.deepEqual(batch.results[legacyId].data, []);
+    assert.deepEqual(batch.results[valid.id].data, [{ total }]);
+    await superAdmin('PUT', `/api/pages/widgets/${legacyId}`, { body: save(config(scalarSql)) });
+    assert.deepEqual((await admin('POST', '/api/widgets/query', { body: saved(legacyId) })).data.data, [{ total }]);
+    assert.equal((await admin('POST', '/api/widgets/export', { body: saved(legacyId) })).data, '"Payment count"\n"18"');
+
+    const chartConfig = {
+      ...config(groupedSql), limit: 20, labelField: 'payment_status',
+      dimensions: [{ key: 'status', table: 'custom_sql', field: 'payment_status', label: 'Payment status' }]
+    };
+    const tableConfig = { baseTable: 'custom_sql', customSql: groupedSql };
+    const runtime = { sortBy: 'payment_status', sortOrder: 'ASC' };
+    const expectedCsvRows = counts.map(row => `"${row.payment_status}","${row.payment_count}"`);
+    for (const [type, queryConfig, expected] of [
+      ['bar', chartConfig, counts.map(row => ({ status: row.payment_status, total: row.payment_count }))],
+      ['table', tableConfig, counts]
+    ]) {
+      const draft = { ...preview(queryConfig, runtime), presentation: { widgetType: type } };
+      const widget = (await saveWidget(`Grouped SQL ${type}`, type, queryConfig)).data;
+      assert.deepEqual((await superAdmin('POST', '/api/widgets/preview', { body: draft })).data.data, expected);
+      assert.deepEqual((await admin('POST', '/api/widgets/query', { body: { ...saved(widget.id), runtime } })).data.data, expected);
+      const csv = await admin('POST', '/api/widgets/export', { body: { ...saved(widget.id), runtime } });
+      assert.deepEqual(csv.data.split('\n').slice(1), expectedCsvRows);
+    }
+    const authoredReport = (await saveReport('Grouped SQL payment report', tableConfig)).data;
+    const sort = '?sortBy=payment_status&sortOrder=ASC';
+    const studio = await superAdmin('POST', '/api/reports/sql-preview', { body: { dashboardId: dashboard.id, sql: groupedSql, ...runtime } });
+    assert.deepEqual(studio.data.data, counts);
+    assert.deepEqual((await superAdmin('GET', `/api/reports/${authoredReport.id}/query${sort}`)).data.data, counts);
+    assert.deepEqual((await superAdmin('GET', `/api/reports/${authoredReport.id}/export${sort}`)).data.split('\n').slice(1), expectedCsvRows);
+    await superAdmin('DELETE', `/api/assignments/${grant.id}`);
+  });
+
+  await t.test('BI-05 reconciles all four enrollment assets and restricts SQL preview, queries, and CSV', async t => {
+    await db.query(`CREATE DATABASE ${mysql.escapeId(enrollmentDatabase)}`);
+    await db.query(`GRANT SELECT ON ${mysql.escapeId(enrollmentDatabase)}.* TO 'dashmint_reader'@'127.0.0.1'`);
+    const fixtureUrl = new URL(platformUrl);
+    fixtureUrl.pathname = `/${enrollmentDatabase}`;
+    const fixture = await mysql.createConnection(fixtureUrl.href);
+    t.after(() => fixture.end());
+    await fixture.query('CREATE TABLE orders (id INT PRIMARY KEY, billing_email VARCHAR(80))');
+    await fixture.query('CREATE TABLE order_items (order_id INT, product_id INT)');
+    await fixture.query('CREATE TABLE frontend_products (id INT PRIMARY KEY, partnerid INT)');
+    await fixture.query('CREATE TABLE payments (order_id INT, created_at DATETIME(6), refund_status VARCHAR(24))');
+    await fixture.query('INSERT INTO frontend_products VALUES (1, 8), (2, 8), (267, 8)');
+    const [[{ fy }]] = await fixture.query(`SELECT YEAR(CURDATE()) - IF(MONTH(CURDATE()) < 4, 1, 0) AS fy`);
+    for (const [index, year] of [...new Set([2026, fy])].entries()) {
+      const seed = [
+        [' Learner-A@example.test ', 1, `${year}-04-05 10:00:00`, null],
+        ['learner-a@example.test', 1, `${year}-05-02 11:00:00`, 'partial'],
+        ['learner-a@example.test', 2, `${year}-05-02 12:00:00`, 'partial'],
+        ['learner-b@example.test', 1, `${year}-05-03 11:00:00`, null],
+        ['learner-c@example.test', 1, `${year}-06-01 11:00:00`, 'full'],
+        ['learner-d@example.test', 267, `${year}-06-03 11:00:00`, null],
+        ['', 1, `${year}-06-02 11:00:00`, null],
+        ['learner-e@example.test', 1, `${Math.min(2026, fy) - 1}-03-31 23:59:59`, null],
+        ['learner-e@example.test', 1, `${year}-04-01 00:00:00`, null]
+      ];
+      for (const [offset, [email, product, date, refund]] of seed.entries()) {
+        const id = index * 100 + offset + 1;
+        const identity = email ? `${year}-${email.trim()} ` : email;
+        await fixture.execute('INSERT INTO orders VALUES (?, ?)', [id, offset === 1 ? identity.toUpperCase() : ` ${identity}`]);
+        await fixture.execute('INSERT INTO order_items VALUES (?, ?)', [id, product]);
+        await fixture.execute('INSERT INTO payments VALUES (?, ?, ?)', [id, date, refund]);
+      }
+    }
+    // Use the actual rollout artifact with the same definer boundary as production.
+    await fixture.query(await readFile(new URL('../../docs/audit/sql/ifacet-enrollment-v1.sql', import.meta.url), 'utf8'));
+    await grantApprovedSqlFixture(db, sqlFixtures[enrollmentSourceId]);
+    const { data: newSource } = await superAdmin('POST', '/api/data-sources', {
+      status: 201, body: { name: 'Enrollment fixture', host: '127.0.0.1', port: Number(platformUrl.port),
+        username: 'dashmint_reader', password: fixturePassword, database: enrollmentDatabase }
+    });
+    await db.execute('UPDATE data_sources SET id = ? WHERE id = ?', [enrollmentSourceId, newSource.id]);
+    await superAdmin('POST', `/api/data-sources/${enrollmentSourceId}/introspect`, { body: {} });
+    const { data: savedDashboard } = await superAdmin('POST', '/api/dashboards', {
+      status: 201, body: { name: 'Enrollment BI-05', dataSourceId: enrollmentSourceId }
+    });
+    const dashboardId = savedDashboard.id;
+    t.after(() => superAdmin('DELETE', `/api/dashboards/${dashboardId}`));
+    const { data: enrollmentPage } = await superAdmin('POST', '/api/pages', {
+      status: 201, body: { dashboardId, name: 'Enrollment trends' }
+    });
+    const pageId = enrollmentPage.id;
+    const rawInput = `SELECT MIN(p.created_at) first_at FROM orders o
+      JOIN order_items oi ON o.id = oi.order_id JOIN frontend_products fp ON fp.id = oi.product_id
+      JOIN payments p ON p.order_id = o.id WHERE NULLIF(TRIM(o.billing_email), '') IS NOT NULL
+      AND oi.product_id <> 267 AND COALESCE(p.refund_status, 'partial') = 'partial'
+      GROUP BY LOWER(TRIM(o.billing_email)), oi.product_id`;
+    const legacyTotal = `SELECT COUNT(*) total_orders FROM (${rawInput}) grouped
+      WHERE first_at BETWEEN '2026-04-01 00:00:00' AND '2027-03-31 23:59:59'`;
+    const legacyMonthly = `SELECT DATE_FORMAT(first_at, '%b') AS month, DATE_FORMAT(first_at, '%Y-%m') AS month_key, COUNT(*) AS orders
+      FROM (${rawInput}) grouped WHERE first_at >= '${fy}-04-01' AND first_at < '${fy + 1}-04-01'
+      GROUP BY month_key, month ORDER BY month_key`;
+    const [expectedTotal] = await fixture.query(legacyTotal);
+    const [expectedMonthly] = await fixture.query(legacyMonthly);
+    assert.deepEqual(expectedTotal, [{ total_orders: 3 }]);
+    assert.deepEqual(expectedMonthly, [{ month: 'Apr', month_key: `${fy}-04`, orders: 1 }, { month: 'May', month_key: `${fy}-05`, orders: 2 }]);
+
+    const affected = [
+      { kind: 'report', title: 'Total Unique Enrollments', legacy: legacyTotal, replacement: totalSql, expected: expectedTotal },
+      { kind: 'report', title: 'Monthly Enrollment Trend', legacy: legacyMonthly, replacement: monthlySql, expected: expectedMonthly },
+      { kind: 'widget', title: 'Monthly Enrollment Trend', legacy: legacyMonthly, replacement: monthlySql, expected: expectedMonthly },
+      { kind: 'widget', title: 'Monthly Enrollment Trend - FY 2026-27', legacy: legacyMonthly, replacement: monthlySql, expected: expectedMonthly }
+    ];
+    const widgetConfig = customSql => ({ baseTable: 'custom_sql', customSql, labelField: 'month', valueField: 'orders',
+      dimensions: [{ key: 'month', table: 'custom_sql', field: 'month' }],
+      metrics: [{ key: 'orders', table: 'custom_sql', field: 'orders', function: 'NONE' }] });
+    const reportPreview = (sql, status = 200) => superAdmin('POST', '/api/reports/sql-preview', { body: { dashboardId, sql }, status });
+    const requestFor = id => ({ dashboardId, pageId, widgetId: id });
+    const confirmBlocked = result => {
+      assert.equal(result.data.code, 'SQL_SOURCE_REVIEW_REQUIRED');
+      assert.equal(result.disposition, null);
+      assert.doesNotMatch(JSON.stringify(result.data), /billing_email|example\.test/i);
+    };
+    confirmBlocked(await reportPreview(legacyTotal, 400));
+    confirmBlocked(await reportPreview('SELECT billing_email FROM orders', 400));
+    confirmBlocked(await superAdmin('POST', '/api/reports', { body: { dashboardId, name: 'Invalid hidden dependency', customSql: legacyTotal }, status: 422 }));
+    confirmBlocked(await superAdmin('POST', `/api/pages/${pageId}/widgets`, {
+      body: { title: 'Invalid hidden dependency', type: 'bar', queryConfig: widgetConfig(legacyMonthly) }, status: 422
+    }));
+    confirmBlocked(await superAdmin('POST', '/api/widgets/preview/export', { body: { dashboardId, queryConfig: widgetConfig(legacyMonthly) }, status: 400 }));
+
+    await superAdmin('POST', '/api/assignments', { body: { dashboardId, userId: account.id, permissions: { read: true, export: true } } });
+    for (const asset of affected) {
+      asset.id = randomUUID();
+      if (asset.kind === 'report') {
+        await db.execute(`INSERT INTO reports (id,dashboardId,name,baseTable,customSql,columnsJson,joinsJson,filtersJson,createdAt,updatedAt)
+          VALUES (?, ?, ?, 'custom_sql', ?, '[]', '[]', '[]', NOW(), NOW())`, [asset.id, dashboardId, asset.title, asset.legacy]);
+        await shareReport(asset.id, asset.replacement === totalSql);
+        confirmBlocked(await admin('GET', `/api/reports/${asset.id}/query`, { status: 409 }));
+        if (asset.replacement === totalSql) confirmBlocked(await admin('GET', `/api/reports/${asset.id}/export`, { status: 409 }));
+      } else {
+        await db.execute(`INSERT INTO dashboard_widgets (id,pageId,title,type,layoutJson,queryConfigJson,visualConfigJson,createdAt,updatedAt)
+          VALUES (?, ?, ?, 'bar', '{}', ?, '{}', NOW(), NOW())`, [asset.id, pageId, asset.title, JSON.stringify(widgetConfig(asset.legacy))]);
+        confirmBlocked(await admin('POST', '/api/widgets/query', { body: requestFor(asset.id), status: 400 }));
+        confirmBlocked(await admin('POST', '/api/widgets/export', { body: requestFor(asset.id), status: 400 }));
+      }
+      assert.deepEqual((await reportPreview(asset.replacement)).data.data, asset.expected, `reconciled ${asset.kind} ${asset.title}`);
+    }
+    const grants = async () => (await db.execute(`SELECT id, reportId, userId, canExport FROM report_assignments
+      WHERE reportId IN (?, ?) ORDER BY reportId`, [affected[0].id, affected[1].id]))[0];
+    const [dashboardGrantsBefore] = await db.execute('SELECT * FROM dashboard_assignments WHERE dashboardId = ?', [dashboardId]);
+    const reportGrantsBefore = await grants();
+
+    // Switch the four fixture definitions only after every result reconciles.
+    for (const asset of affected) {
+      if (asset.kind === 'report') {
+        await superAdmin('PUT', `/api/reports/${asset.id}`, { body: { customSql: asset.replacement } });
+        assert.deepEqual((await admin('GET', `/api/reports/${asset.id}/query`)).data.data, asset.expected);
+        if (asset.replacement === totalSql) assert.equal((await admin('GET', `/api/reports/${asset.id}/export`)).data, '"Total Orders"\n"3"');
+        else await admin('GET', `/api/reports/${asset.id}/export`, { status: 403 });
+      } else {
+        await superAdmin('PUT', `/api/pages/widgets/${asset.id}`, { body: { queryConfig: widgetConfig(asset.replacement) } });
+        const expected = asset.expected.map(({ month, orders }) => ({ month, orders }));
+        const preview = { dashboardId, queryConfig: widgetConfig(asset.replacement) };
+        assert.deepEqual((await superAdmin('POST', '/api/widgets/preview', { body: preview })).data.data, expected);
+        const batch = await admin('POST', '/api/widgets/query-batch', { body: { dashboardId, pageId, widgets: [{ id: asset.id }] } });
+        assert.deepEqual(batch.data.results[asset.id].data, expected);
+        const csv = await admin('POST', '/api/widgets/export', { body: requestFor(asset.id) });
+        assert.equal(csv.data, '"month","orders"\n"Apr","1"\n"May","2"');
+        assert.equal((await superAdmin('POST', '/api/widgets/preview/export', { body: preview })).data, csv.data);
+      }
+    }
+    assert.deepEqual(await grants(), reportGrantsBefore);
+    assert.deepEqual((await db.execute('SELECT * FROM dashboard_assignments WHERE dashboardId = ?', [dashboardId]))[0], dashboardGrantsBefore);
+
+    // A broadened MySQL grant invalidates the effective policy, even on pooled connections.
+    await db.query(`GRANT SELECT ON ${mysql.escapeId(`${enrollmentDatabase}.orders`)} TO 'enrollment_sql_reader'@'127.0.0.1'`);
+    try {
+      confirmBlocked(await reportPreview(totalSql, 400));
+      confirmBlocked(await admin('GET', `/api/reports/${affected[0].id}/export`, { status: 409 }));
+    } finally {
+      await db.query(`REVOKE SELECT ON ${mysql.escapeId(`${enrollmentDatabase}.orders`)} FROM 'enrollment_sql_reader'@'127.0.0.1'`);
+    }
+    await db.execute(`INSERT INTO schema_models (id, dataSourceId, name, displayName, isVisible, createdAt, updatedAt)
+      VALUES (UUID(), ?, ?, 'Enrollment report view', FALSE, NOW(), NOW()) ON DUPLICATE KEY UPDATE isVisible = FALSE`, [enrollmentSourceId, enrollmentView]);
+    confirmBlocked(await reportPreview(totalSql, 400));
+    await db.execute('UPDATE schema_models SET isVisible = TRUE WHERE dataSourceId = ? AND name = ?', [enrollmentSourceId, enrollmentView]);
+    assert.deepEqual((await reportPreview(totalSql)).data.data, expectedTotal);
   });
 
   await t.test('related order filters honor both matching modes in preview, dashboard, and CSV', async () => {
@@ -711,7 +999,7 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
     assert.match(standalone.data, /"Shipment 50025"$/);
     assert.deepEqual((await admin('GET', '/api/dashboards')).data, []);
     const { data: custom } = await saveReport('Shipment SQL', {
-      customSql: `SELECT id, label FROM ${mysql.escapeId(events)}`
+      customSql: 'SELECT id, label FROM dm_events'
     });
     await shareReport(custom.id, true);
     await superAdmin('POST', '/api/assignments', {

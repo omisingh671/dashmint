@@ -23,7 +23,7 @@ import {
 } from '../services/relationDiscovery.js';
 import { dbPoolManager } from '../services/query.js';
 import { SourceCompatibilityError } from '../services/sourceCompatibility.js';
-import { verifyCustomSqlConnection } from '../services/customSql.js';
+import { verifyCustomSqlSource } from '../services/customSql.js';
 
 const router = Router();
 
@@ -437,7 +437,7 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
             }
           });
           await writeDataSourceSchema(tx, id, candidateModels, {
-            verifySql: sql => verifyCustomSqlConnection(candidate, sql),
+            verifySql: sql => verifyCustomSqlSource(id, sql, proposed),
             verifyFields: async (table, fields) => {
               const projection = fields.length ? fields.map(field => escapeId(field, true)).join(', ') : '*';
               await candidate.query({ sql: `SELECT ${projection} FROM ${escapeId(table, true)} LIMIT 0`, timeout: 10000 });

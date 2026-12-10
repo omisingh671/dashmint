@@ -1,7 +1,7 @@
 import prisma from '../lib/prisma.js';
 import { dbPoolManager } from './query.js';
-import { executeCustomSqlReport, prepareCustomSqlReport } from './customSql.js';
-import type { CsvQuery } from './csv.js';
+import { executeCustomSqlReport, prepareCustomSqlReport, readCustomSqlKpi, SqlKpiReviewRequired } from './customSql.js';
+import type { CsvQuery, CsvRows } from './csv.js';
 import type { SameLineFilterGroup } from '../lib/widgetConfig.js';
 import { validateReportGrain } from './reportGrain.js';
 import { CurrencyScopeError, currencyCode, exactCurrencyCondition, invalidCurrencyCheck, isCurrencyField, requireValidGroupedCurrencies, resolveMoneyScope } from './currencyScope.js';
@@ -285,14 +285,14 @@ export function previewWidgetSql(
 }
 
 function runWidgetQuery(dashboardId: string, config: WidgetQueryConfig, runtime: WidgetRuntimeParams, mode: 'rows'): Promise<WidgetQueryResult>;
-function runWidgetQuery(dashboardId: string, config: WidgetQueryConfig, runtime: WidgetRuntimeParams, mode: 'csv'): Promise<CsvQuery>;
+function runWidgetQuery(dashboardId: string, config: WidgetQueryConfig, runtime: WidgetRuntimeParams, mode: 'csv'): Promise<CsvQuery | CsvRows>;
 function runWidgetQuery(dashboardId: string, config: WidgetQueryConfig, runtime: WidgetRuntimeParams, mode: 'sql'): Promise<WidgetSqlPreview>;
 async function runWidgetQuery(
   dashboardId: string,
   config: WidgetQueryConfig,
   runtime: WidgetRuntimeParams,
   mode: 'rows' | 'csv' | 'sql'
-): Promise<WidgetQueryResult | CsvQuery | WidgetSqlPreview> {
+): Promise<WidgetQueryResult | CsvQuery | CsvRows | WidgetSqlPreview> {
   const csv = mode === 'csv';
   const dashboard = await prisma.dashboard.findUnique({
     where: { id: dashboardId },
@@ -321,6 +321,33 @@ async function runWidgetQuery(
     const isTableMode = (config.dimensions?.length || 0) === 0 && (config.metrics?.length || 0) === 0;
     const isChartMode = (config.dimensions?.length || 0) >= 1 && (config.metrics?.length || 0) >= 1;
     const valueLabel = (label: string) => code ? `${label} (${code})` : label;
+    if (runtime.widgetType === 'kpi' || (!isTableMode && !isChartMode)) {
+      const valueField = config.valueField;
+      if (!valueField?.trim()) {
+        throw new SqlKpiReviewRequired('Choose an explicit value alias for this SQL KPI.');
+      }
+      const metric = config.metrics?.[0];
+      const key = metric?.key || 'metric_val';
+      const displayName = valueLabel(metric?.label || valueField);
+      const rows = await readCustomSqlKpi(dataSourceId, config.customSql, valueField);
+      const data = rows.map(row => ({ [key]: widgetMetricValue(row[valueField] ?? null) }));
+      if (csv) return { rows: data, columns: [{ name: key, displayName }] };
+      return {
+        data,
+        totalCount: data.length,
+        columns: [{
+          key,
+          name: valueField,
+          displayName,
+          type: 'decimal',
+          role: 'metric',
+          function: metric?.function || 'NONE',
+          format: code ? 'currency' : metric?.format || 'default',
+          currencyCode: code
+        }]
+      };
+    }
+
     const sqlParams = {
       page: runtime.page || 1,
       limit: Math.min(200, runtime.limit ?? config.limit ?? (isTableMode ? 20 : 50)),
@@ -355,7 +382,7 @@ async function runWidgetQuery(
       return { data: sqlRes.data, columns: cols, totalCount: sqlRes.totalCount };
     }
 
-    if (isChartMode) {
+    {
       const dimCfg = config.dimensions![0];
       const metCfg = config.metrics![0];
       const lblName =
@@ -411,46 +438,6 @@ async function runWidgetQuery(
       };
     }
 
-    // Single-Value KPI Mode
-    const metCfg = config.metrics?.[0] || {
-      key: 'metric_val',
-      table: 'custom_sql',
-      field: 'value',
-      label: 'Value',
-      function: 'NONE' as AggFunction
-    };
-    const valCol =
-      config.valueField && sqlRes.columns.some(c => c.name === config.valueField)
-        ? config.valueField
-        : sqlRes.columns.find(c => c.type === 'decimal')?.name || sqlRes.columns[0]?.name;
-    const mapRow = (row: Record<string, unknown>) => ({
-      [metCfg.key]: valCol ? widgetMetricValue(row[valCol] ?? null) : null
-    });
-    if (prepared) {
-      return {
-        ...prepared,
-        sql: `${prepared.sql} LIMIT 1`,
-        columns: [{ name: metCfg.key, displayName: valueLabel(metCfg.label || valCol || 'KPI Value') }],
-        mapRow
-      };
-    }
-
-    return {
-      data: [mapRow(sqlRes.data[0] ?? {})],
-      totalCount: 1,
-      columns: [
-        {
-          key: metCfg.key,
-          name: valCol || metCfg.field,
-          displayName: valueLabel(metCfg.label || valCol || 'KPI Value'),
-          type: 'decimal',
-          role: 'metric',
-          function: metCfg.function || 'NONE',
-          format: code ? 'currency' : metCfg.format || 'default',
-          currencyCode: code
-        }
-      ]
-    };
   }
 
   const [knownFields, relations] = await Promise.all([

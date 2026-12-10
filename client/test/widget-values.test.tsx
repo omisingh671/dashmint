@@ -14,15 +14,16 @@ const widget: DashboardWidgetModel = {
   layoutJson: '{}'
 };
 
-test('a missing KPI is unavailable and an actual zero is displayed', () => {
-  function render(value: number | null) {
+test('an empty KPI, a NULL value, and zero display distinct states', () => {
+  function render(value: number | null | undefined) {
     const result: WidgetQueryResult = {
-      data: [{ amount: value }],
+      data: value === undefined ? [] : [{ amount: value }],
       columns: [{ key: 'amount', name: 'orders.amount', displayName: 'Sales', type: 'decimal', function: 'SUM', role: 'metric' }],
-      totalCount: 1
+      totalCount: value === undefined ? 0 : 1
     };
     return renderToStaticMarkup(<KpiCardWidget widget={widget} result={result} isLoading={false} />);
   }
+  assert.match(render(undefined), /No data/);
   assert.match(render(null), /Unavailable/);
   assert.doesNotMatch(render(null), /\$0/);
   assert.match(render(0), /\$0/);

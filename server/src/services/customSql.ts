@@ -1,15 +1,42 @@
 import prisma from '../lib/prisma.js';
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
-import { dbPoolManager } from './query.js';
 import type { Connection } from 'mysql2/promise';
+import { acquireRestrictedSqlConnection, RestrictedSqlError, withRestrictedSql, type SqlSourceLocation } from './restrictedSql.js';
 
-export async function verifyCustomSqlSource(dataSourceId: string, rawSql: string) {
-  await verifyCustomSqlConnection(await dbPoolManager.getPool(dataSourceId), rawSql);
+export async function verifyCustomSqlSource(dataSourceId: string, rawSql: string, proposed?: SqlSourceLocation) {
+  const safeSql = assertSafeReadOnlySelectSql(rawSql);
+  await withRestrictedSql(dataSourceId, connection => connection.query({
+    sql: `SELECT * FROM (${safeSql}) AS __dm_probe LIMIT 0`, timeout: 10000
+  }), proposed);
 }
 
-export async function verifyCustomSqlConnection(connection: Pick<Connection, 'query'>, rawSql: string) {
+async function dashboardSource(dashboardId: string) {
+  const dashboard = await prisma.dashboard.findUnique({ where: { id: dashboardId }, select: { dataSourceId: true } });
+  if (!dashboard?.dataSourceId) throw new RestrictedSqlError('No approved SQL source is connected to this dashboard.');
+  return dashboard.dataSourceId;
+}
+
+export async function verifyDashboardSql(dashboardId: string, rawSql: string) {
+  await verifyCustomSqlSource(await dashboardSource(dashboardId), rawSql);
+}
+
+export class SqlKpiReviewRequired extends Error {}
+
+export async function readCustomSqlKpi(dataSourceId: string, rawSql: string, valueField: string) {
   const safeSql = assertSafeReadOnlySelectSql(rawSql);
-  await connection.query({ sql: `SELECT * FROM (${safeSql}) AS __dm_probe LIMIT 0`, timeout: 10000 });
+  // Count up to two rows before applying any widget paging or search.
+  const [result, fields] = await withRestrictedSql(dataSourceId, connection => connection.query({
+    sql: `SELECT * FROM (${safeSql}) AS __dm_scalar LIMIT 2`,
+    timeout: 10000
+  }));
+  if (!fields.some(field => field.name === valueField)) {
+    throw new SqlKpiReviewRequired('The SQL KPI query does not return its selected value alias. Choose an alias from the SQL result.');
+  }
+  const rows = result as Record<string, unknown>[];
+  if (rows.length > 1) {
+    throw new SqlKpiReviewRequired('This SQL KPI returns more than one row. Change the query to return a single value or use a chart or table.');
+  }
+  return rows;
 }
 
 export interface CustomSqlColumn {
@@ -56,22 +83,17 @@ export async function prepareCustomSqlReport(
   rawSql: string,
   params: CustomSqlQueryParams = {}
 ) {
+  const dataSourceId = await dashboardSource(dashboardId);
+  const query = await withRestrictedSql(dataSourceId, connection => buildCustomSqlQuery(connection, rawSql, params));
+  return { ...query, dataSourceId, acquireConnection: () => acquireRestrictedSqlConnection(dataSourceId) };
+}
+
+async function buildCustomSqlQuery(connection: Pick<Connection, 'query'>, rawSql: string, params: CustomSqlQueryParams) {
   const safeSql = assertSafeReadOnlySelectSql(rawSql);
-
-  const dashboard = await prisma.dashboard.findUnique({
-    where: { id: dashboardId },
-    select: { dataSourceId: true }
-  });
-
-  if (!dashboard?.dataSourceId) {
-    throw new Error('No connected database found for this dashboard.');
-  }
-
-  const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
   const search = (params.search || '').trim();
 
   // Probe 1 row first (or run directly) to discover exact result columns reliably
-  const [probeRows, probeFields] = await pool.query({
+  const [probeRows, probeFields] = await connection.query({
     sql: `SELECT * FROM (${safeSql}) AS __dm_probe LIMIT 1`,
     timeout: 10000
   });
@@ -116,7 +138,6 @@ export async function prepareCustomSqlReport(
   }
 
   return {
-    dataSourceId: dashboard.dataSourceId,
     columns,
     sql: `SELECT * FROM (${safeSql}) AS __dm_sub ${whereSql} ${orderSql}`,
     countSql: `SELECT COUNT(*) AS total FROM (${safeSql}) AS __dm_sub ${whereSql}`,
@@ -130,8 +151,11 @@ export async function executeCustomSqlReport(
   rawSql: string,
   params: CustomSqlQueryParams = {}
 ) {
-  const query = await prepareCustomSqlReport(dashboardId, rawSql, params);
-  const pool = await dbPoolManager.getPool(query.dataSourceId);
+  return withRestrictedSql(await dashboardSource(dashboardId), connection => readCustomSqlRows(connection, rawSql, params));
+}
+
+async function readCustomSqlRows(connection: Pick<Connection, 'query'>, rawSql: string, params: CustomSqlQueryParams) {
+  const query = await buildCustomSqlQuery(connection, rawSql, params);
   const page = Math.max(1, Number(params.page || 1));
   const limit = Math.min(50000, Math.max(1, Number(params.limit || 25)));
   const offset = (page - 1) * limit;
@@ -139,7 +163,7 @@ export async function executeCustomSqlReport(
 
   let totalCount = 0;
   if (includeTotal) {
-    const [cntRows] = await pool.query({
+    const [cntRows] = await connection.query({
       sql: query.countSql,
       values: query.values,
       timeout: query.timeout
@@ -147,7 +171,7 @@ export async function executeCustomSqlReport(
     totalCount = Number((cntRows as Array<{ total?: number }>)[0]?.total || 0);
   }
 
-  const [rows] = await pool.query({
+  const [rows] = await connection.query({
     sql: `${query.sql} LIMIT ? OFFSET ?`,
     values: [...query.values, limit, offset],
     timeout: query.timeout

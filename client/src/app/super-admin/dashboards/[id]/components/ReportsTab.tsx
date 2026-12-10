@@ -850,19 +850,6 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
             <div className="bg-card-bg border border-card-border rounded-2xl p-2 inline-flex flex-wrap items-center gap-1.5 shadow-xs">
               <button
                 type="button"
-                onClick={() => switchBuilderMode('sql')}
-                aria-pressed={builderMode === 'sql'}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
-                  builderMode === 'sql'
-                    ? 'bg-accent text-on-accent shadow-xs'
-                    : 'text-text-muted hover:text-text-main hover:bg-surface-subtle'
-                }`}
-              >
-                <Database className="h-3.5 w-3.5" />
-                SQL query
-              </button>
-              <button
-                type="button"
                 onClick={() => switchBuilderMode('visual')}
                 aria-pressed={builderMode === 'visual'}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
@@ -873,6 +860,19 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
               >
                 <Sliders className="h-3.5 w-3.5" />
                 Visual builder
+              </button>
+              <button
+                type="button"
+                onClick={() => switchBuilderMode('sql')}
+                aria-pressed={builderMode === 'sql'}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
+                  builderMode === 'sql'
+                    ? 'bg-accent text-on-accent shadow-xs'
+                    : 'text-text-muted hover:text-text-main hover:bg-surface-subtle'
+                }`}
+              >
+                <Database className="h-3.5 w-3.5" />
+                SQL query
               </button>
             </div>
           )}

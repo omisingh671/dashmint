@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Pin, Sparkles, X } from 'lucide-react';
 import api from '@/lib/api';
@@ -77,15 +77,19 @@ export default function PinToDashboardModal({
   const [alsoSaveReport, setAlsoSaveReport] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const valueColumnId = useId();
+  const requiresValueAlias = widgetType === 'kpi' && (source?.kind === 'sql' || !!source?.report.customSql);
   const effectivePageId = selectedPageId || pages?.[0]?.id || '';
-  const effectiveValueCol =
-    valueColumn || derivedColumns.find(c => c.isNumeric)?.key || derivedColumns[0]?.key || '';
+  const effectiveValueCol = requiresValueAlias
+    ? valueColumn
+    : valueColumn || derivedColumns.find(c => c.isNumeric)?.key || derivedColumns[0]?.key || '';
   const effectiveLabelCol =
     labelColumn || derivedColumns.find(c => !c.isNumeric)?.key || derivedColumns[0]?.key || '';
 
   const pinMutation = useMutation({
     mutationFn: async () => {
       if (!source) throw new Error('Nothing selected to pin');
+      if (requiresValueAlias && !effectiveValueCol.trim()) throw new Error('Choose a value alias for this SQL KPI.');
       if (format === 'currency' && (source.kind === 'sql' || source.report.customSql) && !currencyCode) {
         throw new Error('Enter the currency returned by the SQL query.');
       }
@@ -421,7 +425,7 @@ export default function PinToDashboardModal({
             </div>
           </div>
 
-          {widgetType !== 'table' && derivedColumns.length > 0 && (
+          {widgetType !== 'table' && (requiresValueAlias || derivedColumns.length > 0) && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {widgetType !== 'kpi' && (
                 <div>
@@ -443,20 +447,34 @@ export default function PinToDashboardModal({
               )}
 
               <div>
-                <label className="block font-bold text-text-muted uppercase tracking-wider text-[11px] mb-1.5">
-                  Metric / Value Column
+                <label htmlFor={valueColumnId} className="block font-bold text-text-muted uppercase tracking-wider text-[11px] mb-1.5">
+                  {requiresValueAlias ? 'Value alias' : 'Metric / Value Column'}
                 </label>
-                <select
-                  value={effectiveValueCol}
-                  onChange={(e) => setValueColumn(e.target.value)}
-                  className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-card-bg"
-                >
-                  {derivedColumns.map(c => (
-                    <option key={c.key} value={c.key}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
+                {derivedColumns.length ? (
+                  <select
+                    id={valueColumnId}
+                    required={requiresValueAlias}
+                    value={effectiveValueCol}
+                    onChange={(e) => setValueColumn(e.target.value)}
+                    className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-card-bg"
+                  >
+                    {requiresValueAlias && <option value="" disabled>Choose value alias</option>}
+                    {derivedColumns.map(c => (
+                      <option key={c.key} value={c.key}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id={valueColumnId}
+                    required
+                    value={valueColumn}
+                    onChange={e => setValueColumn(e.target.value)}
+                    placeholder="e.g. payment_count"
+                    className="w-full rounded-xl border border-card-border px-3 py-2 text-xs font-semibold text-text-main bg-card-bg"
+                  />
+                )}
               </div>
             </div>
           )}
