@@ -48,6 +48,11 @@ export interface WidgetFilter {
   sourceWidgetId?: string;
 }
 
+export interface SameLineFilterGroup {
+  relation: { fromTable: string; fromColumn: string; toTable: string; toColumn: string };
+  fields: string[];
+}
+
 export interface WidgetQueryConfig {
   baseTable: string;
   currencyCode?: string;
@@ -58,6 +63,7 @@ export interface WidgetQueryConfig {
   dimensions?: WidgetDimension[];
   metrics?: WidgetMetric[];
   filters?: WidgetFilter[];
+  sameLineFilterGroups?: SameLineFilterGroup[];
   sortBy?: string;
   sortOrder?: 'ASC' | 'DESC';
   limit?: number;

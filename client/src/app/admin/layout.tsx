@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Layers, Search, Table } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Layers, PanelsTopLeft, Search, Table } from 'lucide-react';
 import WorkspaceShell, { SidebarGroupButton, SidebarLink, type SidebarNavigation, type WorkspaceUser } from '@/components/WorkspaceShell';
 import api from '@/lib/api';
 import { formatDisplayName } from '@/lib/utils';
@@ -35,7 +35,7 @@ function DashboardNavigation({ dashboard, reports, onNavigate, tableState, onTab
   onTableStateChange: (state: TableSidebarState) => void;
 }) {
   const pathname = usePathname();
-  const { open, filter } = tableState?.dashboardId === dashboard.id ? tableState : { open: true, filter: '' };
+  const { open, filter } = tableState?.dashboardId === dashboard.id ? tableState : { open: false, filter: '' };
   const root = `/admin/dashboard/${dashboard.id}`;
   const visibleModels = dashboard.models?.filter(model => model.isVisible) ?? [];
   const term = filter.trim().toLowerCase();
@@ -57,7 +57,7 @@ function DashboardNavigation({ dashboard, reports, onNavigate, tableState, onTab
       </div>
       <div className="space-y-1">
         <button type="button" aria-expanded={open} onClick={() => onTableStateChange({ dashboardId: dashboard.id, open: !open, filter })} className="flex min-h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-[11px] font-semibold uppercase tracking-wider text-rail-muted hover:text-rail-ink">
-          Database tables ({visibleModels.length})
+          Database Tables ({visibleModels.length})
           {open ? <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" /> : <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />}
         </button>
         {open && (
@@ -109,12 +109,12 @@ function AdminWorkspace({ user, children, onLogout }: { user: WorkspaceUser; chi
       navigation={({ collapsed, onNavigate, expand }: SidebarNavigation) => (
         <>
           <div className="space-y-1">
-            <SidebarLink href="/admin" label="Dashboards and reports" icon={LayoutDashboard} active={pathname === '/admin'} collapsed={collapsed} onNavigate={onNavigate} />
             {user.globalRole === 'SUPER_ADMIN' && <SidebarLink href="/super-admin" label="Main Control Hub" icon={LayoutDashboard} collapsed={collapsed} onNavigate={onNavigate} />}
+            <SidebarLink href="/admin" label="Dashboards and Reports" icon={PanelsTopLeft} active={pathname === '/admin'} collapsed={collapsed} onNavigate={onNavigate} />
           </div>
           {dashboardId && dashboard.data && !dashboard.isError && (collapsed ? (
             <div className="border-t border-sidebar-border pt-3">
-              <SidebarGroupButton label="Dashboard reports and tables" icon={BarChart3} onClick={() => expand('dashboard')} />
+              <SidebarGroupButton label="Dashboard Reports and Tables" icon={BarChart3} onClick={() => expand('dashboard')} />
             </div>
           ) : (
             <DashboardNavigation dashboard={dashboard.data} reports={reports.data} onNavigate={onNavigate} tableState={tableState} onTableStateChange={setTableState} />

@@ -19,6 +19,18 @@ export const widgetFilterSchema = z.object({
   sourceWidgetId: z.string().optional()
 });
 
+const sameLineFilterGroupSchema = z.object({
+  relation: z.object({
+    fromTable: z.string().min(1),
+    fromColumn: z.string().min(1),
+    toTable: z.string().min(1),
+    toColumn: z.string().min(1)
+  }).strict(),
+  fields: z.array(z.string().min(1)).min(2, 'Choose at least two fields that must match the same child row.')
+}).strict();
+
+export type SameLineFilterGroup = z.infer<typeof sameLineFilterGroupSchema>;
+
 export const widgetQueryConfigSchema = z.object({
   baseTable: z.string().min(1),
   currencyCode: z.string().regex(/^[A-Z]{3}$/).optional(),
@@ -60,6 +72,7 @@ export const widgetQueryConfigSchema = z.object({
     )
     .optional(),
   filters: z.array(widgetFilterSchema).optional(),
+  sameLineFilterGroups: z.array(sameLineFilterGroupSchema).optional(),
   sortBy: z.string().optional(),
   sortOrder: z.enum(['ASC', 'DESC']).optional(),
   limit: z.number().int().min(1).max(50000).optional(),

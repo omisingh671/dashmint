@@ -1,5 +1,7 @@
 import type { Pool as RawPool } from 'mysql2';
+import { escapeId } from 'mysql2';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
+import { z } from 'zod';
 import prisma from '../lib/prisma.js';
 import { decrypt } from '../lib/crypto.js';
 import { createReadOnlyCustomerPool } from '../lib/customerMysql.js';
@@ -86,6 +88,7 @@ interface PreparedRecords {
   countSql?: string;
   values: unknown[];
   columns: RecordColumn[];
+  joinWarnings?: string[];
 }
 
 async function getPagedRecords(query: PreparedRecords | null, params: QueryParams) {
@@ -220,19 +223,28 @@ interface ReportColumn {
   function?: 'SUM' | 'COUNT' | 'AVG' | 'MIN' | 'MAX' | 'NONE';
 }
 
-interface ReportJoin {
-  type: 'LEFT' | 'INNER';
-  relatedTable: string;
-  fromColumn: string;
-  toColumn: string;
-}
+const reportJoinsSchema = z.array(z.object({
+  type: z.unknown(),
+  fromTable: z.string().min(1).optional(),
+  relatedTable: z.string().min(1),
+  fromColumn: z.string().min(1),
+  toColumn: z.string().min(1)
+}));
 
-interface ReportFilter {
-  table: string;
-  field: string;
-  operator: 'equals' | 'contains' | 'greaterThan' | 'lessThan';
-  value: string;
-}
+const reportFilterOperators = z.enum(['equals', 'contains', 'greaterThan', 'lessThan']);
+const reportFiltersSchema = z.array(z.object({
+  table: z.string().min(1),
+  field: z.string().min(1),
+  operator: reportFilterOperators,
+  value: z.union([z.string(), z.number().finite(), z.boolean()])
+}));
+
+const reportFilterSql = {
+  equals: '=',
+  contains: 'LIKE',
+  greaterThan: '>',
+  lessThan: '<'
+} satisfies Record<z.infer<typeof reportFilterOperators>, string>;
 
 /**
  * Executes a dynamically compiled multi-table JOIN SQL statement based on Report metadata.
@@ -249,6 +261,51 @@ interface StructuredReport {
 }
 
 export class ReportSourceUnavailable extends Error {}
+export class ReportJoinReviewRequired extends ReportSourceUnavailable {}
+export class ReportFilterReviewRequired extends ReportSourceUnavailable {}
+
+function readReportJoins(joinsJson: string) {
+  let input: unknown;
+  try {
+    input = JSON.parse(joinsJson || '[]');
+  } catch {
+    throw new ReportJoinReviewRequired('The saved joins are not valid JSON. Review the report joins.');
+  }
+  const parsed = reportJoinsSchema.safeParse(input);
+  if (!parsed.success) {
+    const [index] = parsed.error.issues[0].path;
+    throw new ReportJoinReviewRequired(
+      typeof index === 'number'
+        ? `Join ${index + 1} needs a valid source column, target table and target column.`
+        : 'The saved joins must be a list. Review the report joins.'
+    );
+  }
+  return parsed.data;
+}
+
+function readReportFilters(filtersJson: string) {
+  let input: unknown;
+  try {
+    input = JSON.parse(filtersJson || '[]');
+  } catch {
+    throw new ReportFilterReviewRequired('The saved filters contain invalid JSON. Review the report filters.');
+  }
+  const parsed = reportFiltersSchema.safeParse(input);
+  if (parsed.success) return parsed.data;
+
+  const [index, field] = parsed.error.issues[0].path;
+  if (typeof index !== 'number') {
+    throw new ReportFilterReviewRequired('The saved filters must be a list. Review the report filters.');
+  }
+  const label = `Filter ${index + 1}`;
+  if (field === 'operator') {
+    throw new ReportFilterReviewRequired(`${label} uses an unsupported operator. Choose equals, contains, greaterThan or lessThan.`);
+  }
+  if (field === 'value') {
+    throw new ReportFilterReviewRequired(`${label} needs a text, numeric or boolean value.`);
+  }
+  throw new ReportFilterReviewRequired(`${label} needs a valid table and column.`);
+}
 
 export async function prepareReportRecords(report: StructuredReport, params: QueryParams): Promise<PreparedRecords | null> {
   const search = params.search || '';
@@ -286,18 +343,56 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
 
   // Parse configurations
   const selectedColumns: ReportColumn[] = JSON.parse(report.columnsJson || '[]');
-  const joins: ReportJoin[] = JSON.parse(report.joinsJson || '[]');
-  const filters: ReportFilter[] = JSON.parse(report.filtersJson || '[]');
+  const joins = readReportJoins(report.joinsJson);
+  const filters = readReportFilters(report.filtersJson);
 
   if (selectedColumns.length === 0) {
     return null;
   }
 
+  // Resolve each join once for SQL, grain validation, row counts and CSV.
+  const { baseTable } = report;
+  if (!validTables.has(baseTable)) {
+    throw new ReportSourceUnavailable(`Invalid base table: ${baseTable}`);
+  }
+  const joinedTables = new Set([baseTable]);
+  const joinWarnings: string[] = [];
+  let sqlFrom = `FROM ${escapeId(baseTable, true)}`;
+  const resolvedJoins = joins.map((join, index) => {
+    const { relatedTable, fromColumn, toColumn } = join;
+    const fromTable = join.fromTable ?? baseTable;
+    const label = `Join ${index + 1} to '${relatedTable}'`;
+    if (!joinedTables.has(fromTable)) {
+      throw new ReportJoinReviewRequired(`${label} must use the base table or an earlier join as its source.`);
+    }
+    if (!validTables.has(relatedTable) || joinedTables.has(relatedTable)) {
+      throw new ReportJoinReviewRequired(`${label} needs a visible target table that has not already been joined.`);
+    }
+    if (!validFieldKeys.has(`${fromTable}.${fromColumn}`) || !validFieldKeys.has(`${relatedTable}.${toColumn}`)) {
+      throw new ReportJoinReviewRequired(`${label} references an unavailable field. Select the source and target columns explicitly.`);
+    }
+    if (!join.fromTable) {
+      const alternatives = [...joinedTables].filter(table =>
+        table !== baseTable && validFieldKeys.has(`${table}.${fromColumn}`)
+      );
+      if (alternatives.length) {
+        joinWarnings.push(`${label} uses the legacy source '${baseTable}.${fromColumn}'. The column also exists on ${alternatives.join(', ')}. Ask a report author to confirm the source column.`);
+      }
+    }
+
+    const joinType = join.type === 'INNER' ? 'INNER JOIN' : 'LEFT JOIN';
+    sqlFrom += ` ${joinType} ${escapeId(relatedTable, true)} ON ${escapeId(fromTable, true)}.${escapeId(fromColumn, true)} = ${escapeId(relatedTable, true)}.${escapeId(toColumn, true)}`;
+    joinedTables.add(relatedTable);
+    return { fromTable, fromColumn, relatedTable, toColumn };
+  });
+  const queryFieldKeys = new Set(visibleFields.filter(field => joinedTables.has(field.schemaModel.name))
+    .map(field => `${field.schemaModel.name}.${field.name}`));
+
   // 2. Validate selected columns and construct SELECT clause
   const selectParts: string[] = [];
   for (const col of selectedColumns) {
     const key = `${col.table}.${col.field}`;
-    if (!validFieldKeys.has(key)) {
+    if (!queryFieldKeys.has(key)) {
       throw new ReportSourceUnavailable(`Unauthorized or invalid column selection: ${key}`);
     }
 
@@ -313,62 +408,22 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     }
   }
 
-  // 3. Build FROM and JOIN clauses
-  if (!validTables.has(report.baseTable)) {
-    throw new ReportSourceUnavailable(`Invalid base table: ${report.baseTable}`);
-  }
-
-  let sqlFrom = `FROM \`${report.baseTable}\``;
-  for (const join of joins) {
-    if (!validTables.has(join.relatedTable)) {
-      throw new ReportSourceUnavailable(`Invalid join table: ${join.relatedTable}`);
-    }
-    // Validate join fields exist in visible fields
-    const baseFieldKey = `${report.baseTable}.${join.fromColumn}`;
-    const joinFieldKey = `${join.relatedTable}.${join.toColumn}`;
-    if (!validFieldKeys.has(baseFieldKey) || !validFieldKeys.has(joinFieldKey)) {
-      throw new ReportSourceUnavailable(`Invalid join condition: ${baseFieldKey} = ${joinFieldKey}`);
-    }
-
-    const joinType = join.type === 'INNER' ? 'INNER JOIN' : 'LEFT JOIN';
-    sqlFrom += ` ${joinType} \`${join.relatedTable}\` ON \`${report.baseTable}\`.\`${join.fromColumn}\` = \`${join.relatedTable}\`.\`${join.toColumn}\``;
-  }
-
   const { dataSourceId } = dashboard;
-  await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), report.baseTable, selectedColumns, joins);
+  await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), baseTable, selectedColumns, resolvedJoins);
 
   // 4. Build WHERE conditions (Default filters + Search)
   const whereConditions: string[] = [];
   const queryParams: unknown[] = [];
 
   // Add default report filters
-  for (const filter of filters) {
-    const key = `${filter.table}.${filter.field}`;
-    if (!validFieldKeys.has(key)) {
-      throw new ReportSourceUnavailable(`Invalid filter column: ${key}`);
+  for (const [index, filter] of filters.entries()) {
+    const { table, field, operator, value } = filter;
+    const key = `${table}.${field}`;
+    if (!queryFieldKeys.has(key)) {
+      throw new ReportFilterReviewRequired(`Filter ${index + 1} references an unavailable column. Choose a column from the report's joined tables.`);
     }
-
-    const colExpr = `\`${filter.table}\`.\`${filter.field}\``;
-    switch (filter.operator) {
-      case 'equals':
-        whereConditions.push(`${colExpr} = ?`);
-        queryParams.push(filter.value);
-        break;
-      case 'contains':
-        whereConditions.push(`${colExpr} LIKE ?`);
-        queryParams.push(`%${filter.value}%`);
-        break;
-      case 'greaterThan':
-        whereConditions.push(`${colExpr} > ?`);
-        queryParams.push(filter.value);
-        break;
-      case 'lessThan':
-        whereConditions.push(`${colExpr} < ?`);
-        queryParams.push(filter.value);
-        break;
-      default:
-        break;
-    }
+    whereConditions.push(`${escapeId(table, true)}.${escapeId(field, true)} ${reportFilterSql[operator]} ?`);
+    queryParams.push(operator === 'contains' ? `%${value}%` : value);
   }
 
   // Add search filters
@@ -450,7 +505,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   const activeSortOrder = sortBy ? sortOrder : (report.defaultSortOrder === 'DESC' ? 'DESC' : 'ASC');
 
   if (activeSortBy) {
-    if (!validFieldKeys.has(activeSortBy)) {
+    if (!queryFieldKeys.has(activeSortBy)) {
       if (!sortBy) throw new ReportSourceUnavailable(`The saved sort column is unavailable: ${activeSortBy}`);
       throw new Error(`Invalid sort column: ${activeSortBy}`);
     }
@@ -501,12 +556,15 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     sql: recordsSql,
     countSql,
     values: queryParams,
-    columns: uiColumns
+    columns: uiColumns,
+    ...(joinWarnings.length ? { joinWarnings } : {})
   };
 }
 
 export async function getReportRecords(report: StructuredReport, params: QueryParams) {
-  return getPagedRecords(await prepareReportRecords(report, params), params);
+  const query = await prepareReportRecords(report, params);
+  const result = await getPagedRecords(query, params);
+  return { ...result, ...(query?.joinWarnings ? { joinWarnings: query.joinWarnings } : {}) };
 }
 
 function formatDisplayName(name: string): string {

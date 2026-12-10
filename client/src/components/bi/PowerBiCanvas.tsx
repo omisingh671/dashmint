@@ -897,7 +897,7 @@ export default function PowerBiCanvas({
           relations={relations}
           currencySymbol={currencySymbol}
           editingWidget={editingWidget}
-          sqlFilterContext={batchPayload.runtime}
+          filterContext={batchPayload.runtime}
           defaultOrder={widgets.length}
           onSaved={invalidateCanvas}
         />
