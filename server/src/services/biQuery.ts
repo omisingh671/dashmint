@@ -42,6 +42,7 @@ export interface WidgetDimension {
   field: string;
   label?: string;
   timeGrain?: TimeGrain;
+  fiscalStartMonth?: number;
 }
 
 export interface WidgetMetric {
@@ -144,8 +145,16 @@ function assertSafeAlias(alias: string): string {
   return alias;
 }
 
-function buildTimeGrainExpression(table: string, field: string, grain: TimeGrain): string {
+export function buildTimeGrainExpression(
+  table: string,
+  field: string,
+  grain: TimeGrain,
+  fiscalStartMonth = 1
+): string {
   const col = `\`${table}\`.\`${field}\``;
+  const startMonth = Number.isInteger(fiscalStartMonth) && fiscalStartMonth >= 2 && fiscalStartMonth <= 12
+    ? fiscalStartMonth
+    : 1;
   switch (grain) {
     case 'day':
       return `DATE_FORMAT(${col}, '%Y-%m-%d')`;
@@ -154,8 +163,16 @@ function buildTimeGrainExpression(table: string, field: string, grain: TimeGrain
     case 'month':
       return `DATE_FORMAT(${col}, '%Y-%m')`;
     case 'quarter':
+      if (startMonth > 1) {
+        const fyYear = `CASE WHEN MONTH(${col}) >= ${startMonth} THEN YEAR(${col}) ELSE YEAR(${col}) - 1 END`;
+        const fq = `FLOOR(((MONTH(${col}) - ${startMonth} + 12) % 12) / 3) + 1`;
+        return `CONCAT('FY', ${fyYear}, '-Q', ${fq})`;
+      }
       return `CONCAT(YEAR(${col}), '-Q', QUARTER(${col}))`;
     case 'year':
+      if (startMonth > 1) {
+        return `CONCAT('FY', CASE WHEN MONTH(${col}) >= ${startMonth} THEN YEAR(${col}) ELSE YEAR(${col}) - 1 END)`;
+      }
       return `CAST(YEAR(${col}) AS CHAR)`;
     default:
       return col;
@@ -699,7 +716,7 @@ async function runWidgetQuery(
 
     const grain: TimeGrain = dim.timeGrain || 'none';
     const expr = dim === dailyDimension ? `${escapeId(dim.table, true)}.${escapeId(dim.field, true)}` :
-      buildTimeGrainExpression(dim.table, dim.field, grain);
+      buildTimeGrainExpression(dim.table, dim.field, grain, dim.fiscalStartMonth);
     selectParts.push(`${expr} AS \`${safeKey}\``);
     aliasToExpr.set(safeKey, expr);
 

@@ -745,6 +745,11 @@ export default function PowerBiCanvas({
                   }`}
                 >
                   {p.name}
+                  {p.isPublished === false && (
+                    <span className="ml-1.5 rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-warning-ink">
+                      Draft
+                    </span>
+                  )}
                 </button>
                 {editMode && isSuperAdmin && pages.length > 1 && active && (
                   <button

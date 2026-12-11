@@ -197,11 +197,13 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
 
   const baseHref = `/super-admin/dashboards/${dashboardId}`;
   const dataModelHref = `${baseHref}/data-model`;
+  const recsHref = `${baseHref}/recommendations`;
   const reportsHref = `${baseHref}/reports`;
 
   const isDataModelActive = pathname.startsWith(dataModelHref);
+  const isRecsActive = pathname.startsWith(recsHref);
   const isReportsActive = pathname.startsWith(reportsHref);
-  const isConnectionActive = !isDataModelActive && !isReportsActive;
+  const isConnectionActive = !isDataModelActive && !isRecsActive && !isReportsActive;
 
   const sections = [
     { id: 'connection', label: 'Connection', href: baseHref, active: isConnectionActive },
@@ -211,6 +213,7 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
       href: dataModelHref,
       active: isDataModelActive
     },
+    { id: 'recommendations', label: 'AI Studio & Publish', href: recsHref, active: isRecsActive },
     { id: 'reports', label: 'Report Builder', href: reportsHref, active: isReportsActive }
   ];
 

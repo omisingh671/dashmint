@@ -811,14 +811,15 @@ interface DashboardSnapshotPage {
 
 type PrismaTx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
-async function snapshotDashboardPages(
+export async function snapshotDashboardPages(
   tx: PrismaTx,
   dashboardId: string,
   userId: string,
-  reason: string
+  reason: string,
+  publishedOnly = false
 ): Promise<string | null> {
   const existingPages = await tx.dashboardPage.findMany({
-    where: { dashboardId },
+    where: publishedOnly ? { dashboardId, isPublished: true } : { dashboardId },
     include: { widgets: { orderBy: { createdAt: 'asc' } } },
     orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }]
   });

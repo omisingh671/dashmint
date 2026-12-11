@@ -73,7 +73,8 @@ export const widgetQueryConfigSchema = z.object({
         table: z.string().min(1),
         field: z.string().min(1),
         label: z.string().optional(),
-        timeGrain: z.enum(['none', 'day', 'week', 'month', 'quarter', 'year']).optional()
+        timeGrain: z.enum(['none', 'day', 'week', 'month', 'quarter', 'year']).optional(),
+        fiscalStartMonth: z.number().int().min(1).max(12).optional()
       })
     )
     .optional(),

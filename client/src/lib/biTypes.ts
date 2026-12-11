@@ -28,6 +28,7 @@ export interface WidgetDimension {
   field: string;
   label?: string;
   timeGrain?: TimeGrain;
+  fiscalStartMonth?: number;
 }
 
 export interface WidgetMetric {
@@ -136,6 +137,7 @@ export interface DashboardPageModel {
   dashboardId: string;
   name: string;
   sortOrder: number;
+  isPublished?: boolean;
   slicersJson: string;
   widgets: DashboardWidgetModel[];
 }

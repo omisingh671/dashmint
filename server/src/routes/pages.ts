@@ -64,8 +64,9 @@ router.get(
     const { dashboardId } = req.params;
 
     try {
+      const isSuperAdmin = req.user!.globalRole === GlobalRole.SUPER_ADMIN;
       const pages = await prisma.dashboardPage.findMany({
-        where: { dashboardId },
+        where: isSuperAdmin ? { dashboardId } : { dashboardId, isPublished: true },
         include: {
           widgets: {
             orderBy: { createdAt: 'asc' }
@@ -74,7 +75,7 @@ router.get(
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }]
       });
 
-      if (req.user!.globalRole === GlobalRole.SUPER_ADMIN) return res.json(pages);
+      if (isSuperAdmin) return res.json(pages);
       return res.json(pages.map(page => ({
         ...page,
         widgets: page.widgets.map(widget => {

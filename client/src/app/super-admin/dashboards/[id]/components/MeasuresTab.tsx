@@ -6,6 +6,7 @@ import api from '@/lib/api';
 import { getApiErrorMessage, type SchemaModelMeta } from '@/lib/types';
 import { loadMeasureRevisions, measureListKey, type MeasureDefinition, type MeasureRevision } from '@/lib/semanticMeasures';
 import { snapshotLabel } from '@/lib/biTypes';
+import SemanticModelPanel from './SemanticModelPanel';
 
 interface TableProfile {
   sampled: number;
@@ -147,6 +148,8 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
           </div>
         )}
       </section>
+
+      <SemanticModelPanel dashboardId={dashboardId} models={visibleModels} />
 
       <section className="space-y-3 rounded-2xl border border-card-border bg-card-bg p-5">
         <h2 className="font-bold text-text-main">Profile source data</h2>

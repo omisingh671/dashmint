@@ -9,6 +9,26 @@ import { readReportSqlInputs } from '../lib/sqlParameters.js';
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
 import { verifyCustomSqlSource } from '../services/customSql.js';
 import { profileDataSourceQuality, profileSingleTable } from '../services/schemaProfiler.js';
+import {
+  approveAndPublishMeasureDraft,
+  discoverSemanticCatalog,
+  getSemanticCatalog,
+  previewMeasureDraft,
+  reviewMeasureDraft,
+  saveManualMeasureDraft,
+  saveSemanticDimension,
+  transitionSemanticDimensionStatus,
+  updateSourceFiscalStartMonth
+} from '../services/semanticUnderstander.js';
+import {
+  discardDraftDashboard,
+  generateDraftFromRecommendations,
+  generateRecommendations,
+  listRecommendationsAndWorkflow,
+  publishDraftDashboard,
+  updateRecommendationItem,
+  validateAcceptedRecommendations
+} from '../services/recommendationEngine.js';
 
 const router = Router();
 router.use(authenticateToken, requireGlobalRole([GlobalRole.SUPER_ADMIN]));
@@ -143,6 +163,241 @@ router.get('/:dashboardId/quality-summary', async (req: AuthenticatedRequest, re
     const message = error instanceof Error ? error.message : 'The database quality summary could not be computed.';
     const status = /connect a data source/i.test(message) ? 404 : 422;
     return res.status(status).json({ error: message });
+  }
+});
+
+router.get('/:dashboardId/semantic', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const catalog = await getSemanticCatalog(req.params.dashboardId);
+    return res.set('Cache-Control', 'no-store').json(catalog);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Could not load the semantic catalog.';
+    return res.status(/connect a data source/i.test(message) ? 404 : 422).json({ error: message });
+  }
+});
+
+router.post('/:dashboardId/semantic/discover', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({ useAi: z.boolean().optional() }).strict().safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid discovery payload.' });
+  try {
+    const result = await discoverSemanticCatalog(req.params.dashboardId, { useAi: parsed.data.useAi });
+    return res.json(result);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Semantic discovery failed.';
+    return res.status(/connect a data source/i.test(message) ? 404 : 422).json({ error: message });
+  }
+});
+
+router.put('/:dashboardId/semantic/fiscal', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({ fiscalStartMonth: z.number().int().min(1).max(12) }).strict().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Fiscal start month must be between 1 and 12.' });
+  try {
+    const profile = await updateSourceFiscalStartMonth(req.params.dashboardId, parsed.data.fiscalStartMonth);
+    return res.json(profile);
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Could not update fiscal calendar.' });
+  }
+});
+
+router.post('/:dashboardId/semantic/measures/drafts', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({
+    name: z.string().trim().min(1).max(120),
+    definition: measureDefinitionSchema,
+    purpose: z.string().trim().min(1).max(400),
+    assumptions: z.string().trim().max(400).optional()
+  }).strict().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Provide a valid measure name, definition, and purpose.' });
+  try {
+    const draft = await saveManualMeasureDraft(req.params.dashboardId, parsed.data);
+    return res.status(201).json(draft);
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Could not save measure draft.' });
+  }
+});
+
+router.post('/:dashboardId/semantic/measures/drafts/:draftId/preview', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const preview = await previewMeasureDraft(req.params.dashboardId, req.params.draftId);
+    return res.json(preview);
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Could not preview draft measure.' });
+  }
+});
+
+router.put('/:dashboardId/semantic/measures/drafts/:draftId/review', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({
+    status: z.enum(['draft', 'reviewed', 'rejected']),
+    name: z.string().trim().min(1).max(120).optional(),
+    purpose: z.string().trim().min(1).max(400).optional(),
+    assumptions: z.string().trim().max(400).optional(),
+    definition: z.unknown().optional()
+  }).strict().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid measure review payload.' });
+  try {
+    const draft = await reviewMeasureDraft(req.params.dashboardId, req.params.draftId, req.user!.id, parsed.data);
+    return res.json(draft);
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Could not update measure review.' });
+  }
+});
+
+router.post('/:dashboardId/semantic/measures/drafts/:draftId/approve', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({
+    expected: z.string().trim().regex(/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/).max(80).nullable(),
+    evidence: z.string().trim().min(1).max(1000)
+  }).strict().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Supply expected value and reconciliation evidence to approve.' });
+  try {
+    const published = await approveAndPublishMeasureDraft(req.params.dashboardId, req.params.draftId, req.user!.id, parsed.data);
+    return res.status(201).json(published);
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+      return res.status(409).json({ error: 'Another revision was published. Reload and try again.' });
+    }
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Could not approve and publish measure.' });
+  }
+});
+
+router.post('/:dashboardId/semantic/dimensions', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({
+    name: z.string().trim().min(1).max(120),
+    description: z.string().trim().min(1).max(400),
+    role: z.enum(['categorical', 'time', 'hierarchy', 'geo', 'currency']),
+    table: z.string().trim().min(1).max(64),
+    field: z.string().trim().min(1).max(64),
+    hierarchy: z.array(z.object({
+      table: z.string().trim().min(1).max(64),
+      field: z.string().trim().min(1).max(64),
+      label: z.string().trim().min(1).max(80)
+    }).strict()).max(6).optional(),
+    fiscalStartMonth: z.number().int().min(1).max(12).optional(),
+    assumptions: z.string().trim().max(400).optional(),
+    status: z.enum(['draft', 'reviewed', 'approved', 'rejected']).optional()
+  }).strict().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Provide a valid dimension name, table, field, and description.' });
+  try {
+    const dim = await saveSemanticDimension(req.params.dashboardId, req.user!.id, parsed.data);
+    return res.status(201).json(dim);
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Could not save semantic dimension.' });
+  }
+});
+
+router.put('/:dashboardId/semantic/dimensions/:dimensionId/status', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({
+    status: z.enum(['draft', 'reviewed', 'approved', 'rejected']),
+    fiscalStartMonth: z.number().int().min(1).max(12).optional()
+  }).strict().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid dimension status payload.' });
+  try {
+    const dim = await transitionSemanticDimensionStatus(req.params.dashboardId, req.params.dimensionId, req.user!.id, parsed.data);
+    return res.json(dim);
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Could not update dimension status.' });
+  }
+});
+
+router.get('/:dashboardId/recommendations', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const data = await listRecommendationsAndWorkflow(req.params.dashboardId);
+    return res.set('Cache-Control', 'no-store').json(data);
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Could not load recommendations.' });
+  }
+});
+
+router.post('/:dashboardId/recommendations/generate', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({ useAi: z.boolean().optional() }).strict().safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid recommendation generation payload.' });
+  try {
+    const result = await generateRecommendations(req.params.dashboardId, { useAi: parsed.data.useAi });
+    return res.json(result);
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Could not generate recommendations.' });
+  }
+});
+
+router.post('/:dashboardId/recommendations/bulk-status', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({
+    status: z.enum(['pending', 'accepted', 'rejected']),
+    fromStatus: z.enum(['pending', 'accepted', 'rejected']).optional()
+  }).strict().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Supply target recommendation status.' });
+  try {
+    const updated = await prisma.dashboardRecommendation.updateMany({
+      where: {
+        dashboardId: req.params.dashboardId,
+        status: parsed.data.fromStatus ?? 'pending'
+      },
+      data: {
+        status: parsed.data.status,
+        reviewedById: req.user!.id,
+        reviewedAt: new Date()
+      }
+    });
+    return res.json({ updatedCount: updated.count });
+  } catch {
+    return res.status(422).json({ error: 'Could not update recommendation statuses.' });
+  }
+});
+
+router.put('/:dashboardId/recommendations/:recId', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({
+    status: z.enum(['pending', 'accepted', 'rejected']).optional(),
+    title: z.string().trim().min(1).max(120).optional(),
+    pageName: z.string().trim().min(1).max(80).optional(),
+    purpose: z.string().trim().min(1).max(400).optional(),
+    assumptions: z.string().trim().max(400).optional(),
+    specJson: z.unknown().optional()
+  }).strict().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid recommendation update payload.' });
+  try {
+    const updated = await updateRecommendationItem(req.params.dashboardId, req.params.recId, req.user!.id, parsed.data);
+    return res.json(updated);
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Could not update recommendation.' });
+  }
+});
+
+router.post('/:dashboardId/recommendations/validate', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({ recIds: z.array(z.string().uuid()).max(30).optional() }).strict().safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid validation request.' });
+  try {
+    const report = await validateAcceptedRecommendations(req.params.dashboardId, parsed.data.recIds);
+    return res.json(report);
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Validation failed.' });
+  }
+});
+
+router.post('/:dashboardId/recommendations/generate-draft', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const result = await generateDraftFromRecommendations(req.params.dashboardId, req.user!.id);
+    return res.status(201).json(result);
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Could not generate draft dashboard.' });
+  }
+});
+
+router.post('/:dashboardId/recommendations/publish', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({ replacePublished: z.boolean().optional() }).strict().safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid publish request.' });
+  try {
+    const result = await publishDraftDashboard(req.params.dashboardId, req.user!.id, {
+      replacePublished: parsed.data.replacePublished
+    });
+    return res.json(result);
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Could not publish draft dashboard.' });
+  }
+});
+
+router.delete('/:dashboardId/recommendations/draft', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const result = await discardDraftDashboard(req.params.dashboardId);
+    return res.json(result);
+  } catch {
+    return res.status(422).json({ error: 'Could not discard draft pages.' });
   }
 });
 

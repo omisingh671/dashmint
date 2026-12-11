@@ -27,8 +27,265 @@ export interface MeasureRevision {
   createdAt: string;
 }
 
+export type SemanticLifecycleStatus = 'draft' | 'reviewed' | 'approved' | 'rejected';
+
+export interface TableClassificationItem {
+  table: string;
+  role: 'fact' | 'dimension' | 'bridge' | 'lookup' | 'audit';
+  grainDescription: string;
+  candidateGrainKeys: string[];
+  dateField?: string;
+  dateRole?: string;
+  currencyField?: string;
+  qualityNotes?: string;
+}
+
+export interface SemanticProfileSummary {
+  domain: string;
+  confidence: number;
+  domainSummary: string;
+  assumptions: string[];
+  tableClassifications: TableClassificationItem[];
+  relationshipNotes: Array<{
+    fromTable: string;
+    fromColumn: string;
+    toTable: string;
+    toColumn: string;
+    cardinality: string;
+    note: string;
+  }>;
+}
+
+export interface SemanticProfile {
+  id: string;
+  dataSourceId: string;
+  domain: string;
+  confidence: number;
+  source: string;
+  fiscalStartMonth: number;
+  summaryJson: SemanticProfileSummary;
+  updatedAt: string;
+}
+
+export interface SemanticMeasureDraft {
+  id: string;
+  name: string;
+  status: SemanticLifecycleStatus;
+  source: string;
+  definition: MeasureDefinition;
+  purpose: string;
+  assumptions?: string | null;
+  confidence?: number | null;
+  observedValue?: string | null;
+  expectedValue?: string | null;
+  evidence?: string | null;
+  approvedRevisionId?: string | null;
+  updatedAt: string;
+}
+
+export interface HierarchyStep {
+  table: string;
+  field: string;
+  label: string;
+}
+
+export interface SemanticDimension {
+  id: string;
+  name: string;
+  description: string;
+  role: 'categorical' | 'time' | 'hierarchy' | 'geo' | 'currency';
+  table: string;
+  field: string;
+  hierarchyJson?: HierarchyStep[] | null;
+  fiscalStartMonth: number;
+  status: SemanticLifecycleStatus;
+  source: string;
+  assumptions?: string | null;
+  updatedAt: string;
+}
+
+export interface SemanticCatalogResponse {
+  dataSourceId: string;
+  aiExternalConsent: boolean;
+  currencySymbol: string;
+  profile: SemanticProfile | null;
+  measures: SemanticMeasureDraft[];
+  dimensions: SemanticDimension[];
+  discoveryMeta?: {
+    sourceUsed: string;
+    llmCached: boolean;
+    rejectedCount: number;
+    rejectionReasons: string[];
+    aiNote?: string;
+  };
+}
+
 export const measureListKey = (dashboardId: string) => ['measure-revisions', dashboardId];
+export const semanticCatalogKey = (dashboardId: string) => ['semantic-catalog', dashboardId];
 
 export function loadMeasureRevisions(dashboardId: string, signal?: AbortSignal) {
   return api.get<MeasureRevision[]>(`/analytics-model/${dashboardId}/measures`, { signal }).then(response => response.data);
+}
+
+export function loadSemanticCatalog(dashboardId: string, signal?: AbortSignal) {
+  return api.get<SemanticCatalogResponse>(`/analytics-model/${dashboardId}/semantic`, { signal }).then(res => res.data);
+}
+
+export function discoverSemanticModel(dashboardId: string, useAi = true) {
+  return api.post<SemanticCatalogResponse>(`/analytics-model/${dashboardId}/semantic/discover`, { useAi }).then(res => res.data);
+}
+
+export function updateFiscalCalendar(dashboardId: string, fiscalStartMonth: number) {
+  return api.put<SemanticProfile>(`/analytics-model/${dashboardId}/semantic/fiscal`, { fiscalStartMonth }).then(res => res.data);
+}
+
+export function previewMeasureDraftValue(dashboardId: string, draftId: string) {
+  return api.post<{ draft: SemanticMeasureDraft; observedValue: string | null }>(`/analytics-model/${dashboardId}/semantic/measures/drafts/${draftId}/preview`).then(res => res.data);
+}
+
+export function reviewMeasureDraftStatus(
+  dashboardId: string,
+  draftId: string,
+  payload: { status: 'draft' | 'reviewed' | 'rejected'; purpose?: string; assumptions?: string }
+) {
+  return api.put<SemanticMeasureDraft>(`/analytics-model/${dashboardId}/semantic/measures/drafts/${draftId}/review`, payload).then(res => res.data);
+}
+
+export function approveMeasureDraft(
+  dashboardId: string,
+  draftId: string,
+  payload: { expected: string | null; evidence: string }
+) {
+  return api.post<{ draft: SemanticMeasureDraft; revision: MeasureRevision }>(`/analytics-model/${dashboardId}/semantic/measures/drafts/${draftId}/approve`, payload).then(res => res.data);
+}
+
+export function createSemanticDimension(
+  dashboardId: string,
+  payload: {
+    name: string;
+    description: string;
+    role: 'categorical' | 'time' | 'hierarchy' | 'geo' | 'currency';
+    table: string;
+    field: string;
+    hierarchy?: HierarchyStep[];
+    fiscalStartMonth?: number;
+    assumptions?: string;
+    status?: SemanticLifecycleStatus;
+  }
+) {
+  return api.post<SemanticDimension>(`/analytics-model/${dashboardId}/semantic/dimensions`, payload).then(res => res.data);
+}
+
+export function updateSemanticDimensionStatus(
+  dashboardId: string,
+  dimensionId: string,
+  payload: { status: SemanticLifecycleStatus; fiscalStartMonth?: number }
+) {
+  return api.put<SemanticDimension>(`/analytics-model/${dashboardId}/semantic/dimensions/${dimensionId}/status`, payload).then(res => res.data);
+}
+
+export type RecommendationKind = 'kpi' | 'chart' | 'report' | 'filter';
+export type RecommendationStatus = 'pending' | 'accepted' | 'rejected' | 'applied';
+
+export interface DashboardRecommendationItem {
+  id: string;
+  dashboardId: string;
+  kind: RecommendationKind;
+  status: RecommendationStatus;
+  source: string;
+  pageName: string;
+  title: string;
+  purpose: string;
+  calculation: string;
+  assumptions?: string | null;
+  confidence: number;
+  specJson: Record<string, any>;
+  validationStatus: 'unverified' | 'passed' | 'failed';
+  validationNote?: string | null;
+  updatedAt: string;
+}
+
+export interface WorkflowReadiness {
+  connect: boolean;
+  discover: boolean;
+  profile: boolean;
+  aiSuggestions: boolean;
+  semanticReview: boolean;
+  generate: boolean;
+  validate: boolean;
+  publish: boolean;
+  hasDraftPages: boolean;
+  draftPageCount: number;
+  publishedPageCount: number;
+  acceptedCount: number;
+  pendingCount: number;
+}
+
+export interface RecommendationsWorkflowResponse {
+  dashboardId: string;
+  aiExternalConsent: boolean;
+  currencySymbol: string;
+  domain: string;
+  domainConfidence: number | null;
+  workflow: WorkflowReadiness;
+  recommendations: DashboardRecommendationItem[];
+  meta?: {
+    sourceUsed: string;
+    isExplorationMode: boolean;
+    rejectedCount: number;
+    rejectionReasons: string[];
+    aiNote?: string;
+  };
+}
+
+export const recommendationsKey = (dashboardId: string) => ['dashboard-recommendations', dashboardId];
+
+export function loadRecommendationsWorkflow(dashboardId: string, signal?: AbortSignal) {
+  return api.get<RecommendationsWorkflowResponse>(`/analytics-model/${dashboardId}/recommendations`, { signal }).then(r => r.data);
+}
+
+export function generateDashboardRecommendations(dashboardId: string, useAi = true) {
+  return api.post<RecommendationsWorkflowResponse>(`/analytics-model/${dashboardId}/recommendations/generate`, { useAi }).then(r => r.data);
+}
+
+export function bulkUpdateRecommendationStatus(
+  dashboardId: string,
+  payload: { status: 'pending' | 'accepted' | 'rejected'; fromStatus?: 'pending' | 'accepted' | 'rejected' }
+) {
+  return api.post<{ updatedCount: number }>(`/analytics-model/${dashboardId}/recommendations/bulk-status`, payload).then(r => r.data);
+}
+
+export function updateDashboardRecommendation(
+  dashboardId: string,
+  recId: string,
+  payload: {
+    status?: 'pending' | 'accepted' | 'rejected';
+    title?: string;
+    pageName?: string;
+    purpose?: string;
+    assumptions?: string;
+    specJson?: unknown;
+  }
+) {
+  return api.put<DashboardRecommendationItem>(`/analytics-model/${dashboardId}/recommendations/${recId}`, payload).then(r => r.data);
+}
+
+export function validateDashboardRecommendations(dashboardId: string, recIds?: string[]) {
+  return api.post<{
+    passedCount: number;
+    failedCount: number;
+    results: Array<{ id: string; title: string; validationStatus: 'passed' | 'failed'; validationNote: string }>;
+  }>(`/analytics-model/${dashboardId}/recommendations/validate`, recIds ? { recIds } : {}).then(r => r.data);
+}
+
+export function generateDraftFromRecs(dashboardId: string) {
+  return api.post<{ pagesCreated: number; widgetsCreated: number; reportsCreated: number }>(`/analytics-model/${dashboardId}/recommendations/generate-draft`).then(r => r.data);
+}
+
+export function publishDashboardDraft(dashboardId: string, replacePublished = true) {
+  return api.post<{ pagesPublished: number; revisionId: string | null }>(`/analytics-model/${dashboardId}/recommendations/publish`, { replacePublished }).then(r => r.data);
+}
+
+export function discardDashboardDraft(dashboardId: string) {
+  return api.delete<{ discardedPages: number }>(`/analytics-model/${dashboardId}/recommendations/draft`).then(r => r.data);
 }

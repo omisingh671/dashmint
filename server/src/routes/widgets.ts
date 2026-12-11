@@ -99,7 +99,11 @@ router.post('/query', requireDashboardAccess('read'), async (req: AuthenticatedR
   if (!parsed.success) return res.status(400).json({ error: 'Supply a dashboard, page and saved widget ID.' });
   try {
     const { dashboardId, pageId, widgetId, runtime } = parsed.data;
-    const saved = resolveSavedWidget(await loadSavedWidgetPage(dashboardId, pageId), widgetId, runtime);
+    const saved = resolveSavedWidget(
+      await loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN),
+      widgetId,
+      runtime
+    );
     const result = await executeVisibleWidget(req, dashboardId, saved.queryConfig, saved.runtime);
     return res.set('Cache-Control', 'no-store').json(result);
   } catch (error) {
@@ -115,7 +119,7 @@ router.post('/query-batch', requireDashboardAccess('read'), async (req: Authenti
   if (!parsed.success) return res.status(400).json({ error: 'Supply a dashboard, page and saved widget IDs.' });
   const { dashboardId, pageId, widgets, runtime } = parsed.data;
   try {
-    const page = await loadSavedWidgetPage(dashboardId, pageId);
+    const page = await loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN);
     const results = await executeBatch(req, widgets, widget => {
       const saved = resolveSavedWidget(page, widget.id, { ...runtime, ...widget.runtime });
       return executeVisibleWidget(req, dashboardId, saved.queryConfig, saved.runtime);
@@ -133,7 +137,7 @@ router.post('/slicer-options', requireDashboardAccess('read'), async (req: Authe
   if (!parsed.success) return res.status(400).json({ error: 'Supply a dashboard, page and saved slicer ID.' });
   try {
     const { dashboardId, pageId, slicerId, search, limit } = parsed.data;
-    const page = await loadSavedWidgetPage(dashboardId, pageId);
+    const page = await loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN);
     const slicer = page.slicers.find(candidate => candidate.id === slicerId && candidate.type === 'dropdown');
     if (!slicer) throw new SavedWidgetError('Saved dropdown filter not found.', 404);
     const values = await getSlicerDistinctValues(dashboardId, slicer.table, slicer.field, search || '', limit);
@@ -148,7 +152,11 @@ router.post('/export', requireDashboardAccess('export', 'read'), async (req: Aut
   if (!parsed.success) return res.status(400).json({ error: 'Supply a dashboard, page and saved widget ID.' });
   try {
     const { dashboardId, pageId, widgetId, runtime } = parsed.data;
-    const saved = resolveSavedWidget(await loadSavedWidgetPage(dashboardId, pageId), widgetId, runtime);
+    const saved = resolveSavedWidget(
+      await loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN),
+      widgetId,
+      runtime
+    );
     await exportWidget(req, res, dashboardId, saved.title, saved.queryConfig, saved.runtime);
   } catch (error) {
     return failure(req, res, error, 'Could not export this saved widget. Try refreshing the dashboard.');

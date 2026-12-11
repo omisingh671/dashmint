@@ -59,9 +59,9 @@ export function readSavedWidgetConfig(text: string): WidgetQueryConfig | null {
   return parsed.success ? parsed.data : null;
 }
 
-export async function loadSavedWidgetPage(dashboardId: string, pageId: string) {
+export async function loadSavedWidgetPage(dashboardId: string, pageId: string, includeDrafts = true) {
   const page = await prisma.dashboardPage.findFirst({
-    where: { id: pageId, dashboardId },
+    where: includeDrafts ? { id: pageId, dashboardId } : { id: pageId, dashboardId, isPublished: true },
     select: { slicersJson: true, widgets: { select: { id: true, title: true, type: true, queryConfigJson: true, visualConfigJson: true } } }
   });
   if (!page) throw new SavedWidgetError('Dashboard page not found.', 404);

@@ -46,6 +46,9 @@ model DataSource {
   relations    TableRelation[]
   measureRevisions MeasureRevision[]
   sqlTemplateRevisions SqlTemplateRevision[]
+  semanticProfile      SemanticProfile?
+  semanticMeasureDrafts SemanticMeasureDraft[]
+  semanticDimensions   SemanticDimension[]
 
   @@map("data_sources")
 }
@@ -80,6 +83,68 @@ model SqlTemplateRevision {
   @@map("sql_template_revisions")
 }
 
+model SemanticProfile {
+  id               String     @id @default(uuid())
+  dataSourceId     String     @unique
+  dataSource       DataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  domain           String     @db.VarChar(80)
+  confidence       Float
+  source           String     @db.VarChar(32)
+  fiscalStartMonth Int        @default(1)
+  summaryJson      Json
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  @@map("semantic_profiles")
+}
+
+model SemanticMeasureDraft {
+  id                 String     @id @default(uuid())
+  dataSourceId       String
+  dataSource         DataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  name               String     @db.VarChar(120)
+  status             String     @default("draft") @db.VarChar(24)
+  source             String     @default("ai") @db.VarChar(32)
+  definition         Json
+  purpose            String     @db.Text
+  assumptions        String?    @db.Text
+  confidence         Float?
+  observedValue      String?    @db.VarChar(80)
+  expectedValue      String?    @db.VarChar(80)
+  evidence           String?    @db.Text
+  reviewedById       String?
+  reviewedAt         DateTime?
+  approvedRevisionId String?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  @@unique([dataSourceId, name])
+  @@map("semantic_measure_drafts")
+}
+
+model SemanticDimension {
+  id               String     @id @default(uuid())
+  dataSourceId     String
+  dataSource       DataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  name             String     @db.VarChar(120)
+  description      String     @db.Text
+  role             String     @default("categorical") @db.VarChar(32)
+  table            String     @db.VarChar(64)
+  field            String     @db.VarChar(64)
+  hierarchyJson    Json?
+  fiscalStartMonth Int        @default(1)
+  status           String     @default("draft") @db.VarChar(24)
+  source           String     @default("ai") @db.VarChar(32)
+  assumptions      String?    @db.Text
+  reviewedById     String?
+  reviewedAt       DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  @@unique([dataSourceId, name])
+  @@map("semantic_dimensions")
+}
+
 model Dashboard {
   id           String                @id @default(uuid())
   name         String
@@ -90,8 +155,9 @@ model Dashboard {
   updatedAt    DateTime              @updatedAt
   assignments  DashboardAssignment[]
   reports      Report[]
-  pages        DashboardPage[]
-  revisions    DashboardRevision[]
+  pages           DashboardPage[]
+  revisions       DashboardRevision[]
+  recommendations DashboardRecommendation[]
 
   @@map("dashboards")
 }
@@ -214,12 +280,38 @@ model DashboardPage {
   dashboard   Dashboard         @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
   name        String
   sortOrder   Int               @default(0)
+  isPublished Boolean           @default(true)
   slicersJson String            @db.Text // JSON: Array<SlicerConfig>
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
   widgets     DashboardWidget[]
 
   @@map("dashboard_pages")
+}
+
+model DashboardRecommendation {
+  id               String    @id @default(uuid())
+  dashboardId      String
+  dashboard        Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  kind             String    @db.VarChar(24) // kpi | chart | report | filter
+  status           String    @default("pending") @db.VarChar(24) // pending | accepted | rejected | applied
+  source           String    @default("deterministic") @db.VarChar(32)
+  pageName         String    @db.VarChar(80)
+  title            String    @db.VarChar(120)
+  purpose          String    @db.Text
+  calculation      String    @db.Text
+  assumptions      String?   @db.Text
+  confidence       Float     @default(0.75)
+  specJson         Json
+  validationStatus String    @default("unverified") @db.VarChar(24) // unverified | passed | failed
+  validationNote   String?   @db.Text
+  reviewedById     String?
+  reviewedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([dashboardId, status])
+  @@map("dashboard_recommendations")
 }
 
 model DashboardWidget {
