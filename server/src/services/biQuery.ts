@@ -570,7 +570,9 @@ async function runWidgetQuery(
     if (dateFilter?.value && asOf && String(dateFilter.value) > asOf) throw new MeasureReviewRequired('Choose an ending date on or after the start date.');
     runtimeFilters = runtimeFilters.filter(filter => filter !== dateFilter);
   }
-  const rolling = definition && planRollingSnapshot(definition, knownFields.filter(field => field.schemaModel.name === config.baseTable), asOf);
+  const rolling = definition && await planRollingSnapshot(
+    definition, knownFields.filter(field => field.schemaModel.name === config.baseTable), () => dbPoolManager.getPool(dataSourceId), asOf
+  );
   let sqlFrom = rolling?.from ?? `FROM \`${config.baseTable}\``;
 
   for (const join of config.joins || []) {
@@ -689,6 +691,7 @@ async function runWidgetQuery(
       filters: config.filters || [],
       groups: dimensions.filter(dimension => !dimension.timeGrain || dimension.timeGrain === 'none')
     });
+    if (rolling && scope) throw new MeasureReviewRequired('Use a quantity rather than a currency for a rolling inventory snapshot.');
     if (scope?.filter) {
       const { table, field } = scope.filter;
       if (!validFieldKeys.has(`${table}.${field}`)) {
@@ -994,7 +997,7 @@ async function runWidgetQuery(
   const mapRow = (row: Record<string, unknown>) => {
     const cleaned: Record<string, any> = {};
     for (const col of columnsMeta) {
-      cleaned[col.key] = col.role === 'metric' && col.function !== 'NONE'
+      cleaned[col.key] = !rolling && col.role === 'metric' && col.function !== 'NONE'
         ? widgetMetricValue(row[col.key])
         : jsonValue(row[col.key]);
     }
@@ -1037,7 +1040,7 @@ async function runWidgetQuery(
 
       // 6. Optional previous-period comparison for KPI cards
       let comparison: WidgetQueryResult['comparison'];
-      if (!definition?.snapshotDate && runtime.includeComparison && dimensions.length === 0 && metrics.length === 1) {
+      if (!definition?.snapshotDate && !rolling && runtime.includeComparison && dimensions.length === 0 && metrics.length === 1) {
         const dateTarget = config.dateField;
         const eligibleRanges = (runtime.slicers || []).filter(
           s =>
@@ -1087,7 +1090,7 @@ async function runWidgetQuery(
       snapshot: rolling?.context
       };
     };
-    const needsComparison = runtime.includeComparison && dimensions.length === 0 && metrics.length === 1 &&
+    const needsComparison = !definition?.snapshotDate && !rolling && runtime.includeComparison && dimensions.length === 0 && metrics.length === 1 &&
       runtime.slicers?.some(filter => filter.operator === 'between' && filter.value && filter.valueTo);
     return await (needsComparison || (runtime.includeTotal && (!hasAggregation || groupByParts.length > 0))
       ? readSnapshot(connection, read) : read());

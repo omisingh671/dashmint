@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { getApiErrorMessage, type SchemaModelMeta } from '@/lib/types';
 import { loadMeasureRevisions, measureListKey, type MeasureDefinition, type MeasureRevision } from '@/lib/semanticMeasures';
+import { snapshotLabel } from '@/lib/biTypes';
 
 interface TableProfile {
   sampled: number;
@@ -21,6 +22,7 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
   const cache = useQueryClient();
   const visibleModels = models.filter(model => model.isVisible);
   const [selectedTable, setTable] = useState('');
+  const [rolling, setRolling] = useState(false);
   const model = visibleModels.find(item => item.name === selectedTable) ?? visibleModels[0];
   const table = model?.name ?? '';
   const fields = (model?.fields ?? []).filter(field => field.isVisible);
@@ -79,25 +81,55 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
           const values = new FormData(event.currentTarget);
           const get = (name: string) => String(values.get(name) ?? '').trim();
           publish.mutate({ name: get('name'), expected: get('expected').toUpperCase() === 'NULL' ? null : get('expected'), evidence: get('evidence'),
-            definition: { table, field: get('field'), function: get('aggregation') as MeasureDefinition['function'],
+            definition: { table, field: get('field'), function: rolling ? 'SUM' : get('aggregation') as MeasureDefinition['function'],
               description: get('description'), dateField: get('dateField') || undefined, currencyCode: get('currency').toUpperCase() || undefined,
               denominator: get('denominator') || undefined, snapshotDate: get('snapshotDate') || undefined,
+              rollingSnapshot: rolling ? {
+                asOfDate: get('asOfDate'), entityKeys: values.getAll('entityKey').map(String),
+                tieBreaker: get('tieBreaker'), policy: get('snapshotPolicy') === 'sameDay' ? 'sameDay' : 'carryForward'
+              } : undefined,
               filters: get('condition') ? [{ field: get('condition'), value: get('value') }] : [] } });
         }}>
           <label>Measure name<input className={inputClass} name="name" required maxLength={120} /></label>
           <label>Business definition<input className={inputClass} name="description" required maxLength={500} /></label>
           <label>Measure field<select name="field" className={inputClass} required>{fields.map(field => <option key={field.name} value={field.name}>{field.displayName}</option>)}</select></label>
-          <label>Aggregation<select name="aggregation" className={inputClass}>
+          {rolling ? <p className="self-end pb-2">Sum of the latest quantities</p> : <label>Aggregation<select name="aggregation" className={inputClass}>
             <option value="COUNT_DISTINCT">Distinct count</option><option value="COUNT">Count non-NULL values</option><option value="SUM">Sum</option>
             <option value="AVG">Average</option><option value="MIN">Minimum</option><option value="MAX">Maximum</option>
             <option value="SUM_RATIO">Ratio of sums</option>
-          </select></label>
-          <label>Ratio denominator<select name="denominator" className={inputClass}><option value="">No denominator</option>
-            {fields.map(field => <option key={field.name} value={field.name}>{field.displayName}</option>)}</select></label>
-          <label>Business date<select className={inputClass} name="dateField"><option value="">No business date</option>
+          </select></label>}
+          {!rolling && <label>Ratio denominator<select name="denominator" className={inputClass}><option value="">No denominator</option>
+            {fields.map(field => <option key={field.name} value={field.name}>{field.displayName}</option>)}</select></label>}
+          <label>Business date<select className={inputClass} name="dateField" required={rolling}><option value="">Select a date field</option>
             {fields.filter(field => /^(date|timestamp)/i.test(field.type)).map(field => <option key={field.name} value={field.name}>{field.displayName}</option>)}</select></label>
-          <label>Fixed snapshot date (optional)<input className={inputClass} name="snapshotDate" type="date" /></label>
-          <label>Currency code (optional)<input className={inputClass} name="currency" maxLength={3} /></label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" name="rollingSnapshot" checked={rolling} onChange={event => setRolling(event.target.checked)} />
+            Rolling inventory snapshot
+          </label>
+          {rolling ? (
+            <fieldset className="grid gap-3 rounded-lg border border-card-border p-3 sm:col-span-2 sm:grid-cols-2">
+              <legend className="px-1 font-semibold">Snapshot rules</legend>
+              <label>Default as-of date<input className={inputClass} name="asOfDate" type="date" min="1000-01-01" max="9999-12-30" required /></label>
+              <label>Tie-break key<select className={inputClass} name="tieBreaker" required><option value="">Select a unique row key</option>
+                {fields.filter(field => !field.isNullable && (field.isUnique || (field.isPrimaryKey && model?.fields.filter(item => item.isPrimaryKey).length === 1)))
+                  .map(field => <option key={field.name} value={field.name}>{field.displayName}</option>)}</select></label>
+              <fieldset className="space-y-1.5"><legend>Snapshot policy</legend>
+                <label className="flex items-center gap-2"><input type="radio" name="snapshotPolicy" value="carryForward" defaultChecked />Carry forward to the selected day</label>
+                <label className="flex items-center gap-2"><input type="radio" name="snapshotPolicy" value="sameDay" />Use readings from that day only</label>
+              </fieldset>
+              <fieldset className="space-y-1.5"><legend>Inventory entity keys</legend>
+                <p className="text-xs text-text-muted">Select the fields that identify one stock balance, such as SKU and warehouse.</p>
+                <div className="grid max-h-36 gap-1 overflow-auto">
+                  {fields.filter(field => !field.isNullable).map(field => <label key={field.name} className="flex items-center gap-2">
+                    <input type="checkbox" name="entityKey" value={field.name} />{field.displayName}
+                  </label>)}
+                </div>
+              </fieldset>
+            </fieldset>
+          ) : <>
+            <label>Fixed snapshot date (optional)<input className={inputClass} name="snapshotDate" type="date" /></label>
+            <label>Currency code (optional)<input className={inputClass} name="currency" maxLength={3} /></label>
+          </>}
           <label>Include rows where<select name="condition" className={inputClass}><option value="">No fixed condition</option>
             {fields.map(field => <option key={field.name} value={field.name}>{field.displayName}</option>)}</select></label>
           <label>Equals<input className={inputClass} name="value" maxLength={200} /></label>
@@ -117,6 +149,7 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
           {measures.data?.map(measure => <li key={measure.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
             <div><p className="font-semibold">{measure.name} · v{measure.revision}</p>
               <p className="text-sm text-text-muted">{measure.definition.description}</p>
+              {measure.evidence.snapshot && <p className="text-xs text-text-muted">{snapshotLabel(measure.evidence.snapshot)}</p>}
               <p className="text-xs text-text-muted">Expected {measure.evidence.expected ?? 'NULL'} · {measure.evidence.reference}</p></div>
             <button className={actionClass} type="button" disabled={createReport.isPending} onClick={() => createReport.mutate(measure)}>
               Create report<span className="sr-only"> for {measure.name} version {measure.revision}</span>

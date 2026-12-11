@@ -100,6 +100,10 @@ export const widgetQueryConfigSchema = z.object({
   if (config.sqlParameters?.length && !config.customSql?.trim()) {
     ctx.addIssue({ code: 'custom', path: ['sqlParameters'], message: 'SQL parameters require an authored SQL widget.' });
   }
+  if (config.sqlParameters?.some(parameter => bindings.some(binding =>
+    binding.table === parameter.binding?.table && binding.field === parameter.binding.field))) {
+    ctx.addIssue({ code: 'custom', path: ['sqlParameters'], message: 'Bind a filter to either a named SQL parameter or a SQL output column.' });
+  }
   if (bindings.length && (!config.customSql?.trim() || new Set(bindings.map(binding => `${binding.table}.${binding.field}`)).size !== bindings.length)) {
     ctx.addIssue({ code: 'custom', path: ['sqlFilterBindings'], message: 'Bind each input field once on an authored SQL widget.' });
   }

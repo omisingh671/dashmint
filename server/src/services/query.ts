@@ -390,8 +390,11 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   }
   const joinedTables = new Set([baseTable]);
   const joinWarnings: string[] = [];
+  const { dataSourceId } = dashboard;
   if (params.asOf !== undefined && !reviewedDefinition?.rollingSnapshot) throw new MeasureReviewRequired('This report has no rolling inventory measure.');
-  const rolling = reviewedDefinition && planRollingSnapshot(reviewedDefinition, knownFields.filter(field => field.schemaModel.name === baseTable), params.asOf);
+  const rolling = reviewedDefinition && await planRollingSnapshot(
+    reviewedDefinition, knownFields.filter(field => field.schemaModel.name === baseTable), () => dbPoolManager.getPool(dataSourceId), params.asOf
+  );
   if (rolling && [...selectedColumns, ...filters].some(field => field.table === baseTable && field.field === reviewedDefinition?.dateField)) {
     throw new MeasureReviewRequired('Use the report as-of date for a rolling snapshot. Group by inventory dimensions.');
   }
@@ -450,7 +453,6 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     }
   }
 
-  const { dataSourceId } = dashboard;
   await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), baseTable, selectedColumns, resolvedJoins);
 
   // 4. Build WHERE conditions (Default filters + Search)
@@ -516,6 +518,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
       filters,
       groups: nonAggregateColumns
     });
+    if (rolling && col === linkedColumn && scope) throw new MeasureReviewRequired('Use a quantity rather than a currency for a rolling inventory snapshot.');
     if (scope?.code) moneyCodes.set(col, scope.code);
     if (scope?.filter) currencyFilters.set(`${scope.filter.table}.${scope.filter.field}`, exactCurrencyCondition(scope.filter));
     if (scope?.group) groupChecks.push(invalidCurrencyCheck(scope.group, col));

@@ -1,5 +1,7 @@
 'use client';
 
+import { storedSqlParameterDraft } from '@/lib/sqlParameterDraft';
+
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -78,6 +80,7 @@ interface StoredReportDraft {
   sqlName: string;
   sqlDescription: string;
   sqlText: string;
+  sqlParametersText?: string;
   sqlDirty?: boolean;
 }
 
@@ -200,6 +203,7 @@ function createDraftFromReport(report: ReportRecord): StoredReportDraft {
       sqlName: report.name,
       sqlDescription: report.description || '',
       sqlText: report.customSql,
+      sqlParametersText: storedSqlParameterDraft(report.filtersJson),
       sqlDirty: false
     };
   }
@@ -756,7 +760,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
   };
 
   const handleSqlDraftChange = useCallback(
-    (sqlDraft: { name: string; description: string; sql: string; isDirty: boolean }) => {
+    (sqlDraft: { name: string; description: string; sql: string; parameters: string; isDirty: boolean }) => {
       setStoredDraft((prev) => {
         const base =
           prev ||
@@ -767,6 +771,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
           base.sqlName === sqlDraft.name &&
           base.sqlDescription === sqlDraft.description &&
           base.sqlText === sqlDraft.sql &&
+          (base.sqlParametersText ?? '[]') === sqlDraft.parameters &&
           Boolean(base.sqlDirty) === sqlDraft.isDirty
         ) {
           return prev;
@@ -776,6 +781,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
           sqlName: sqlDraft.name,
           sqlDescription: sqlDraft.description,
           sqlText: sqlDraft.sql,
+          sqlParametersText: sqlDraft.parameters,
           sqlDirty: sqlDraft.isDirty
         };
         writeStoredDraft(dashboardId, next);
@@ -892,6 +898,8 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 baselineName={editingReport?.name || ''}
                 baselineDescription={editingReport?.description || ''}
                 baselineSql={editingReport?.customSql || undefined}
+                initialParameters={activeDraft.sqlParametersText ?? storedSqlParameterDraft(editingReport?.filtersJson)}
+                baselineParameters={storedSqlParameterDraft(editingReport?.filtersJson)}
                 onDraftChange={handleSqlDraftChange}
                 onSaved={(msg) => {
                   setReportsSuccess(msg);

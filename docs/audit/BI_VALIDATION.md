@@ -165,7 +165,13 @@ The report workflow passed all **16 checks** on disposable MySQL 8.4.7. The **41
 
 ## Reviewed measures and query controls
 
-The disposable MySQL report workflow passed **18 checks**. It compared a versioned distinct count, a ratio of sums, and a fixed-day amount to independent queries. The linked report and widget resolved the same reviewed distinct-count revision and produced identical CSV. The workflow also covered incompatible filters, declared SQL output filters, detail permissions, and full CSV delivery. [MySQL workflow](../../server/test/report-workflows.test.mjs#L490)
+The earlier disposable MySQL report workflow passed **18 checks**. It compared a versioned distinct count, a ratio of sums, and a fixed-day amount to independent queries. The linked report and widget resolved the same reviewed distinct-count revision and produced identical CSV. The workflow also covered incompatible filters, declared SQL output filters, detail permissions, and full CSV delivery. [MySQL workflow](../../server/test/report-workflows.test.mjs#L502)
+
+### Phase 2 rolling inventory and typed SQL
+
+The report workflow passed **20 checks** on disposable MySQL 8.4.7. The inventory fixture reconciled **130.00** carry-forward and **90.00** same-day across widget preview, saved dashboard batch, report query and CSV. The previous-day report returned **140.00**. A timestamp tie selected the highest key, a midnight reading belonged to the next day, and a chosen NULL remained NULL. A post-selection state filter left only the west warehouse’s **40.00**. Both saved CSV endpoints reported the effective as-of date and policy. [Inventory regression](../../server/test/report-workflows.test.mjs#L553)
+
+The CTE regression returned **16** successful payments with its stored default and **1** pending payment with the dashboard filter. It kept the decimal **9007199254740992.01** through a repeated slot, standalone preview, saved execution and streaming CSV. A quoted slot-like literal survived unchanged. Invalid decimals and incompatible multi-selects were rejected. [Typed SQL regression](../../server/test/report-workflows.test.mjs#L610)
 
 A focused browser check on the disposable API and database opened two published measure versions, returned a profile of all 18 fixture orders within the sample budget, and created a report linked to the selected revision. The server build, client TypeScript, Tailwind conventions, and focused lint checks passed. The repository has a CI workflow definition. Hosted CI and production load, restore, and supported spreadsheet checks remain release evidence.
 

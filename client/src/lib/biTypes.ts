@@ -67,8 +67,17 @@ interface FilterPathBinding {
   relations: WidgetRelation[];
 }
 
+export interface SqlParameter {
+  name: string;
+  type: 'text' | 'date' | 'integer' | 'decimal' | 'boolean';
+  defaultValue?: string | boolean | null;
+  nullable?: boolean;
+  binding?: { table: string; field: string; part: 'value' | 'from' | 'to' };
+}
+
 export interface WidgetQueryConfig {
   measureRevisionId?: string;
+  sqlParameters?: SqlParameter[];
   sqlFilterBindings?: Array<{ table: string; field: string; output: string; kind: 'text' | 'date' }>;
   baseTable: string;
   currencyCode?: string;
@@ -143,12 +152,22 @@ export interface WidgetColumnMeta {
   timeGrain?: TimeGrain;
 }
 
+export interface SnapshotContext {
+  asOfDate: string;
+  policy: 'carryForward' | 'sameDay';
+}
+
+export function snapshotLabel(snapshot: SnapshotContext) {
+  return `As of ${snapshot.asOfDate} · ${snapshot.policy === 'carryForward' ? 'Carry forward' : 'Same day only'}`;
+}
+
 export interface WidgetQueryResult {
   data: Record<string, unknown>[];
   columns: WidgetColumnMeta[];
   totalCount: number;
   error?: string;
   unappliedFilters?: string[];
+  snapshot?: SnapshotContext;
   comparison?: {
     previousValue: number | string | null;
     currentValue: number | string | null;

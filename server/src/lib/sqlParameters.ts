@@ -8,7 +8,9 @@ export const sqlParametersSchema = z.array(z.object({
   nullable: z.boolean().optional(),
   defaultValue: z.union([z.string().max(2000), z.boolean(), z.null()]).optional(),
   binding: z.object({ table: z.string().min(1).max(64), field: z.string().min(1).max(64), part: z.enum(['value', 'from', 'to']) }).strict().optional()
-}).strict()).max(24).refine(items => new Set(items.map(item => item.name)).size === items.length, 'Parameter names must be unique.');
+}).strict().refine(parameter => !parameter.binding || parameter.binding.part === 'value' || parameter.type === 'date',
+  'Date boundary bindings require a date parameter.')).max(24)
+  .refine(items => new Set(items.map(item => item.name)).size === items.length, 'Parameter names must be unique.');
 
 export type SqlParameters = z.infer<typeof sqlParametersSchema>;
 type Parameter = SqlParameters[number];
@@ -63,7 +65,12 @@ export function compileSqlParameters(rawSql: string, parameters: SqlParameters =
 }
 
 export function readReportSqlParameters(filtersJson: string): SqlParameters {
-  const metadata: unknown = JSON.parse(filtersJson || '[]');
+  let metadata: unknown;
+  try {
+    metadata = JSON.parse(filtersJson || '[]');
+  } catch {
+    throw new SqlParameterError('Review the saved SQL parameter JSON.');
+  }
   if (Array.isArray(metadata)) return [];
   const parsed = z.object({ sqlParameters: sqlParametersSchema }).strict().safeParse(metadata);
   if (!parsed.success || parsed.data.sqlParameters.some(parameter => parameter.binding)) {
@@ -76,7 +83,7 @@ export function bindWidgetSqlParameters<T extends { table: string; field: string
   parameters: SqlParameters, filters: T[]
 ) {
   const values: Record<string, unknown> = Object.create(null);
-  const consumed = new Set<T>();
+  const consumed = new Map<T, Set<NonNullable<Parameter['binding']>['part']>>();
   for (const parameter of parameters) {
     const binding = parameter.binding;
     if (!binding) continue;
@@ -89,7 +96,18 @@ export function bindWidgetSqlParameters<T extends { table: string; field: string
     else if (parameter.type === 'date' && filter.operator === 'between' && binding.part !== 'value') {
       values[parameter.name] = binding.part === 'from' ? filter.value : filter.valueTo;
     } else throw new SqlParameterError(`The active filter for :${parameter.name} needs one selected value or its declared date boundary.`);
-    consumed.add(filter);
+    const parts = consumed.get(filter) ?? new Set();
+    parts.add(binding.part);
+    consumed.set(filter, parts);
+  }
+  for (const [filter, parts] of consumed) {
+    if (filter.operator !== 'between') continue;
+    if ((filter.value != null && !parts.has('from')) || (filter.valueTo != null && !parts.has('to'))) {
+      throw new SqlParameterError('The active date filter needs a SQL parameter for each selected boundary.');
+    }
+    if (typeof filter.value === 'string' && typeof filter.valueTo === 'string' && filter.value > filter.valueTo) {
+      throw new SqlParameterError('The active date filter start must precede its end.');
+    }
   }
   return { values, remaining: filters.filter(filter => !consumed.has(filter)) };
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { parseSqlParameterDraft } from '@/lib/sqlParameterDraft';
+
 import React, { useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { loadMeasureRevisions, measureListKey } from '@/lib/semanticMeasures';
@@ -28,6 +30,7 @@ import {
   WidgetMetric,
   WidgetQueryConfig,
   WidgetQueryResult,
+  snapshotLabel,
   WidgetType,
   WidgetVisualConfig,
   safeParseJson
@@ -169,6 +172,7 @@ export default function WidgetEditorDrawer({
   const [subtitle, setSubtitle] = useState(initial.subtitle);
   const [customSql, setCustomSql] = useState(initial.customSql);
   const [sqlBindings, setSqlBindings] = useState(JSON.stringify(initial.rawQueryConfig?.sqlFilterBindings ?? [], null, 2));
+  const [sqlParameters, setSqlParameters] = useState(JSON.stringify(initial.rawQueryConfig?.sqlParameters ?? [], null, 2));
   const isCustomSqlWidget = !!initial.customSql;
   const hasQueryPanels = !!editingWidget && !isCustomSqlWidget;
   const [queryPanel, setQueryPanel] = useState<QueryPanel>('visual');
@@ -385,6 +389,7 @@ export default function WidgetEditorDrawer({
         currencyCode: declaredCode,
         customSql: customSql.trim(),
         sqlFilterBindings,
+        sqlParameters: parseSqlParameterDraft(sqlParameters),
         metrics: type === 'table' ? [] : [{ ...metric, field: value || metric.field }],
         dimensions: chart ? [{ ...dimension, field: label || dimension.field }] : [],
         valueField: type === 'table' ? undefined : value,
@@ -771,6 +776,12 @@ export default function WidgetEditorDrawer({
                   )}
                 </div>
               )}
+              <label className="block text-xs font-semibold">
+                Typed SQL parameters
+                <textarea name="sqlParameters" value={sqlParameters} onChange={event => setSqlParameters(event.target.value)}
+                  rows={3} spellCheck={false} className="mt-1 w-full rounded-lg border border-card-border bg-card-bg p-2 font-mono" />
+                <span className="block font-normal text-text-muted">Declare each named slot with a type and defaultValue. To use a slicer, add a binding with its table, field, and part (value, from, or to).</span>
+              </label>
               {type !== 'kpi' && (
                 <label className="block text-xs font-semibold">
                   SQL output filter bindings
@@ -1166,6 +1177,7 @@ export default function WidgetEditorDrawer({
               {!!preview.data?.unappliedFilters?.length && (
                 <p role="status" className="text-xs text-warning-ink">Filters not applied: {preview.data.unappliedFilters.join(', ')}</p>
               )}
+              {preview.data?.snapshot && <p role="status" className="text-xs text-text-muted">{snapshotLabel(preview.data.snapshot)}</p>}
               {preview.data && (
                 <div className="overflow-x-auto">
                   {preview.data.data.length > 0 && (

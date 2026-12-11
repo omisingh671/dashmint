@@ -29,6 +29,7 @@ import {
   WidgetLayoutConfig,
   WidgetQueryConfig,
   WidgetQueryResult,
+  snapshotLabel,
   computeDatePresetRange,
   safeParseJson
 } from '@/lib/biTypes';
@@ -587,6 +588,7 @@ export default function PowerBiCanvas({
         )}
 
         <div role="status">
+          {result?.snapshot && <p className="px-3 text-xs text-text-muted">{snapshotLabel(result.snapshot)}</p>}
           {w.type !== 'table' && result?.unappliedFilters?.length ? (
             <p className="mb-1.5 rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning-ink">
               Filters not applied to {w.title}: {result.unappliedFilters.join(', ')}

@@ -17,6 +17,7 @@ import api from '@/lib/api';
 import { SchemaModelMeta, getApiErrorMessage } from '@/lib/types';
 import TableCellValue from '@/components/TableCellValue';
 import { PinSourceSql } from './PinToDashboardModal';
+import { parseSqlParameterDraft } from '@/lib/sqlParameterDraft';
 
 interface SqlPreviewResult {
   columns: Array<{ name: string; displayName: string; type: string }>;
@@ -34,7 +35,9 @@ interface CustomSqlStudioProps {
   baselineName?: string;
   baselineDescription?: string;
   baselineSql?: string;
-  onDraftChange?: (draft: { name: string; description: string; sql: string; isDirty: boolean }) => void;
+  initialParameters?: string;
+  baselineParameters?: string;
+  onDraftChange?: (draft: { name: string; description: string; sql: string; parameters: string; isDirty: boolean }) => void;
   onSaved: (message: string) => void;
   onRequestPin: (source: PinSourceSql) => void;
   onCancel: () => void;
@@ -50,6 +53,8 @@ export default function CustomSqlStudio({
   baselineName,
   baselineDescription,
   baselineSql,
+  initialParameters = '[]',
+  baselineParameters = '[]',
   onDraftChange,
   onSaved,
   onRequestPin,
@@ -62,13 +67,14 @@ export default function CustomSqlStudio({
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState(initialDescription);
   const [sql, setSql] = useState(initialSql || defaultSql);
-  const latestSql = useRef(sql);
+  const [parameters, setParameters] = useState(initialParameters);
+  const latestDraft = useRef({ sql, parameters });
   const editorId = useId();
   const [showSchemaRef, setShowSchemaRef] = useState(false);
   const [tableSearch, setTableSearch] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const editSql = (value: string) => {
-    latestSql.current = value;
+    latestDraft.current = { ...latestDraft.current, sql: value };
     setSql(value);
     setErrorMsg('');
   };
@@ -76,11 +82,11 @@ export default function CustomSqlStudio({
   const isDirty =
     name !== (baselineName ?? initialName) ||
     description !== (baselineDescription ?? initialDescription) ||
-    sql !== (baselineSql ?? defaultSql);
+    sql !== (baselineSql ?? defaultSql) || parameters !== baselineParameters;
 
   useEffect(() => {
-    onDraftChange?.({ name, description, sql, isDirty });
-  }, [name, description, sql, isDirty, onDraftChange]);
+    onDraftChange?.({ name, description, sql, parameters, isDirty });
+  }, [name, description, sql, parameters, isDirty, onDraftChange]);
 
   const starterSnippets = useMemo(() => {
     if (!defaultModel) return [];
@@ -132,20 +138,26 @@ export default function CustomSqlStudio({
   }, [visibleModels, tableSearch]);
 
   const runPreviewMutation = useMutation({
-    mutationFn: (statement: string) =>
+    mutationFn: async (draft: { sql: string; parameters: string }) =>
       api
-        .post<SqlPreviewResult>('/reports/sql-preview', { dashboardId, sql: statement, limit: 20 })
+        .post<SqlPreviewResult>('/reports/sql-preview', {
+          dashboardId, sql: draft.sql, sqlParameters: parseSqlParameterDraft(draft.parameters), limit: 20
+        })
         .then(r => r.data)
   });
-  const previewResult = runPreviewMutation.variables === sql ? runPreviewMutation.data : undefined;
-  const previewError = runPreviewMutation.variables === sql && runPreviewMutation.isError
+  const matchesCurrent = runPreviewMutation.variables?.sql === sql && runPreviewMutation.variables.parameters === parameters;
+  const previewResult = matchesCurrent ? runPreviewMutation.data : undefined;
+  const previewError = matchesCurrent && runPreviewMutation.isError
     ? getApiErrorMessage(runPreviewMutation.error, 'Query could not be executed') : '';
 
   const saveReportMutation = useMutation({
     mutationFn: async () => {
       const cleanName = name.trim() || 'Custom SQL Report';
-      const result = previewResult ?? await runPreviewMutation.mutateAsync(sql);
-      if (latestSql.current !== sql) throw new Error('The SQL changed during preview. Save the updated draft again.');
+      const result = previewResult ?? await runPreviewMutation.mutateAsync({ sql, parameters });
+      if (latestDraft.current.sql !== sql || latestDraft.current.parameters !== parameters) {
+        throw new Error('The SQL draft changed during preview. Save the updated draft again.');
+      }
+      const sqlParameters = parseSqlParameterDraft(parameters);
       const colsJson = result.columns.map(c => ({
         table: 'custom_sql',
         field: c.name,
@@ -160,7 +172,7 @@ export default function CustomSqlStudio({
         customSql: sql,
         columnsJson: JSON.stringify(colsJson),
         joinsJson: '[]',
-        filtersJson: '[]'
+        filtersJson: sqlParameters.length ? { sqlParameters } : []
       };
       if (editingReportId) {
         return api.put(`/reports/${editingReportId}`, payload);
@@ -182,13 +194,14 @@ export default function CustomSqlStudio({
       // Ensure we run preview once first if user hasn't tested yet so column metadata is exact
       let result = previewResult;
       if (!result) {
-        result = await runPreviewMutation.mutateAsync(sql);
+        result = await runPreviewMutation.mutateAsync({ sql, parameters });
       }
-      if (latestSql.current !== sql) return;
+      if (latestDraft.current.sql !== sql || latestDraft.current.parameters !== parameters) return;
       onRequestPin({
         kind: 'sql',
         title: name.trim() || 'Custom Metric',
         sql,
+        sqlParameters: parseSqlParameterDraft(parameters),
         columns: result.columns
       });
     } catch {
@@ -331,6 +344,24 @@ export default function CustomSqlStudio({
         />
       </div>
 
+      <details className="text-sm" open={parameters.trim() !== '[]' ? true : undefined}>
+        <summary className="cursor-pointer font-semibold">Typed SQL parameters</summary>
+        <label htmlFor={`${editorId}-parameters`} className="mt-2 block">Parameter declarations</label>
+        <p id={`${editorId}-parameter-help`} className="text-xs text-text-muted">
+          Place a named value such as <code>:status</code> in the SQL. Declare each name, type, and stored value in the array.
+          Use strings for dates and exact numbers. Types are text, date, integer, decimal, and boolean.
+        </p>
+        <textarea id={`${editorId}-parameters`} name="sqlParameters" rows={3} spellCheck={false}
+          aria-describedby={`${editorId}-parameter-help`}
+          placeholder={'[{"name":"status","type":"text","defaultValue":"PAID"}]'}
+          className="mt-1 w-full rounded-lg border border-card-border bg-card-bg p-2 font-mono text-xs"
+          value={parameters} onChange={event => {
+            latestDraft.current = { ...latestDraft.current, parameters: event.target.value };
+            setParameters(event.target.value);
+            setErrorMsg('');
+          }} />
+      </details>
+
       {/* Inline error */}
       {(errorMsg || previewError) && (
         <div role="alert" className="p-3.5 rounded-xl bg-danger-soft border border-danger-line text-xs text-danger-ink flex items-start gap-2">
@@ -347,7 +378,7 @@ export default function CustomSqlStudio({
         <button
           type="button"
           disabled={runPreviewMutation.isPending || !sql.trim()}
-          onClick={() => { setErrorMsg(''); runPreviewMutation.mutate(sql); }}
+          onClick={() => { setErrorMsg(''); runPreviewMutation.mutate({ sql, parameters }); }}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-inverse hover:bg-inverse-hover text-on-inverse text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
         >
           {runPreviewMutation.isPending ? (

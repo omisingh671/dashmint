@@ -58,7 +58,10 @@ router.post('/:dashboardId/measures', async (req: AuthenticatedRequest, res: Res
       const last = await tx.measureRevision.findFirst({ where: { dataSourceId, name }, orderBy: { revision: 'desc' } });
       return tx.measureRevision.create({ data: {
         dataSourceId, name, revision: (last?.revision ?? 0) + 1, definition,
-        evidence: { expected, observed: decimalEvidence(value), context: 'base filters', reference: evidence },
+        evidence: {
+          expected, observed: decimalEvidence(value), context: 'base filters', reference: evidence,
+          ...(result.snapshot && { snapshot: result.snapshot })
+        },
         reviewedById: req.user!.id
       } });
     });

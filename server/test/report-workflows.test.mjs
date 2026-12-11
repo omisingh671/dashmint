@@ -31,6 +31,8 @@ function client(cookie) {
       data: response.headers.get('content-type')?.includes('application/json') ? JSON.parse(value) : value,
       cookie: response.headers.getSetCookie()[0]?.split(';')[0],
       disposition: response.headers.get('content-disposition'),
+      asOf: response.headers.get('x-dashmint-as-of'),
+      snapshotPolicy: response.headers.get('x-dashmint-snapshot-policy'),
       joinWarnings: response.headers.get('x-dashmint-join-warnings')
     };
   };
@@ -53,12 +55,22 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
   const composite = `qa_order_labels_${suffix}`;
   const finance = `qa_financial_entries_${suffix}`;
   const financeTable = mysql.escapeId(`sample_ecommerce_db.${finance}`);
+  const inventory = `qa_inventory_${suffix}`;
+  const inventoryTable = mysql.escapeId(`sample_ecommerce_db.${inventory}`);
   const sqlFixtures = approvedSqlFixtures(Number(platformUrl.port));
   await db.query(`CREATE TABLE ${financeTable} (id INT PRIMARY KEY, amount DECIMAL(26,4) NOT NULL, currency_code CHAR(3), state VARCHAR(16))`);
   await db.query(`INSERT INTO ${financeTable} VALUES
     (1, 9007199254740992.0100, 'USD', 'POSTED'), (2, 0.0200, 'USD', 'POSTED'),
     (3, -0.0100, 'USD', 'VOID'), (4, 8210.0000, 'INR', 'POSTED')`);
   await db.query(`CREATE TABLE ${table} (id INT PRIMARY KEY, label VARCHAR(50) NOT NULL)`);
+  await db.query(`CREATE TABLE ${inventoryTable} (
+    id INT PRIMARY KEY, sku VARCHAR(12) NOT NULL, warehouse VARCHAR(12) NOT NULL,
+    recorded_at DATETIME(6) NOT NULL, quantity DECIMAL(12,2), state VARCHAR(12) NOT NULL
+  )`);
+  await db.query(`INSERT INTO ${inventoryTable} VALUES
+    (1,'A','east','2025-03-01 09:00:00',100,'open'), (2,'A','west','2025-03-01 09:00:00',40,'open'),
+    (3,'A','east','2025-03-02 23:59:59.999999',95,'open'), (4,'A','east','2025-03-02 23:59:59.999999',90,'closed'),
+    (5,'A','east','2025-03-03 00:00:00',NULL,'closed')`);
   await db.query(
     `CREATE TABLE ${mysql.escapeId(`sample_ecommerce_db.${composite}`)}
      (order_id INT NOT NULL, label_id INT NOT NULL, PRIMARY KEY (order_id, label_id))`
@@ -536,6 +548,109 @@ test('report accuracy, assignment scope, and complete CSVs against MySQL', async
     assert.equal(profile.sampled, orderCount);
     assert.equal(profile.columns.find(column => column.field === 'id').nulls, 0);
     await admin('GET', `${modelRoute}/profile?table=orders`, { status: 403 });
+  });
+
+  await t.test('rolling inventory selects one latest quantity per entity across preview, dashboard, reports and CSV', async () => {
+    const day = '2025-03-02';
+    const dateField = 'recorded_at';
+    const { data: inventoryPage } = await superAdmin('POST', '/api/pages', { status: 201, body: {
+      dashboardId: dashboard.id, name: 'Inventory as of',
+      slicers: [{ id: 'inventory-date', type: 'dateRange', table: inventory, field: dateField, label: 'Inventory date' }]
+    } });
+    const runtimeFor = date => ({ slicers: [{ table: inventory, field: dateField, operator: 'between', value: date, valueTo: date }] });
+    const scope = { dashboardId: dashboard.id, pageId: inventoryPage.id };
+    for (const [policy, expected] of [['carryForward', '130.00'], ['sameDay', '90.00']]) {
+      const { data: revision } = await superAdmin('POST', `/api/analytics-model/${dashboard.id}/measures`, { status: 201, body: {
+        name: `Stock ${policy}`, expected, evidence: 'Fixture ledger at business close, breaking timestamp ties by ID.',
+        definition: { table: inventory, field: 'quantity', function: 'SUM', description: 'Latest stock per SKU and warehouse.',
+          dateField, filters: [], rollingSnapshot: { asOfDate: day, policy, entityKeys: ['sku', 'warehouse'], tieBreaker: 'id' } }
+      } });
+      assert.deepEqual(revision.evidence.snapshot, { asOfDate: day, policy });
+      const queryConfig = { baseTable: inventory, measureRevisionId: revision.id };
+      const { data: widget } = await superAdmin('POST', `/api/pages/${inventoryPage.id}/widgets`, { status: 201, body: {
+        queryConfig, title: `Stock ${policy}`, type: 'kpi'
+      } });
+      const runtime = runtimeFor(day);
+      const draft = { dashboardId: dashboard.id, queryConfig, runtime, presentation: { widgetType: 'kpi' } };
+      const saved = { ...scope, widgetId: widget.id, runtime };
+      const preview = await superAdmin('POST', '/api/widgets/preview', { body: draft });
+      const batch = await superAdmin('POST', '/api/widgets/query-batch', { body: { ...scope, widgets: [{ id: widget.id }], runtime } });
+      for (const result of [preview.data, batch.data.results[widget.id]]) {
+        assert.deepEqual(result.snapshot, { asOfDate: day, policy });
+        assert.equal(result.data[0].metric_val, expected);
+      }
+      const { data: linked } = await saveReport(`Stock ${policy}`, {
+        baseTable: inventory, columnsJson: [{ table: inventory, field: 'quantity', measureRevisionId: revision.id }]
+      });
+      const fromReport = await superAdmin('GET', `/api/reports/${linked.id}/query?asOf=${day}`);
+      assert.equal(fromReport.data.data[0][`${inventory}.quantity`], expected);
+      for (const csv of [
+        await superAdmin('POST', '/api/widgets/export', { body: saved }),
+        await superAdmin('GET', `/api/reports/${linked.id}/export?asOf=${day}`)
+      ]) {
+        assert.equal(csv.asOf, day);
+        assert.equal(csv.snapshotPolicy, policy);
+        assert.equal(csv.data.split('\n').at(-1), `"${expected}"`);
+      }
+      const previousDay = await superAdmin('GET', `/api/reports/${linked.id}/query?asOf=2025-03-01`);
+      assert.equal(previousDay.data.data[0][`${inventory}.quantity`], '140.00');
+      const unknown = await superAdmin('POST', '/api/widgets/query', { body: { ...saved, runtime: runtimeFor('2025-03-03') } });
+      assert.equal(unknown.data.data[0].metric_val, null);
+      if (policy === 'carryForward') {
+        await superAdmin('GET', `/api/reports/${linked.id}/query?asOf=${day}&asOf=2025-03-01`, { status: 400 });
+        const { data: grouped } = await superAdmin('POST', '/api/widgets/preview', { body: { ...draft, presentation: { widgetType: 'table' },
+          queryConfig: { ...queryConfig, dimensions: [{ table: inventory, field: 'warehouse', key: 'warehouse' }],
+            filters: [{ table: inventory, field: 'state', operator: 'equals', value: 'open' }] }
+        } });
+        assert.deepEqual(grouped.data, [{ warehouse: 'west', metric_val: '40.00' }]);
+      }
+    }
+  });
+
+  await t.test('typed SQL parameters bind before aggregation across preview, dashboard, reports and CSV', async () => {
+    const threshold = '9007199254740992.01';
+    const sql = `WITH selected AS (
+      SELECT order_id FROM dm_payments WHERE payment_status = :state
+    )
+    SELECT COUNT(*) AS total, MIN(:amount) AS exact_amount, MIN(':unused') AS literal
+    FROM selected WHERE :amount > 9007199254740992.00`;
+    const sqlParameters = [
+      { name: 'state', type: 'text', defaultValue: 'SUCCESS' },
+      { name: 'amount', type: 'decimal', defaultValue: threshold }
+    ];
+    const exact = `${threshold}${'0'.repeat(28)}`;
+    const body = { dashboardId: dashboard.id, sql, sqlParameters };
+    const result = await superAdmin('POST', '/api/reports/sql-preview', { body });
+    assert.deepEqual(result.data.data, [{ total: 16, exact_amount: exact, literal: ':unused' }]);
+    const invalid = await superAdmin('POST', '/api/reports/sql-preview', { status: 400, body: { ...body,
+      sqlParameters: [sqlParameters[0], { ...sqlParameters[1], defaultValue: '9e15' }]
+    } });
+    assert.equal(invalid.data.code, 'SQL_PARAMETER_REVIEW_REQUIRED');
+    const { data: authored } = await saveReport('Named parameters', { customSql: sql, filtersJson: { sqlParameters } });
+    assert.deepEqual((await superAdmin('GET', `/api/reports/${authored.id}/query`)).data.data, result.data.data);
+    assert.equal((await superAdmin('GET', `/api/reports/${authored.id}/export`)).data.split('\n').at(-1), `"16","${exact}",":unused"`);
+
+    const { data: sqlPage } = await superAdmin('POST', '/api/pages', { status: 201, body: {
+      dashboardId: dashboard.id, name: 'Parameterized payments',
+      slicers: [{ id: 'payment-state', type: 'dropdown', table: 'payments', field: 'payment_status', label: 'Payment status' }]
+    } });
+    const scope = { dashboardId: dashboard.id, pageId: sqlPage.id };
+    const queryConfig = { baseTable: 'custom_sql', customSql: sql, valueField: 'total',
+      sqlParameters: [{ ...sqlParameters[0], binding: { table: 'payments', field: 'payment_status', part: 'value' } }, sqlParameters[1]] };
+    const { data: widget } = await superAdmin('POST', `/api/pages/${sqlPage.id}/widgets`, { status: 201, body: {
+      queryConfig, title: 'Payment status count', type: 'kpi'
+    } });
+    const runtime = { slicers: [{ table: 'payments', field: 'payment_status', operator: 'in', value: ['PENDING'] }] };
+    const draft = { dashboardId: dashboard.id, queryConfig, runtime, presentation: { widgetType: 'kpi' } };
+    const preview = await superAdmin('POST', '/api/widgets/preview', { body: draft });
+    const batch = await superAdmin('POST', '/api/widgets/query-batch', { body: { ...scope, widgets: [{ id: widget.id }], runtime } });
+    const saved = { ...scope, widgetId: widget.id, runtime };
+    assert.equal(Object.values(preview.data.data[0])[0], 1);
+    assert.deepEqual(batch.data.results[widget.id].data, preview.data.data);
+    assert.equal((await superAdmin('POST', '/api/widgets/export', { body: saved })).data.split('\n').at(-1), '"1"');
+    assert.equal(Object.values((await superAdmin('POST', '/api/widgets/query', { body: { ...saved, runtime: {} } })).data.data[0])[0], 16);
+    const multiple = { slicers: [{ ...runtime.slicers[0], value: ['PENDING', 'SUCCESS'] }] };
+    await superAdmin('POST', '/api/widgets/export', { status: 400, body: { ...saved, runtime: multiple } });
   });
 
   await t.test('BI-09 blocks disconnected active filters across preview, saved widgets and CSV', async t => {

@@ -1,4 +1,5 @@
 import api from './api';
+import type { SnapshotContext } from './biTypes';
 
 export interface MeasureDefinition {
   table: string;
@@ -6,6 +7,7 @@ export interface MeasureDefinition {
   function: 'SUM' | 'COUNT' | 'COUNT_DISTINCT' | 'AVG' | 'MIN' | 'MAX' | 'SUM_RATIO';
   denominator?: string;
   snapshotDate?: string;
+  rollingSnapshot?: SnapshotContext & { entityKeys: string[]; tieBreaker: string };
   dateField?: string;
   currencyCode?: string;
   description: string;
@@ -17,7 +19,7 @@ export interface MeasureRevision {
   name: string;
   revision: number;
   definition: MeasureDefinition;
-  evidence: { expected: string | null; observed: string | null; reference: string };
+  evidence: { expected: string | null; observed: string | null; reference: string; snapshot?: SnapshotContext };
   createdAt: string;
 }
 

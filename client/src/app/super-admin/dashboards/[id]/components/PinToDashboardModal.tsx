@@ -4,7 +4,8 @@ import React, { useId, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Pin, Sparkles, X } from 'lucide-react';
 import api from '@/lib/api';
-import { DashboardPageModel, WidgetQueryConfig, WidgetType } from '@/lib/biTypes';
+import { DashboardPageModel, type SqlParameter, WidgetQueryConfig, WidgetType } from '@/lib/biTypes';
+import { parseSqlParameterDraft, storedSqlParameterDraft } from '@/lib/sqlParameterDraft';
 import { getApiErrorMessage } from '@/lib/types';
 import { ReportColumnItem, ReportFilterItem, ReportJoinItem, ReportRecord } from './reportPresetMapper';
 
@@ -12,6 +13,7 @@ export interface PinSourceSql {
   kind: 'sql';
   title: string;
   sql: string;
+  sqlParameters?: SqlParameter[];
   columns: Array<{ name: string; displayName: string; type?: string }>;
 }
 
@@ -113,10 +115,13 @@ export default function PinToDashboardModal({
 
       if (source.kind === 'sql' || source.report.customSql) {
         const sqlText = source.kind === 'sql' ? source.sql : (source.report.customSql || '');
+        const sqlParameters = source.kind === 'sql' ? source.sqlParameters :
+          parseSqlParameterDraft(storedSqlParameterDraft(source.report.filtersJson));
         if (widgetType === 'kpi') {
           queryConfig = {
             baseTable: 'custom_sql',
             customSql: sqlText,
+            sqlParameters,
             valueField: effectiveValueCol || undefined,
             metrics: [
               {
@@ -133,12 +138,14 @@ export default function PinToDashboardModal({
           queryConfig = {
             baseTable: 'custom_sql',
             customSql: sqlText,
+            sqlParameters,
             limit: 25
           };
         } else {
           queryConfig = {
             baseTable: 'custom_sql',
             customSql: sqlText,
+            sqlParameters,
             labelField: effectiveLabelCol || undefined,
             valueField: effectiveValueCol || undefined,
             dimensions: [
@@ -303,7 +310,7 @@ export default function PinToDashboardModal({
           customSql: source.sql,
           columnsJson: JSON.stringify(colsJson),
           joinsJson: '[]',
-          filtersJson: '[]'
+          filtersJson: source.sqlParameters?.length ? { sqlParameters: source.sqlParameters } : []
         });
         savedReport = true;
       }
