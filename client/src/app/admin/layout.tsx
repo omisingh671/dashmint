@@ -3,8 +3,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Layers, PanelsTopLeft, Search, Table } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronRight, Layers, PanelsTopLeft, Search, Table } from 'lucide-react';
 import WorkspaceShell, { SidebarGroupButton, SidebarLink, type SidebarNavigation, type WorkspaceUser } from '@/components/WorkspaceShell';
+import { SuperAdminPlatformLinks } from '@/components/SuperAdminSidebarNav';
 import api from '@/lib/api';
 import { formatDisplayName } from '@/lib/utils';
 import type { SchemaModelMeta } from '@/lib/types';
@@ -108,10 +109,13 @@ function AdminWorkspace({ user, children, onLogout }: { user: WorkspaceUser; chi
       onLogout={onLogout}
       navigation={({ collapsed, onNavigate, expand }: SidebarNavigation) => (
         <>
-          <div className="space-y-1">
-            {user.globalRole === 'SUPER_ADMIN' && <SidebarLink href="/super-admin" label="Main Control Hub" icon={LayoutDashboard} collapsed={collapsed} onNavigate={onNavigate} />}
-            <SidebarLink href="/admin" label="Dashboards and Reports" icon={PanelsTopLeft} active={pathname === '/admin'} collapsed={collapsed} onNavigate={onNavigate} />
-          </div>
+          {user.globalRole === 'SUPER_ADMIN' ? (
+            <SuperAdminPlatformLinks pathname={pathname} collapsed={collapsed} onNavigate={onNavigate} />
+          ) : (
+            <div className="space-y-1">
+              <SidebarLink href="/admin" label="Dashboards and Reports" icon={PanelsTopLeft} active={pathname === '/admin'} collapsed={collapsed} onNavigate={onNavigate} />
+            </div>
+          )}
           {dashboardId && dashboard.data && !dashboard.isError && (collapsed ? (
             <div className="border-t border-sidebar-border pt-3">
               <SidebarGroupButton label="Dashboard Reports and Tables" icon={BarChart3} onClick={() => expand('dashboard')} />

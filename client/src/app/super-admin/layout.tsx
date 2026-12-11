@@ -3,18 +3,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { Database, LayoutDashboard, Pin, Server, Users } from 'lucide-react';
+import { Pin } from 'lucide-react';
 import WorkspaceShell, { SidebarGroupButton, SidebarLink, type WorkspaceUser } from '@/components/WorkspaceShell';
+import { SuperAdminPlatformLinks } from '@/components/SuperAdminSidebarNav';
 import api from '@/lib/api';
 import { PinnedSourcesContext, usePinnedSourcePreference } from '@/lib/pinnedSources';
 import type { DataSourceSummary } from '@/lib/types';
-
-const platformLinks = [
-  { label: 'Main Hub', href: '/super-admin', icon: LayoutDashboard },
-  { label: 'Data Sources', href: '/super-admin/data-sources', icon: Server },
-  { label: 'Dashboards', href: '/super-admin/dashboards', icon: Database },
-  { label: 'Admin Users', href: '/super-admin/admins', icon: Users }
-];
 
 function SuperAdminWorkspace({ user, children, onLogout }: {
   user: WorkspaceUser;
@@ -46,19 +40,7 @@ function SuperAdminWorkspace({ user, children, onLogout }: {
         action={<span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-success-soft px-2.5 py-1 text-xs font-semibold text-success-ink"><span aria-hidden="true" className="size-1.5 rounded-full bg-success" />System Live</span>}
         navigation={({ collapsed, onNavigate, expand }) => (
           <>
-            <div className="space-y-1">
-              {!collapsed && <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-rail-muted">Platform</p>}
-              {platformLinks.map(link => (
-                <SidebarLink
-                  key={link.href}
-                  {...link}
-                  active={pathname === link.href || (link.href !== '/super-admin' && pathname.startsWith(link.href + '/'))}
-                  current={pathname === link.href}
-                  collapsed={collapsed}
-                  onNavigate={onNavigate}
-                />
-              ))}
-            </div>
+            <SuperAdminPlatformLinks pathname={pathname} collapsed={collapsed} onNavigate={onNavigate} />
             {pinned.length > 0 && (
               <div data-sidebar-section="pins" className="space-y-1 border-t border-sidebar-border pt-3">
                 {collapsed ? (
