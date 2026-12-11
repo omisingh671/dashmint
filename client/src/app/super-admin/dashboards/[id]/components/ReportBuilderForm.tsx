@@ -95,6 +95,7 @@ export default function ReportBuilderForm({
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const joinId = useId();
   const visibleModels = models.filter(m => m.isVisible);
+  const reportTables = new Set([reportBaseTable, ...reportJoins.map(join => join.relatedTable)].filter(Boolean));
   const updateJoin = (index: number, changes: Partial<ReportJoinItem>) => {
     setReportJoins(current => current.map((join, position) => position === index ? { ...join, ...changes } : join));
   };
@@ -446,7 +447,7 @@ export default function ReportBuilderForm({
               <h3 className="text-sm font-bold text-text-main">Select Columns to display</h3>
 
               <div className="space-y-4">
-                {Array.from(new Set([reportBaseTable, ...reportJoins.map(j => j.relatedTable)].filter(Boolean))).map(tName => {
+                {Array.from(reportTables).map(tName => {
                   const model = models.find(m => m.name === tName);
                   if (!model) return null;
 
@@ -641,6 +642,12 @@ export default function ReportBuilderForm({
                   {reportFilters.map((filter, idx) => {
                     const operatorIsSupported = reportFilterOptions.some(option => option.value === filter.operator);
                     const warningId = `${joinId}-filter-${idx}-warning`;
+                    const fieldKey = `${filter.table}.${filter.field}`;
+                    const savedFieldIsVisible = reportTables.has(filter.table) &&
+                      visibleModels.find(model => model.name === filter.table)?.fields.some(field => field.name === filter.field && field.isVisible);
+                    const columns = savedFieldIsVisible && !reportSelectedColumns.includes(fieldKey)
+                      ? [...reportSelectedColumns, fieldKey]
+                      : reportSelectedColumns;
                     const value = typeof filter.value === 'string' || typeof filter.value === 'number' || typeof filter.value === 'boolean'
                       ? String(filter.value) : '';
                     return (
@@ -649,7 +656,7 @@ export default function ReportBuilderForm({
                           <select
                             required
                             aria-label={`Filter ${idx + 1} column`}
-                            value={filter.table && filter.field ? `${filter.table}.${filter.field}` : ''}
+                            value={columns.includes(fieldKey) ? fieldKey : ''}
                             onChange={(e) => {
                               const [table, field] = e.target.value ? e.target.value.split('.') : ['', ''];
                               updateFilter(idx, { table, field });
@@ -657,7 +664,7 @@ export default function ReportBuilderForm({
                             className="block w-full rounded-xl border border-card-border bg-card-bg py-1.5 px-3 text-xs text-text-main font-semibold"
                           >
                             <option value="">Select Column</option>
-                            {reportSelectedColumns.map((colKey, optionIndex) => {
+                            {columns.map((colKey, optionIndex) => {
                               const [t, f] = colKey.split('.');
                               const friendlyT = models.find(m => m.name === t)?.displayName || t;
                               const friendlyF = models.find(m => m.name === t)?.fields?.find(fld => fld.name === f)?.displayName || f;

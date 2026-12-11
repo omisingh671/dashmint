@@ -56,16 +56,19 @@ export function requireGlobalRole(roles: GlobalRole[]) {
   };
 }
 
-export function readDashboardPermissions(permissionsJson: string): { read: boolean; export: boolean } | null {
+type DashboardAction = 'read' | 'export' | 'detail';
+
+export function readDashboardPermissions(permissionsJson: string): Record<DashboardAction, boolean> | null {
   try {
     const permissions = JSON.parse(permissionsJson);
-    return { read: permissions?.read === true, export: permissions?.export === true };
+    const read = permissions?.read === true;
+    return { read, export: permissions?.export === true, detail: read && (!Object.hasOwn(permissions, 'detail') || permissions.detail === true) };
   } catch {
     return null;
   }
 }
 
-export function requireDashboardAccess(action: 'read' | 'export', ...additionalActions: Array<'read' | 'export'>) {
+export function requireDashboardAccess(action: DashboardAction, ...additionalActions: DashboardAction[]) {
   return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     if (!req.user) {
       return res.status(401).json({ error: 'Unauthenticated' });

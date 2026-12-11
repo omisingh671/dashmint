@@ -87,6 +87,8 @@ export default function SlicerBar({
   onResetNotice
 }: SlicerBarProps) {
   const dateRange = useBiFilterStore((s) => s.dateRange);
+  const roleDateRanges = useBiFilterStore((s) => s.roleDateRanges);
+  const setRoleDateRange = useBiFilterStore((s) => s.setRoleDateRange);
   const setDatePreset = useBiFilterStore((s) => s.setDatePreset);
   const setCustomDateRange = useBiFilterStore((s) => s.setCustomDateRange);
   const dropdownSelections = useBiFilterStore((s) => s.dropdownSelections);
@@ -94,12 +96,13 @@ export default function SlicerBar({
   const clearCrossFilter = useBiFilterStore((s) => s.clearCrossFilter);
   const resetAllFilters = useBiFilterStore((s) => s.resetAllFilters);
 
-  const dateSlicer = slicers.find(s => s.type === 'dateRange');
+  const [dateSlicer, ...extraDates] = slicers.filter(s => s.type === 'dateRange');
   const dropdownSlicers = slicers.filter(s => s.type === 'dropdown');
   const defaultDatePreset = dateSlicer?.defaultPreset || 'all';
 
   const hasActiveFilters =
     (Boolean(dateSlicer) && dateRange.preset !== defaultDatePreset) ||
+    extraDates.some(slicer => roleDateRanges[slicer.id]?.from || roleDateRanges[slicer.id]?.to) ||
     dropdownSlicers.some(slicer => (dropdownSelections[slicer.id]?.length ?? 0) > 0) ||
     crossFilter !== null;
 
@@ -121,6 +124,10 @@ export default function SlicerBar({
   if (crossFilter) {
     activeContextItems.push(`Chart: ${crossFilter.label}`);
   }
+  for (const slicer of extraDates) {
+    const range = roleDateRanges[slicer.id];
+    if (range?.from || range?.to) activeContextItems.push(`${slicer.label}: ${range.from || '…'} to ${range.to || '…'}`);
+  }
 
   if (slicers.length === 0 && !crossFilter && !filterNotice) return null;
 
@@ -138,7 +145,7 @@ export default function SlicerBar({
 
             {dateSlicer && (
               <div className="flex flex-wrap items-center gap-2 max-w-full">
-                <div className="flex flex-wrap items-center gap-1 bg-surface-hover p-1 rounded-xl border border-card-border max-w-full">
+                <div role="group" aria-label={dateSlicer.label} className="flex flex-wrap items-center gap-1 bg-surface-hover p-1 rounded-xl border border-card-border max-w-full">
                   <Calendar className="h-3.5 w-3.5 text-accent ml-1.5 mr-0.5 shrink-0" />
                   {DATE_PRESETS.map((p) => (
                     <button
@@ -160,6 +167,7 @@ export default function SlicerBar({
                   <div className="flex items-center gap-1.5 text-xs">
                     <input
                       type="date"
+                      aria-label={`${dateSlicer.label} start date`}
                       value={dateRange.from}
                       onChange={(e) => setCustomDateRange(e.target.value, dateRange.to)}
                       className="border border-card-border rounded-lg px-2 py-1 text-xs bg-card-bg"
@@ -167,6 +175,7 @@ export default function SlicerBar({
                     <span className="text-text-muted">to</span>
                     <input
                       type="date"
+                      aria-label={`${dateSlicer.label} end date`}
                       value={dateRange.to}
                       onChange={(e) => setCustomDateRange(dateRange.from, e.target.value)}
                       className="border border-card-border rounded-lg px-2 py-1 text-xs bg-card-bg"
@@ -175,6 +184,19 @@ export default function SlicerBar({
                 )}
               </div>
             )}
+
+            {extraDates.map(slicer => {
+              const { from = '', to = '' } = roleDateRanges[slicer.id] ?? {};
+              return (
+                <fieldset key={slicer.id} className="flex flex-wrap gap-2 rounded-lg border border-card-border px-2 pb-1 text-xs">
+                  <legend className="px-1 font-semibold text-text-muted">{slicer.label}</legend>
+                  <label>From <input type="date" className="rounded border border-card-border bg-card-bg" value={from}
+                    max={to || undefined} onChange={event => setRoleDateRange(slicer.id, event.target.value, to)} /></label>
+                  <label>To <input type="date" className="rounded border border-card-border bg-card-bg" value={to}
+                    min={from || undefined} onChange={event => setRoleDateRange(slicer.id, from, event.target.value)} /></label>
+                </fieldset>
+              );
+            })}
 
             {dropdownSlicers.map((s) => (
               <DropdownSlicer key={s.id} dashboardId={dashboardId} pageId={pageId} slicer={s} />

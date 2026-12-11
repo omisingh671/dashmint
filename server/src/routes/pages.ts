@@ -13,6 +13,7 @@ import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
 import { widgetQueryConfigSchema } from '../lib/widgetConfig.js';
 import { prepareWidgetCsv, type WidgetRuntimeParams } from '../services/biQuery.js';
 import { readSavedWidgetConfig } from '../services/savedWidgets.js';
+import { RestrictedSqlError } from '../services/restrictedSql.js';
 
 class WidgetConfigurationError extends Error {}
 
@@ -27,7 +28,7 @@ async function validateWidgetConfig(dashboardId: string, input: unknown, widgetT
     const { data } = parsed;
     if (data.customSql?.trim()) {
       data.customSql = assertSafeReadOnlySelectSql(data.customSql);
-    } else if (!data.dimensions?.length && !data.metrics?.length) {
+    } else if (!data.dimensions?.length && !data.metrics?.length && !data.measureRevisionId) {
       throw new WidgetConfigurationError('Select at least one field or measure for this widget.');
     }
     const visual: unknown = typeof visualInput === 'string' ? JSON.parse(visualInput) : visualInput;
@@ -41,7 +42,7 @@ async function validateWidgetConfig(dashboardId: string, input: unknown, widgetT
     }
     return JSON.stringify({ ...(config as Record<string, unknown>), ...(data.customSql ? { customSql: data.customSql } : {}) });
   } catch (error) {
-    if (error instanceof WidgetConfigurationError) throw error;
+    if (error instanceof WidgetConfigurationError || error instanceof RestrictedSqlError) throw error;
     throw new WidgetConfigurationError(error instanceof Error ? error.message : 'The widget query could not be validated.');
   }
 }
@@ -252,6 +253,7 @@ router.post(
 
       return res.status(201).json(widget);
     } catch (error) {
+      if (error instanceof RestrictedSqlError) return res.status(422).json({ code: error.code, error: error.message });
       if (error instanceof WidgetConfigurationError) return res.status(400).json({ error: error.message });
       console.error('Create widget error:', error);
       return res.status(500).json({ error: 'Internal server error' });
@@ -314,6 +316,7 @@ router.put(
 
       return res.json(updated);
     } catch (error) {
+      if (error instanceof RestrictedSqlError) return res.status(422).json({ code: error.code, error: error.message });
       if (error instanceof WidgetConfigurationError) return res.status(400).json({ error: error.message });
       console.error('Update widget error:', error);
       return res.status(500).json({ error: 'Internal server error' });

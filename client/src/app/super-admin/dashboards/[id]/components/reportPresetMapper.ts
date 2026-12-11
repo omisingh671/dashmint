@@ -36,6 +36,7 @@ export function readReportFilterDrafts(input: unknown): ReportFilterDraft[] {
 }
 
 export interface ReportColumnItem {
+  measureRevisionId?: string;
   table: string;
   field: string;
   alias: string;

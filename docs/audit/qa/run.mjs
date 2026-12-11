@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import mysql from 'mysql2/promise';
+import { auditSourceId, bindAuditSqlFixture } from '../../../server/test/restricted-sql-fixture.mjs';
 
 const api = new URL(process.env.DASHMINT_AUDIT_API ?? 'http://127.0.0.1:15084');
 const port = Number(process.env.DASHMINT_AUDIT_MYSQL_PORT ?? 13389);
@@ -63,6 +64,10 @@ try {
   compare('ING-01', ok(tested).tableCount, 12, 'Live MySQL connectivity and base table count');
   compare('ING-02', (await request('POST', '/data-sources/test', { ...connection, password: 'wrong-audit-password' })).status, 400);
   const source = ok(await createSource('Audit business fixtures'), 201);
+  await bindAuditSqlFixture(port, source, auditSourceId, async operator => {
+    await operator.query('CREATE SQL SECURITY DEFINER VIEW dashmint_audit_customer.dm_audit_sales AS SELECT status, total_amount FROM dashmint_audit_customer.sales_orders');
+    await operator.query('CREATE SQL SECURITY DEFINER VIEW dashmint_audit_customer.dm_audit_campaign AS SELECT channel, leads, clicks FROM dashmint_audit_customer.campaign_daily');
+  });
   const scan = await request('POST', `/data-sources/${source.id}/introspect`, {});
   const scanned = ok(scan);
   results.bench.schemaScanMs = scan.ms;
@@ -118,15 +123,16 @@ try {
   const multiHop = { ...safeJoin, joins: [salesJoin, orderCustomerJoin] };
   compare('CAL-25', numeric(await runMetric(multiHop)), numeric(safeJoinOracle.total),
     'The line-grain measure survives a hop through orders to unique customers');
-  const sqlKpi = { baseTable: 'custom_sql', customSql: 'SELECT SUM(total_amount) AS total FROM sales_orders', metrics: [aggregate('custom_sql', 'total', 'NONE')] };
+  const sqlKpi = { baseTable: 'custom_sql', customSql: 'SELECT SUM(total_amount) AS total FROM dm_audit_sales', valueField: 'total', metrics: [aggregate('custom_sql', 'total', 'NONE')] };
   const sqlFiltered = await widget(sqlKpi, { slicers: [paid] });
   compare('CAL-05', [sqlFiltered.status, /cannot apply the active filters/.test(sqlFiltered.data.error ?? ''),
     (await widgetExport(sqlKpi, { slicers: [paid] })).status, numeric(await runMetric(sqlKpi))],
     [400, true, 400, numeric(expected.sales_all)]);
   const unrelated = { slicers: [filter('campaign_daily', 'channel', 'Search')] };
-  const unrelatedResult = ok(await widget(sales, unrelated));
-  compare('CAL-06', [unrelatedResult.unappliedFilters, (await widgetExport(sales, unrelated)).status],
-    [['campaign_daily.channel'], 400], 'An unrelated filter is disclosed and cannot be silently omitted from CSV');
+  const unrelatedResult = await widget(sales, unrelated);
+  compare('CAL-06', [unrelatedResult.status, /campaign_daily\.channel/.test(unrelatedResult.data.error ?? ''),
+    (await widgetExport(sales, unrelated)).status],
+    [400, true, 400], 'A disconnected filter blocks data in both preview and CSV');
   const nullCount = { baseTable: 'sales_orders', metrics: [aggregate('sales_orders', 'total_amount', 'COUNT')] };
   compare('CAL-07', numeric(await runMetric(nullCount)), numeric(expected.sales_known_amounts));
   compare('CAL-08', numeric(await runMetric(sales)), numeric(expected.sales_all), 'Raw source semantics retain duplicate external references');
@@ -152,7 +158,7 @@ try {
   const financeTable = ok(await request('GET', '/query/' + dashboardId + '/financial_entries?sortBy=id&sortOrder=DESC&limit=1'));
   compare('CAL-13', numeric(financeTable.data[0].id), numeric(expected.financial_large_id));
   compare('CAL-22', await runMetric(sales, { slicers: [filter('sales_orders', 'status', 'UNMAPPED_STATUS')] }), null);
-  const sqlNull = { ...sqlKpi, customSql: "SELECT SUM(total_amount) AS total FROM sales_orders WHERE status = 'UNMAPPED_STATUS'" };
+  const sqlNull = { ...sqlKpi, customSql: "SELECT SUM(total_amount) AS total FROM dm_audit_sales WHERE status = 'UNMAPPED_STATUS'" };
   compare('CAL-23', await runMetric(sqlNull), null, 'A custom SQL KPI also preserves SQL NULL');
   compare('CAL-24', (await widget(sales, { slicers: [filter('sales_orders', 'ordered_at', '2026-02-31', 'between', '2026-02-31')] })).status, 400);
   const [utc] = await db.query("SELECT DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%s') AS iso FROM financial_entries ORDER BY id DESC LIMIT 1");
@@ -162,7 +168,7 @@ try {
   const hr = { baseTable: 'payroll_snapshots', metrics: [aggregate('payroll_snapshots', 'staff_code', 'COUNT_DISTINCT')],
     filters: [filter('payroll_snapshots', 'pay_month', '2026-11-01'), filter('payroll_snapshots', 'employment_state', 'ACTIVE')] };
   compare('CAL-16', numeric(await runMetric(hr)), numeric(expected.hr_active_nov));
-  const marketing = ok(await executeSql("SELECT channel, CAST(SUM(leads) / NULLIF(SUM(clicks), 0) AS DECIMAL(12,8)) AS rate FROM campaign_daily GROUP BY channel"));
+  const marketing = ok(await executeSql("SELECT channel, CAST(SUM(leads) / NULLIF(SUM(clicks), 0) AS DECIMAL(12,8)) AS rate FROM dm_audit_campaign GROUP BY channel"));
   compare('CAL-17', [numeric(marketing.data.find(row => row.channel === 'Search').rate), marketing.data.find(row => row.channel === 'Referral').rate],
     [expected.marketing_search_conversion, expected.marketing_zero_denominator]);
   const ops = { baseTable: 'shipment_events', metrics: [aggregate('shipment_events', 'delivery_minutes', 'AVG')] };

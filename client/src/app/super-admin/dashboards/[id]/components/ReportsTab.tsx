@@ -1,5 +1,7 @@
 'use client';
 
+import { storedSqlParameterDraft, storedSqlTemplateRevisionId } from '@/lib/sqlParameterDraft';
+
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -78,6 +80,8 @@ interface StoredReportDraft {
   sqlName: string;
   sqlDescription: string;
   sqlText: string;
+  sqlParametersText?: string;
+  sqlTemplateRevisionId?: string;
   sqlDirty?: boolean;
 }
 
@@ -200,6 +204,8 @@ function createDraftFromReport(report: ReportRecord): StoredReportDraft {
       sqlName: report.name,
       sqlDescription: report.description || '',
       sqlText: report.customSql,
+      sqlParametersText: storedSqlParameterDraft(report.filtersJson),
+      sqlTemplateRevisionId: storedSqlTemplateRevisionId(report.filtersJson),
       sqlDirty: false
     };
   }
@@ -680,13 +686,15 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
       return;
     }
 
+    const savedColumns = safeParseJson<ReportColumnItem[]>(editingReport?.columnsJson ?? '[]', []);
     const cols: ReportColumnItem[] = activeDraft.reportSelectedColumns.map(colStr => {
       const [table, field] = colStr.split('.');
       return {
         table,
         field,
         alias: activeDraft.reportColumnAliases[colStr] || '',
-        function: activeDraft.reportColumnFunctions[colStr] || 'NONE'
+        function: activeDraft.reportColumnFunctions[colStr] || 'NONE',
+        measureRevisionId: savedColumns.find(column => `${column.table}.${column.field}` === colStr)?.measureRevisionId
       };
     });
 
@@ -754,7 +762,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
   };
 
   const handleSqlDraftChange = useCallback(
-    (sqlDraft: { name: string; description: string; sql: string; isDirty: boolean }) => {
+    (sqlDraft: { name: string; description: string; sql: string; parameters: string; templateRevisionId: string; isDirty: boolean }) => {
       setStoredDraft((prev) => {
         const base =
           prev ||
@@ -765,6 +773,8 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
           base.sqlName === sqlDraft.name &&
           base.sqlDescription === sqlDraft.description &&
           base.sqlText === sqlDraft.sql &&
+          (base.sqlParametersText ?? '[]') === sqlDraft.parameters &&
+          (base.sqlTemplateRevisionId ?? '') === sqlDraft.templateRevisionId &&
           Boolean(base.sqlDirty) === sqlDraft.isDirty
         ) {
           return prev;
@@ -774,6 +784,8 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
           sqlName: sqlDraft.name,
           sqlDescription: sqlDraft.description,
           sqlText: sqlDraft.sql,
+          sqlParametersText: sqlDraft.parameters,
+          sqlTemplateRevisionId: sqlDraft.templateRevisionId,
           sqlDirty: sqlDraft.isDirty
         };
         writeStoredDraft(dashboardId, next);
@@ -850,19 +862,6 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
             <div className="bg-card-bg border border-card-border rounded-2xl p-2 inline-flex flex-wrap items-center gap-1.5 shadow-xs">
               <button
                 type="button"
-                onClick={() => switchBuilderMode('sql')}
-                aria-pressed={builderMode === 'sql'}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
-                  builderMode === 'sql'
-                    ? 'bg-accent text-on-accent shadow-xs'
-                    : 'text-text-muted hover:text-text-main hover:bg-surface-subtle'
-                }`}
-              >
-                <Database className="h-3.5 w-3.5" />
-                SQL query
-              </button>
-              <button
-                type="button"
                 onClick={() => switchBuilderMode('visual')}
                 aria-pressed={builderMode === 'visual'}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
@@ -873,6 +872,19 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
               >
                 <Sliders className="h-3.5 w-3.5" />
                 Visual builder
+              </button>
+              <button
+                type="button"
+                onClick={() => switchBuilderMode('sql')}
+                aria-pressed={builderMode === 'sql'}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
+                  builderMode === 'sql'
+                    ? 'bg-accent text-on-accent shadow-xs'
+                    : 'text-text-muted hover:text-text-main hover:bg-surface-subtle'
+                }`}
+              >
+                <Database className="h-3.5 w-3.5" />
+                SQL query
               </button>
             </div>
           )}
@@ -890,6 +902,10 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 baselineName={editingReport?.name || ''}
                 baselineDescription={editingReport?.description || ''}
                 baselineSql={editingReport?.customSql || undefined}
+                initialParameters={activeDraft.sqlParametersText ?? storedSqlParameterDraft(editingReport?.filtersJson)}
+                baselineParameters={storedSqlParameterDraft(editingReport?.filtersJson)}
+                initialTemplateRevisionId={activeDraft.sqlTemplateRevisionId ?? storedSqlTemplateRevisionId(editingReport?.filtersJson)}
+                baselineTemplateRevisionId={storedSqlTemplateRevisionId(editingReport?.filtersJson)}
                 onDraftChange={handleSqlDraftChange}
                 onSaved={(msg) => {
                   setReportsSuccess(msg);

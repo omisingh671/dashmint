@@ -7,17 +7,35 @@ import {
   getReportRecords, prepareReportRecords, ReportFilterReviewRequired, ReportJoinReviewRequired, ReportSourceUnavailable
 } from '../services/query.js';
 import { isMissingMySqlObject } from '../lib/customerMysql.js';
-import { executeCustomSqlReport, prepareCustomSqlReport } from '../services/customSql.js';
+import { executeCustomSqlReport, prepareCustomSqlReport, verifyDashboardSql } from '../services/customSql.js';
+import { restrictedSqlError } from '../services/restrictedSql.js';
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
 import { sendCsv } from '../services/csv.js';
 import { ReportGrainError } from '../services/reportGrain.js';
 import { CurrencyScopeError } from '../services/currencyScope.js';
+import { MeasureReviewRequired } from '../services/semanticMeasures.js';
+import { readReportSqlInputs, SqlParameterError } from '../lib/sqlParameters.js';
 
 const router = Router();
 const unusableSourceResponse = {
   code: 'REPORT_SOURCE_UNAVAILABLE',
   error: 'This report references a table or field that is unavailable. Ask a super admin to review the connected source and report fields.'
 };
+
+function sqlReviewResponse(error: unknown, status: number, isAuthor: boolean, res: Response) {
+  if (error instanceof SqlParameterError) {
+    res.status(status).json({ code: 'SQL_PARAMETER_REVIEW_REQUIRED', error: isAuthor ? error.message : 'A report SQL parameter requires author review.' });
+    return true;
+  }
+  if (error instanceof MeasureReviewRequired) {
+    res.status(status).json({ code: 'MEASURE_REVIEW_REQUIRED', error: isAuthor ? error.message : 'A report measure requires author review.' });
+    return true;
+  }
+  const issue = restrictedSqlError(error);
+  if (!issue) return false;
+  res.status(status).json({ code: issue.code, error: isAuthor ? issue.message : 'This SQL report requires source review by a super admin.' });
+  return true;
+}
 
 function isReportReviewRequired(error: unknown): error is ReportFilterReviewRequired | ReportJoinReviewRequired {
   return error instanceof ReportFilterReviewRequired || error instanceof ReportJoinReviewRequired;
@@ -50,10 +68,9 @@ function reportJson(value: unknown, fallback = '[]') {
   return value === undefined ? fallback : typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-async function validateStructuredReport(report: Parameters<typeof prepareReportRecords>[0], customSql: string | null) {
-  if (!customSql) {
-    await prepareReportRecords(report, {});
-  }
+async function validateReportDefinition(report: Parameters<typeof prepareReportRecords>[0], customSql: string | null) {
+  if (customSql) await verifyDashboardSql(report.dashboardId, customSql, readReportSqlInputs(report.filtersJson));
+  else await prepareReportRecords(report, {});
 }
 
 // GET /api/reports - Lists reports
@@ -314,13 +331,14 @@ router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
 
 // POST /api/reports/sql-preview - Execute a safe read-only SELECT query preview (SUPER_ADMIN only)
 router.post('/sql-preview', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
-  const { dashboardId, sql, page, limit, search, sortBy, sortOrder } = req.body;
+  const { dashboardId, sql, page, limit, search, sortBy, sortOrder, sqlParameters = [], sqlTemplateRevisionId } = req.body;
   if (!dashboardId || !sql) {
     return res.status(400).json({ error: 'dashboardId and sql are required' });
   }
 
   try {
     const result = await executeCustomSqlReport(dashboardId, sql, {
+      ...readReportSqlInputs(JSON.stringify({ sqlParameters, sqlTemplateRevisionId })),
       page: page ? Number(page) : 1,
       limit: limit ? Number(limit) : 25,
       search: typeof search === 'string' ? search : undefined,
@@ -329,6 +347,7 @@ router.post('/sql-preview', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (
     });
     return res.json(result);
   } catch (error: any) {
+    if (sqlReviewResponse(error, 400, true, res)) return;
     return res.status(400).json({ error: error.message || 'Custom SQL query failed' });
   }
 });
@@ -362,7 +381,7 @@ router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Authen
       defaultSortColumn,
       defaultSortOrder
     };
-    await validateStructuredReport(definition, validatedSql);
+    await validateReportDefinition(definition, validatedSql);
 
     const report = await prisma.report.create({
       data: {
@@ -382,6 +401,7 @@ router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Authen
 
     return res.status(201).json(report);
   } catch (error: any) {
+    if (sqlReviewResponse(error, 422, true, res)) return;
     if (isReportReviewRequired(error)) return res.status(422).json(reportReviewResponse(error, true));
     if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     console.error('Create report error:', error);
@@ -417,7 +437,7 @@ router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Auth
       defaultSortColumn: defaultSortColumn !== undefined ? defaultSortColumn : report.defaultSortColumn,
       defaultSortOrder: defaultSortOrder !== undefined ? defaultSortOrder : report.defaultSortOrder
     };
-    await validateStructuredReport({ ...definition, dashboardId: report.dashboardId }, nextSql);
+    await validateReportDefinition({ ...definition, dashboardId: report.dashboardId }, nextSql);
 
     const updatedReport = await prisma.report.update({
       where: { id },
@@ -438,6 +458,7 @@ router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Auth
 
     return res.json(updatedReport);
   } catch (error) {
+    if (sqlReviewResponse(error, 422, true, res)) return;
     if (isReportReviewRequired(error)) return res.status(422).json(reportReviewResponse(error, true));
     if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     console.error('Update report error:', error);
@@ -497,7 +518,14 @@ router.get('/:id/query', async (req: AuthenticatedRequest, res: Response): Promi
       }
     }
 
+    const { asOf, snapshotFrom } = req.query;
+    if ((asOf !== undefined && (typeof asOf !== 'string' || report.customSql)) ||
+        (snapshotFrom !== undefined && (typeof snapshotFrom !== 'string' || report.customSql))) {
+      return res.status(400).json({ error: 'Provide one start or end date per inventory report date control.' });
+    }
     const queryOpts = {
+      asOf,
+      snapshotFrom,
       page: page ? parseInt(page as string) : undefined,
       limit: limit ? parseInt(limit as string) : undefined,
       search: search as string,
@@ -506,7 +534,9 @@ router.get('/:id/query', async (req: AuthenticatedRequest, res: Response): Promi
     };
 
     const results = report.customSql
-      ? await executeCustomSqlReport(report.dashboardId, report.customSql, queryOpts)
+      ? await executeCustomSqlReport(report.dashboardId, report.customSql, {
+        ...queryOpts, ...readReportSqlInputs(report.filtersJson)
+      })
       : await getReportRecords(report, queryOpts);
 
     if (!isSuper && 'joinWarnings' in results && results.joinWarnings?.length) {
@@ -514,13 +544,14 @@ router.get('/:id/query', async (req: AuthenticatedRequest, res: Response): Promi
     }
     return res.json(results);
   } catch (error: any) {
+    if (sqlReviewResponse(error, 409, isSuper, res)) return;
     if (isReportReviewRequired(error)) return res.status(409).json(reportReviewResponse(error, isSuper));
     if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     if (error instanceof ReportSourceUnavailable || isMissingMySqlObject(error)) {
       return res.status(409).json(unusableSourceResponse);
     }
     console.error('Report query execution error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to execute report query' });
+    return res.status(500).json({ error: isSuper ? error.message || 'Failed to execute report query' : 'Failed to execute report query' });
   }
 });
 
@@ -553,13 +584,22 @@ router.get('/:id/export', async (req: AuthenticatedRequest, res: Response): Prom
       }
     }
 
+    const { asOf, snapshotFrom } = req.query;
+    if ((asOf !== undefined && (typeof asOf !== 'string' || report.customSql)) ||
+        (snapshotFrom !== undefined && (typeof snapshotFrom !== 'string' || report.customSql))) {
+      return res.status(400).json({ error: 'Provide one start or end date per inventory report date control.' });
+    }
     const exportOpts = {
+      asOf,
+      snapshotFrom,
       search: search as string,
       sortBy: sortBy as string,
       sortOrder: sortOrder as 'ASC' | 'DESC'
     };
     const query = report.customSql
-      ? await prepareCustomSqlReport(report.dashboardId, report.customSql, exportOpts)
+      ? await prepareCustomSqlReport(report.dashboardId, report.customSql, {
+        ...exportOpts, ...readReportSqlInputs(report.filtersJson)
+      })
       : await prepareReportRecords(report, exportOpts);
     if (!query?.columns.length) {
       return res.status(400).json({ error: 'No columns available to export' });
@@ -575,6 +615,7 @@ router.get('/:id/export', async (req: AuthenticatedRequest, res: Response): Prom
       req.ip
     ));
   } catch (error: any) {
+    if (sqlReviewResponse(error, 409, req.user?.globalRole === GlobalRole.SUPER_ADMIN, res)) return;
     if (isReportReviewRequired(error)) {
       return res.status(409).json(reportReviewResponse(error, req.user?.globalRole === GlobalRole.SUPER_ADMIN));
     }

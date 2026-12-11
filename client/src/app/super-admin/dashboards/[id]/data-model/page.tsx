@@ -3,13 +3,14 @@
 import React, { Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { FileCode2, GitFork, Table } from 'lucide-react';
+import { Calculator, FileCode2, GitFork, Table } from 'lucide-react';
 import PrismaTab from '../components/PrismaTab';
 import SchemaTab from '../components/SchemaTab';
 import RelationsTab from '../components/RelationsTab';
+import MeasuresTab from '../components/MeasuresTab';
 import { useDashboardConfig } from '../DashboardConfigContext';
 
-type DataModelSection = 'tables' | 'relations' | 'prisma';
+type DataModelSection = 'tables' | 'relations' | 'prisma' | 'measures';
 
 function DataModelContent() {
   const searchParams = useSearchParams();
@@ -17,7 +18,7 @@ function DataModelContent() {
 
   const sectionParam = searchParams.get('section');
   const activeSection: DataModelSection =
-    sectionParam === 'prisma' || sectionParam === 'relations' ? sectionParam : 'tables';
+    sectionParam === 'prisma' || sectionParam === 'relations' || sectionParam === 'measures' ? sectionParam : 'tables';
 
   const baseHref = `/super-admin/dashboards/${dashboardId}/data-model`;
   const subSections: Array<{ id: DataModelSection; label: string; href: string; icon: React.ReactNode }> = [
@@ -32,6 +33,12 @@ function DataModelContent() {
       label: `Relationships (${dashboard?.dataSource?.relations?.length || 0})`,
       href: `${baseHref}?section=relations`,
       icon: <GitFork className="h-3.5 w-3.5" />
+    },
+    {
+      id: 'measures',
+      label: 'Measures and profiling',
+      href: `${baseHref}?section=measures`,
+      icon: <Calculator className="h-3.5 w-3.5" />
     },
     {
       id: 'prisma',
@@ -87,6 +94,7 @@ function DataModelContent() {
       {activeSection === 'prisma' && (
         <PrismaTab dashboardId={dashboardId} refetch={refetch} />
       )}
+      {activeSection === 'measures' && <MeasuresTab key={dashboardId} dashboardId={dashboardId} models={dashboard?.models ?? []} />}
     </div>
   );
 }

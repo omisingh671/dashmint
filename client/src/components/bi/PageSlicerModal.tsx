@@ -70,11 +70,7 @@ export default function PageSlicerModal({
       ...(newType === 'dateRange' ? { defaultPreset: 'all' } : {})
     };
 
-    if (newType === 'dateRange') {
-      setSlicers(prev => [next, ...prev.filter(s => s.type !== 'dateRange')]);
-    } else {
-      setSlicers(prev => [...prev, next]);
-    }
+    setSlicers(prev => [...prev, next]);
     setNewField('');
   };
 

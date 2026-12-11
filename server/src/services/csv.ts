@@ -2,9 +2,14 @@ import { once } from 'node:events';
 import type { Response } from 'express';
 import type { PoolConnection } from 'mysql2';
 import { dbPoolManager } from './query.js';
+import type { SnapshotContext } from './rollingSnapshot.js';
+import { EXPORT_TIMEOUT_MS, READ_TIMEOUT_MS } from '../lib/customerMysql.js';
 
 export interface CsvQuery {
+  prepared?: boolean;
+  snapshot?: SnapshotContext;
   dataSourceId: string;
+  acquireConnection?: () => Promise<PoolConnection>;
   sql: string;
   values: unknown[];
   timeout?: number;
@@ -12,28 +17,62 @@ export interface CsvQuery {
   mapRow?: (row: Record<string, unknown>) => Record<string, unknown>;
 }
 
-function csvCell(value: unknown) {
-  const text = value instanceof Date ? value.toISOString() : String(value ?? '');
+export interface CsvRows {
+  columns: CsvQuery['columns'];
+  rows: ReadonlyArray<Record<string, unknown>>;
+}
+
+function csvCell(value: unknown, spreadsheet: boolean) {
+  let text = value instanceof Date ? value.toISOString() : String(value ?? '');
+  if (spreadsheet) {
+    if (value === null || value === undefined) text = '\\N';
+    else if (text.startsWith('\\')) text = `\\${text}`;
+    else if (/^[\s\p{Cf}]*[=+\-@＝＋－＠]|^[\t\r\n]/u.test(text) && !/^-?\d+(?:\.\d+)?$/.test(text)) text = `'${text}`;
+  }
   return `"${text.replace(/"/g, '""')}"`;
 }
 
 export async function sendCsv(
   res: Response,
-  query: CsvQuery,
+  query: CsvQuery | CsvRows,
   filename: string,
   onComplete: (rowCount: number) => Promise<void>
 ) {
-  const pool = await dbPoolManager.getRawPool(query.dataSourceId);
-  const connection = await new Promise<PoolConnection>((resolve, reject) => {
-    pool.getConnection((error, acquired) => error ? reject(error) : resolve(acquired));
-  });
+  const spreadsheet = res.req.query.csvFormat === 'spreadsheet';
+  const header = query.columns.map(column => csvCell(column.displayName, spreadsheet)).join(',');
+  const formatRow = (row: Record<string, unknown>) => query.columns.map(column => csvCell(row[column.name], spreadsheet)).join(',');
+  if ('rows' in query) {
+    if (res.destroyed) return;
+    await onComplete(query.rows.length);
+    if (res.destroyed) return;
+    res.attachment(filename).type('text/csv').end([header, ...query.rows.map(formatRow)].join('\n'));
+    return;
+  }
+
+  const connection = await (query.acquireConnection?.() ?? dbPoolManager.getRawPool(query.dataSourceId).then(pool =>
+    new Promise<PoolConnection>((resolve, reject) => {
+      pool.getConnection((error, acquired) => error ? reject(error) : resolve(acquired));
+    })
+  ));
   if (res.destroyed) {
     connection.release();
     return;
   }
 
+  const timeout = query.timeout ?? EXPORT_TIMEOUT_MS;
+  try {
+    await connection.promise().query('SET SESSION max_execution_time = ?', [timeout]);
+  } catch (error) {
+    connection.destroy();
+    throw error;
+  }
+  if (res.destroyed) {
+    connection.destroy();
+    return;
+  }
   const controller = new AbortController();
-  const rows = connection.query({ sql: query.sql, values: query.values, timeout: query.timeout }).stream();
+  const command = { sql: query.sql, values: query.values, timeout };
+  const rows = (query.prepared ? connection.execute(command) : connection.query(command)).stream();
   const onClose = () => {
     controller.abort();
     rows.destroy();
@@ -42,7 +81,9 @@ export async function sendCsv(
 
   const writeHeader = () => {
     res.attachment(filename).type('text/csv');
-    return res.write(query.columns.map(column => csvCell(column.displayName)).join(','));
+    if (query.snapshot) res.set('X-DashMint-As-Of', query.snapshot.asOfDate).set('X-DashMint-Snapshot-Policy', query.snapshot.policy);
+    if (query.snapshot?.fromDate) res.set('X-DashMint-From-Date', query.snapshot.fromDate);
+    return res.write(header);
   };
 
   let rowCount = 0;
@@ -55,7 +96,7 @@ export async function sendCsv(
         await once(res, 'drain', { signal: controller.signal });
       }
       const row = query.mapRow ? query.mapRow(raw) : raw;
-      const line = query.columns.map(column => csvCell(row[column.name])).join(',');
+      const line = formatRow(row);
       if (!res.write(`\n${line}`)) {
         await once(res, 'drain', { signal: controller.signal });
       }
@@ -73,7 +114,12 @@ export async function sendCsv(
   } finally {
     res.off('close', onClose);
     if (queryFinished) {
-      connection.release();
+      try {
+        await connection.promise().query('SET SESSION max_execution_time = ?', [READ_TIMEOUT_MS]);
+        connection.release();
+      } catch {
+        connection.destroy();
+      }
     } else {
       // An interrupted MySQL query must not return its connection to the pool.
       connection.destroy();

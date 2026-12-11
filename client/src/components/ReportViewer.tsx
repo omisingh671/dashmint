@@ -9,6 +9,7 @@ import PaginationBar from '@/components/PaginationBar';
 import ReportJoinWarnings from '@/components/ReportJoinWarnings';
 import TableCellValue from '@/components/TableCellValue';
 import { getApiErrorMessage } from '@/lib/types';
+import { snapshotLabel, type SnapshotContext } from '@/lib/biTypes';
 
 export interface AssignedReport {
   id: string;
@@ -23,6 +24,8 @@ interface ReportResult {
   data: Array<Record<string, unknown>>;
   totalCount: number;
   joinWarnings?: string[];
+  snapshot?: SnapshotContext;
+  businessDate?: { field: string; role: string };
 }
 
 export default function ReportViewer({ reportId }: { reportId: string }) {
@@ -33,6 +36,9 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
   const [sortOrder, setSortOrder] = useState<'ASC' | 'DESC'>('ASC');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
+  const [snapshotSelection, setSnapshotSelection] = useState<{ reportId: string; date: string; from?: string }>();
+  const asOf = snapshotSelection?.reportId === reportId ? snapshotSelection.date : undefined;
+  const snapshotFrom = snapshotSelection?.reportId === reportId ? snapshotSelection.from : undefined;
 
   // Debounce search input
   useEffect(() => {
@@ -58,7 +64,7 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
 
   // Fetch Report dynamic query records using React Query
   const { data: queryData, isLoading: ql, isFetching, dataUpdatedAt, error, refetch } = useQuery<ReportResult>({
-    queryKey: ['report-records', reportId, page, limit, debouncedSearch, sortBy, sortOrder],
+    queryKey: ['report-records', reportId, page, limit, debouncedSearch, sortBy, sortOrder, asOf, snapshotFrom],
     queryFn: ({ signal }) =>
       api
         .get(`/reports/${reportId}/query`, {
@@ -66,6 +72,8 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
           params: {
             page,
             limit,
+            asOf,
+            snapshotFrom,
             search: debouncedSearch || undefined,
             sortBy: sortBy || undefined,
             sortOrder
@@ -95,6 +103,9 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
     
     // Construct download url with current search and sorting configurations
     const url = new URL(`${API_BASE_URL}/reports/${reportId}/export`);
+    url.searchParams.set('csvFormat', 'spreadsheet');
+    if (queryData?.snapshot) url.searchParams.set('asOf', queryData.snapshot.asOfDate);
+    if (queryData?.snapshot?.fromDate) url.searchParams.set('snapshotFrom', queryData.snapshot.fromDate);
     if (debouncedSearch) url.searchParams.append('search', debouncedSearch);
     if (sortBy) {
       url.searchParams.append('sortBy', sortBy);
@@ -124,6 +135,7 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
               Retry Query
             </button>
           )}
+          {asOf && <button type="button" className="ml-2 text-sm underline" onClick={() => setSnapshotSelection(undefined)}>Use default snapshot date</button>}
         </div>
       </div>
     );
@@ -213,6 +225,29 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
         </div>
       </div>
 
+      {queryData?.snapshot && (
+        <form key={`${queryData.snapshot.fromDate}-${queryData.snapshot.asOfDate}`} className="flex flex-wrap items-end gap-3 text-sm" onSubmit={event => {
+          event.preventDefault();
+          const values = new FormData(event.currentTarget);
+          setSnapshotSelection({ reportId, date: String(values.get('asOf')), from: String(values.get('snapshotFrom') ?? '') || undefined });
+          setPage(1);
+        }}>
+          {queryData.snapshot.fromDate && <label className="flex flex-col gap-1">
+            Inventory trend start
+            <input type="date" name="snapshotFrom" min="1000-01-01" max="9999-12-30" required defaultValue={queryData.snapshot.fromDate}
+              className="rounded-lg border border-card-border bg-card-bg px-3 py-2" />
+          </label>}
+          <label className="flex flex-col gap-1">
+            {queryData.snapshot.fromDate ? 'Inventory trend end' : 'Inventory as-of date'}
+            <input type="date" name="asOf" min="1000-01-01" max="9999-12-30" required defaultValue={queryData.snapshot.asOfDate}
+              className="rounded-lg border border-card-border bg-card-bg px-3 py-2" />
+          </label>
+          <button type="submit" className="rounded-lg border border-card-border bg-card-bg px-3 py-2 font-semibold">Apply {queryData.snapshot.fromDate ? 'dates' : 'date'}</button>
+          <p role="status" className="pb-2 text-text-muted">{snapshotLabel(queryData.snapshot)}</p>
+        </form>
+      )}
+
+      {queryData?.businessDate && <p className="text-sm text-text-muted">{queryData.businessDate.role} · {queryData.businessDate.field}</p>}
       <ReportJoinWarnings warnings={queryData?.joinWarnings} />
 
       {/* Data Table Container */}

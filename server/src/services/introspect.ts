@@ -34,6 +34,11 @@ const NOISE_TABLES = new Set([
   'session',
   'password_resets',
   'password_reset_tokens',
+  'passwordresettoken',
+  'refreshtoken',
+  'refresh_tokens',
+  'verificationtoken',
+  'verification_tokens',
   'failed_jobs',
   'jobs',
   'job_batches',
@@ -44,7 +49,8 @@ const NOISE_TABLES = new Set([
 
 export function isNoiseTable(tableName: string): boolean {
   const lower = tableName.toLowerCase();
-  return NOISE_TABLES.has(lower) || lower.startsWith('_prisma');
+  const compact = lower.replace(/_/g, '');
+  return NOISE_TABLES.has(lower) || NOISE_TABLES.has(compact) || lower.startsWith('_prisma');
 }
 
 const SENSITIVE_FIELD_PATTERNS = [
@@ -122,10 +128,11 @@ export function classifyFieldSemantics(
   }
 
   // 3. Long / unstructured text or sensitive strings
+  const normalizedSnake = fieldName.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
   if (
     ['text', 'longtext', 'mediumtext', 'json', 'blob'].some(t => lowerType.includes(t)) ||
-    ['password', 'hash', 'token', 'secret', 'description', 'bio', 'notes', 'comment', 'address', 'url', 'avatar'].some(
-      kw => lowerName.includes(kw)
+    /(?:^|_)(?:password|pass_?hash|hash|token|secret|description|bio|notes?|comments?|address|url|avatar)(?:_|$)/.test(
+      normalizedSnake
     )
   ) {
     return { semanticRole: 'text', displayFormat: 'default' };
@@ -148,36 +155,45 @@ export function classifyFieldSemantics(
     t => lowerType.includes(t)
   );
   if (isNumeric) {
-    const isCurrency = [
-      'amount',
-      'price',
-      'cost',
-      'total',
-      'revenue',
-      'fee',
-      'salary',
-      'tax',
-      'discount',
-      'paid',
-      'rate',
-      'balance',
-      'minor',
-      'budget',
-      'profit',
-      'spend',
-      'ltv',
-      'income',
-      'fare'
-    ].some(kw => lowerName.includes(kw));
-    if (isCurrency) {
-      return { semanticRole: 'metric', displayFormat: 'currency' };
-    }
+    const normalized = fieldName
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .toLowerCase();
+    const tokens = normalized.split('_').filter(Boolean);
+    const hasToken = (list: string[]) => list.some(kw => tokens.includes(kw));
 
     const isPercent = ['percent', 'pct', 'ratio', 'share', 'margin', 'occupancy', 'completion'].some(kw =>
       lowerName.includes(kw)
     );
     if (isPercent) {
       return { semanticRole: 'metric', displayFormat: 'percent' };
+    }
+
+    const isCounterOrNonMoney = hasToken([
+      'count', 'cnt', 'qty', 'quantity', 'num', 'number', 'seq', 'sequence',
+      'index', 'version', 'revision', 'attempt', 'attempts', 'step', 'steps',
+      'page', 'pages', 'limit', 'size', 'score', 'points', 'grade', 'rank',
+      'rating', 'duration', 'days', 'hours', 'minutes', 'seconds', 'nights',
+      'units', 'items', 'rows', 'records', 'batches', 'certificates', 'users',
+      'students', 'age', 'year', 'month', 'day', 'port', 'zip', 'postal', 'code'
+    ]);
+
+    const definiteCurrency = hasToken([
+      'amount', 'price', 'cost', 'revenue', 'fee', 'fees', 'salary', 'wage', 'wages',
+      'tax', 'discount', 'paid', 'balance', 'budget', 'profit', 'spend', 'ltv',
+      'income', 'fare', 'subtotal', 'payroll', 'payout', 'refund', 'commission',
+      'stipend', 'tuition', 'rent', 'deposit'
+    ]);
+
+    const isDecimalLike = ['decimal', 'numeric', 'float', 'double', 'real'].some(t => lowerType.includes(t));
+    const totalMoney =
+      hasToken(['total', 'grandtotal', 'subtotal']) &&
+      !isCounterOrNonMoney &&
+      (definiteCurrency || hasToken(['grand', 'net', 'gross', 'sub']) || normalized === 'total' && isDecimalLike);
+    const minorMoney = hasToken(['minor']) && hasToken(['amount', 'total', 'price', 'fee', 'cost', 'balance', 'paid']);
+    const rateMoney = hasToken(['rate']) && hasToken(['hourly', 'daily', 'nightly', 'room', 'pay', 'billing', 'tariff', 'base']);
+
+    if ((definiteCurrency || totalMoney || minorMoney || rateMoney) && !hasToken(['count', 'cnt', 'qty', 'quantity', 'seq', 'sequence', 'version', 'revision', 'attempts'])) {
+      return { semanticRole: 'metric', displayFormat: 'currency' };
     }
 
     return { semanticRole: 'metric', displayFormat: 'number' };

@@ -43,8 +43,40 @@ model DataSource {
   dashboards   Dashboard[]
   models       SchemaModel[]
   relations    TableRelation[]
+  measureRevisions MeasureRevision[]
+  sqlTemplateRevisions SqlTemplateRevision[]
 
   @@map("data_sources")
+}
+
+model MeasureRevision {
+  id             String     @id @default(uuid())
+  dataSourceId   String
+  dataSource     DataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  name           String     @db.VarChar(120)
+  revision       Int
+  definition     Json
+  evidence       Json
+  reviewedById   String
+  createdAt      DateTime   @default(now())
+
+  @@unique([dataSourceId, name, revision])
+  @@map("measure_revisions")
+}
+
+model SqlTemplateRevision {
+  id           String     @id @default(uuid())
+  dataSourceId String
+  dataSource   DataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  name         String     @db.VarChar(120)
+  revision     Int
+  statement    String     @db.Text
+  parameters   Json
+  createdById  String
+  createdAt    DateTime   @default(now())
+
+  @@unique([dataSourceId, name, revision])
+  @@map("sql_template_revisions")
 }
 
 model Dashboard {

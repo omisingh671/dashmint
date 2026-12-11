@@ -1,6 +1,6 @@
 import { Router, Response } from 'express';
 import prisma from '../lib/prisma.js';
-import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
+import { authenticateToken, readDashboardPermissions, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
 import { GlobalRole } from '@prisma/client';
 import { discoverDataSourceRelations } from '../services/relationDiscovery.js';
@@ -145,7 +145,7 @@ router.get('/:dashboardId', async (req: AuthenticatedRequest, res: Response): Pr
           }
         }
       });
-      if (!assignment) {
+      if (!assignment || !readDashboardPermissions(assignment.permissionsJson)?.detail) {
         return res.status(403).json({ error: 'Forbidden: You do not have access to this dashboard' });
       }
     }
@@ -158,8 +158,14 @@ router.get('/:dashboardId', async (req: AuthenticatedRequest, res: Response): Pr
       where: { dataSourceId: resolved.dataSourceId },
       orderBy: { createdAt: 'desc' }
     });
-
-    return res.json(relations);
+    if (isSuper) return res.json(relations);
+    const visible = await prisma.schemaField.findMany({
+      where: { isVisible: true, schemaModel: { dataSourceId: resolved.dataSourceId, isVisible: true } },
+      select: { name: true, schemaModel: { select: { name: true } } }
+    });
+    const allowed = new Set(visible.map(field => `${field.schemaModel.name}.${field.name}`));
+    return res.json(relations.filter(relation => allowed.has(`${relation.fromTable}.${relation.fromColumn}`) &&
+      allowed.has(`${relation.toTable}.${relation.toColumn}`)));
   } catch (error) {
     console.error('Fetch relations error:', error);
     return res.status(500).json({ error: 'Internal server error' });

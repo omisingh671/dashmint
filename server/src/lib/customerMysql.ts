@@ -1,6 +1,31 @@
 import mysql from 'mysql2';
 import mysqlPromise from 'mysql2/promise';
 
+export const READ_TIMEOUT_MS = 30_000;
+export const EXPORT_TIMEOUT_MS = 120_000;
+export const MAX_PAGE_SIZE = 50_000;
+
+export function pagination(page: number | undefined, limit: number | undefined, defaultLimit: number) {
+  const size = Number.isSafeInteger(limit) && limit! > 0 ? Math.min(limit!, MAX_PAGE_SIZE) : defaultLimit;
+  const number = Number.isSafeInteger(page) && page! > 0 ? Math.min(page!, 100_000) : 1;
+  return { page: number, limit: size, offset: (number - 1) * size };
+}
+
+export async function readSnapshot<T>(connection: mysqlPromise.Connection, read: () => Promise<T>): Promise<T> {
+  try {
+    await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+    return await read();
+  } finally {
+    try {
+      await connection.rollback();
+    } catch (error) {
+      connection.destroy();
+      throw error;
+    }
+  }
+}
+
 export interface CustomerMysqlConfig {
   host: string;
   port: number;
@@ -57,13 +82,16 @@ export function createReadOnlyCustomerPool(cfg: CustomerMysqlConfig): mysql.Pool
     waitForConnections: true,
     supportBigNumbers: true,
     connectionLimit: 10,
-    queueLimit: 0,
+    queueLimit: 40,
+    connectTimeout: cfg.connectTimeout ?? 8000,
     multipleStatements: false,
     ssl: cfg.sslEnabled ? { rejectUnauthorized: true, verifyIdentity: true } : undefined
   });
 
   pool.on('connection', (rawConn) => {
-    rawConn.query('SET SESSION TRANSACTION READ ONLY');
+    const onError = (error: Error | null) => { if (error) rawConn.destroy(); };
+    rawConn.query('SET SESSION TRANSACTION READ ONLY', onError);
+    rawConn.query('SET SESSION max_execution_time = ?', [READ_TIMEOUT_MS], onError);
   });
 
   return pool;

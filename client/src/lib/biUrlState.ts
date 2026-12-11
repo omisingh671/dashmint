@@ -61,6 +61,7 @@ function validCalendarDay(value: string) {
 export interface DashboardPrivateFilters {
   dropdownSelections: Record<string, string[]>;
   crossFilter: CrossFilterState | null;
+  roleDateRanges?: Record<string, Pick<DateRangeState, 'from' | 'to'>>;
 }
 
 interface DashboardHistoryFilters extends DashboardPrivateFilters {
@@ -76,7 +77,8 @@ export function readDashboardHistoryFilters(state: unknown, scope: string, key?:
   if (!key || !state || typeof state !== 'object') return;
   const saved = (state as { dashmintFilters?: DashboardHistoryFilters }).dashmintFilters;
   if (saved?.scope === scope && saved.key === key) {
-    return { dropdownSelections: saved.dropdownSelections, crossFilter: saved.crossFilter };
+    return { dropdownSelections: saved.dropdownSelections, crossFilter: saved.crossFilter,
+      ...(saved.roleDateRanges && { roleDateRanges: saved.roleDateRanges }) };
   }
 }
 

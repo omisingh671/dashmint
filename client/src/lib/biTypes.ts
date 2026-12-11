@@ -48,12 +48,38 @@ export interface WidgetFilter {
   sourceWidgetId?: string;
 }
 
+interface WidgetRelation {
+  fromTable: string;
+  fromColumn: string;
+  toTable: string;
+  toColumn: string;
+}
+
 export interface SameLineFilterGroup {
-  relation: { fromTable: string; fromColumn: string; toTable: string; toColumn: string };
+  relation: WidgetRelation;
   fields: string[];
 }
 
+interface FilterPathBinding {
+  table: string;
+  field: string;
+  direction: 'forward' | 'reverse';
+  relations: WidgetRelation[];
+}
+
+export interface SqlParameter {
+  name: string;
+  type: 'text' | 'date' | 'integer' | 'decimal' | 'boolean';
+  defaultValue?: string | boolean | null;
+  nullable?: boolean;
+  binding?: { table: string; field: string; part: 'value' | 'from' | 'to' };
+}
+
 export interface WidgetQueryConfig {
+  measureRevisionId?: string;
+  sqlParameters?: SqlParameter[];
+  sqlTemplateRevisionId?: string;
+  sqlFilterBindings?: Array<{ table: string; field: string; output: string; kind: 'text' | 'date' }>;
   baseTable: string;
   currencyCode?: string;
   customSql?: string;
@@ -64,6 +90,7 @@ export interface WidgetQueryConfig {
   metrics?: WidgetMetric[];
   filters?: WidgetFilter[];
   sameLineFilterGroups?: SameLineFilterGroup[];
+  filterPathBindings?: FilterPathBinding[];
   sortBy?: string;
   sortOrder?: 'ASC' | 'DESC';
   limit?: number;
@@ -126,16 +153,51 @@ export interface WidgetColumnMeta {
   timeGrain?: TimeGrain;
 }
 
+export interface SnapshotContext {
+  asOfDate: string;
+  policy: 'carryForward' | 'sameDay';
+  fromDate?: string;
+}
+
+export function snapshotLabel(snapshot: SnapshotContext) {
+  const window = snapshot.fromDate ? `${snapshot.fromDate} to ${snapshot.asOfDate}` : `As of ${snapshot.asOfDate}`;
+  return `${window} · ${snapshot.policy === 'carryForward' ? 'Carry forward' : 'Same day only'}`;
+}
+
+type FilterValue = string | number | boolean | null;
+
+export interface WidgetFilterTrace {
+  source: 'page' | 'crossVisual' | 'widget' | 'measure' | 'system' | 'sqlDefault' | 'search';
+  stage: 'rows' | 'relatedRows' | 'sameLine' | 'asOf' | 'snapshotRows' | 'sqlInput' | 'sqlOutput' | 'previousPeriod';
+  field?: string;
+  operator?: FilterOperator;
+  value?: FilterValue | FilterValue[];
+  valueTo?: FilterValue;
+  parameter?: string;
+  boundary?: 'from' | 'to';
+  output?: string;
+  path?: string[];
+  redacted?: true;
+}
+
+export interface WidgetFilterContext {
+  authoredSql: boolean;
+  entries: WidgetFilterTrace[];
+  businessDate?: { field: string; role: string };
+}
+
 export interface WidgetQueryResult {
   data: Record<string, unknown>[];
   columns: WidgetColumnMeta[];
   totalCount: number;
   error?: string;
   unappliedFilters?: string[];
+  snapshot?: SnapshotContext;
+  filterContext?: WidgetFilterContext;
   comparison?: {
-    previousValue: number | null;
-    currentValue: number | null;
-    deltaPercent: number | null;
+    previousValue: number | string | null;
+    currentValue: number | string | null;
+    deltaPercent: number | string | null;
   };
 }
 

@@ -19,6 +19,7 @@ import reportsRouter from './routes/reports.js';
 import widgetsRouter from './routes/widgets.js';
 import pagesRouter from './routes/pages.js';
 import aiRouter from './routes/ai.js';
+import analyticsModelRouter from './routes/analyticsModel.js';
 import { getSecret } from './lib/secrets.js';
 
 getSecret('JWT_SECRET');
@@ -50,6 +51,7 @@ app.use('/api/reports', reportsRouter);
 app.use('/api/widgets', widgetsRouter);
 app.use('/api/pages', pagesRouter);
 app.use('/api/ai', aiRouter);
+app.use('/api/analytics-model', analyticsModelRouter);
 app.use('/api/assignments/reports', reportAssignmentsRouter);
 app.use('/api/assignments', assignmentsRouter);
 app.use('/api/audit-logs', auditRouter);

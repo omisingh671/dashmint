@@ -1,6 +1,8 @@
 import type { Prisma } from '@prisma/client';
-import { widgetQueryConfigSchema, type SameLineFilterGroup } from '../lib/widgetConfig.js';
+import { widgetQueryConfigSchema, type WidgetRelation } from '../lib/widgetConfig.js';
 import { verifyCustomSqlSource } from './customSql.js';
+import { relationKey } from './filterPaths.js';
+import { readReportSqlInputs, type SqlParameters } from '../lib/sqlParameters.js';
 
 type FieldRef = { table: string; field?: string };
 type SourceModel = { name: string; isVisible?: boolean; fields: { name: string; type?: string; isVisible?: boolean }[] };
@@ -10,13 +12,16 @@ type Asset = {
   title: string;
   refs: FieldRef[];
   sql?: string;
-  sameLineRelations?: SameLineFilterGroup['relation'][];
+  sqlParameters?: SqlParameters;
+  sqlTemplateRevisionId?: string;
+  reportSqlMetadata?: string;
+  filterRelations?: WidgetRelation[];
 };
 type Conflict = Pick<Asset, 'kind' | 'id' | 'title'> & { missing?: string[]; reason?: string };
 
 export interface SourceRefreshOptions {
   verifyLiveSql?: boolean;
-  verifySql?: (sql: string) => Promise<void>;
+  verifySql?: (sql: string, parameters?: SqlParameters, sqlTemplateRevisionId?: string) => Promise<void>;
   verifyFields?: (table: string, fields: string[]) => Promise<void>;
 }
 
@@ -132,7 +137,7 @@ async function savedAssets(tx: Prisma.TransactionClient, where: Prisma.Dashboard
         ...readList<Parameters<typeof joinRefs>[1]>(report.joinsJson).flatMap(join => joinRefs(report.baseTable, join)),
         ...sortRef(report.defaultSortColumn)
       ];
-      assets.push({ kind: 'report', id: report.id, title: report.name, refs, sql: report.customSql || undefined });
+      assets.push({ kind: 'report', id: report.id, title: report.name, refs, sql: report.customSql || undefined, reportSqlMetadata: report.filtersJson });
     }
     for (const page of dashboard.pages) {
       assets.push({ kind: 'page', id: page.id, title: page.name, refs: readList<FieldRef>(page.slicersJson) });
@@ -141,22 +146,32 @@ async function savedAssets(tx: Prisma.TransactionClient, where: Prisma.Dashboard
         if (!parsed.success) continue;
         const query = parsed.data;
         const aliases = [...(query.dimensions || []), ...(query.metrics || [])];
-        const refs = query.customSql?.trim() ? [] : [
+        const pathBindings = query.filterPathBindings ?? [];
+        const filterRelations = [
+          ...(query.sameLineFilterGroups ?? []).map(group => group.relation),
+          ...pathBindings.flatMap(binding => binding.relations)
+        ];
+        const refs = query.customSql?.trim() ? [
+          ...(query.sqlParameters ?? []).flatMap(parameter => parameter.binding ? [parameter.binding] : [])
+        ] : [
           { table: query.baseTable },
           ...aliases,
           ...(query.filters || []),
           ...(query.joins || []).flatMap(join => joinRefs(query.baseTable, join)),
-          ...(query.sameLineFilterGroups || []).flatMap(({ relation, fields }) => [
+          ...filterRelations.flatMap(relation => [
             { table: relation.fromTable, field: relation.fromColumn },
-            { table: relation.toTable, field: relation.toColumn },
-            ...fields.map(field => ({ table: relation.fromTable, field }))
+            { table: relation.toTable, field: relation.toColumn }
           ]),
+          ...(query.sameLineFilterGroups ?? []).flatMap(({ relation, fields }) => fields.map(field => ({ table: relation.fromTable, field }))),
+          ...pathBindings.map(({ table, field }) => ({ table, field })),
           ...(query.dateField ? [query.dateField] : []),
           ...(!aliases.some(column => column.key === query.sortBy) ? sortRef(query.sortBy) : [])
         ];
         assets.push({
           kind: 'widget', id: widget.id, title: widget.title, refs, sql: query.customSql?.trim() || undefined,
-          sameLineRelations: query.sameLineFilterGroups?.map(group => group.relation)
+          sqlParameters: query.sqlParameters,
+          sqlTemplateRevisionId: query.sqlTemplateRevisionId,
+          filterRelations
         });
       }
     }
@@ -200,7 +215,9 @@ export async function checkSourceRefresh(
   const removedTables: string[] = [];
   const removedFields: Array<{ table: string; field: string }> = [];
   const incompatibleTypeLabels = compareFieldTypes(currentModels, scannedModels);
-  const verifySql = options.verifySql ?? (options.verifyLiveSql ? (sql: string) => verifyCustomSqlSource(dataSourceId, sql) : undefined);
+  const verifySql = options.verifySql ?? (options.verifyLiveSql
+    ? (sql: string, parameters?: SqlParameters, id?: string) => verifyCustomSqlSource(dataSourceId, sql, undefined, parameters, id)
+    : undefined);
 
   for (const [table, fields] of current) {
     if (!scanned.has(table)) {
@@ -284,15 +301,17 @@ export async function checkSourceRefresh(
     }
 
     if (verifySql) {
-      if (!checkedSql.has(asset.sql)) {
+      const key = sqlAssetKey(asset);
+      if (!checkedSql.has(key)) {
         try {
-          await verifySql(asset.sql);
-          checkedSql.set(asset.sql, true);
+          const { parameters, sqlTemplateRevisionId } = sqlAssetInputs(asset);
+          await verifySql(asset.sql, parameters, sqlTemplateRevisionId);
+          checkedSql.set(key, true);
         } catch {
-          checkedSql.set(asset.sql, false);
+          checkedSql.set(key, false);
         }
       }
-      if (!checkedSql.get(asset.sql)) {
+      if (!checkedSql.get(key)) {
         affected.push({
           id: asset.id,
           kind: asset.kind,
@@ -321,29 +340,39 @@ export async function checkSourceReplacement(tx: Prisma.TransactionClient, dashb
 
   const checked = new Map<string, boolean>();
   const affected: Conflict[] = [];
-  const sameLineAssets = assets.filter(asset => asset.sameLineRelations?.length);
-  if (sameLineAssets.length) {
-    const relationKey = ({ fromTable, fromColumn, toTable, toColumn }: SameLineFilterGroup['relation']) =>
-      JSON.stringify([fromTable, fromColumn, toTable, toColumn]);
+  const boundAssets = assets.filter(asset => asset.filterRelations?.length);
+  if (boundAssets.length) {
     const relations = await tx.tableRelation.findMany({ where: { dataSourceId } });
     const candidateRelations = new Set(relations.map(relationKey));
-    for (const { id, kind, title, sameLineRelations } of sameLineAssets) {
-      if (sameLineRelations?.some(relation => !candidateRelations.has(relationKey(relation)))) {
-        affected.push({ id, kind, title, reason: 'The selected source is missing a saved same-line filter relationship.' });
+    for (const { id, kind, title, filterRelations } of boundAssets) {
+      if (filterRelations?.some(relation => !candidateRelations.has(relationKey(relation)))) {
+        affected.push({ id, kind, title, reason: 'The selected source is missing a saved filter relationship.' });
       }
     }
   }
-  for (const { sql, id, kind, title } of assets) {
+  for (const asset of assets) {
+    const { sql, id, kind, title } = asset;
     if (!sql) continue;
-    if (!checked.has(sql)) {
+    const key = sqlAssetKey(asset);
+    if (!checked.has(key)) {
       try {
-        await verifyCustomSqlSource(dataSourceId, sql);
-        checked.set(sql, true);
+        const { parameters, sqlTemplateRevisionId } = sqlAssetInputs(asset);
+        await verifyCustomSqlSource(dataSourceId, sql, undefined, parameters, sqlTemplateRevisionId);
+        checked.set(key, true);
       } catch {
-        checked.set(sql, false);
+        checked.set(key, false);
       }
     }
-    if (!checked.get(sql)) affected.push({ id, kind, title, reason: 'Saved SQL could not be prepared on the selected source.' });
+    if (!checked.get(key)) affected.push({ id, kind, title, reason: 'Saved SQL could not be prepared on the selected source.' });
   }
   if (affected.length) throw new SourceCompatibilityError(affected);
+}
+
+function sqlAssetInputs(asset: Asset) {
+  return asset.kind === 'report' ? readReportSqlInputs(asset.reportSqlMetadata ?? '[]') :
+    { parameters: asset.sqlParameters, sqlTemplateRevisionId: asset.sqlTemplateRevisionId };
+}
+
+function sqlAssetKey(asset: Asset) {
+  return JSON.stringify([asset.sql, asset.reportSqlMetadata, asset.sqlParameters, asset.sqlTemplateRevisionId]);
 }
