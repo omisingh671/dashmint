@@ -1206,15 +1206,88 @@ async function runWidgetQuery(
   }
 }
 
+const tableRowCountCache = new Map<string, { expiresAt: number; counts: Map<string, number> }>();
+
+/**
+ * Fetches estimated table row counts from INFORMATION_SCHEMA.TABLES in a single fast metadata query.
+ */
+export async function getEstimatedTableRowCounts(dashboardId: string): Promise<Map<string, number>> {
+  const dashboard = await prisma.dashboard.findUnique({
+    where: { id: dashboardId },
+    select: { dataSourceId: true }
+  });
+  if (!dashboard?.dataSourceId) return new Map();
+
+  const cached = tableRowCountCache.get(dashboard.dataSourceId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.counts;
+  }
+
+  const counts = new Map<string, number>();
+  try {
+    const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
+    const [rows] = await pool.query<Array<RowDataPacket & { tableName: string; rowCount: number | string | null }>>(
+      `SELECT TABLE_NAME AS tableName, COALESCE(TABLE_ROWS, 0) AS rowCount
+       FROM INFORMATION_SCHEMA.TABLES
+       WHERE TABLE_SCHEMA = DATABASE()`
+    );
+    for (const row of rows) {
+      if (row.tableName) {
+        counts.set(String(row.tableName), Number(row.rowCount ?? 0));
+      }
+    }
+    tableRowCountCache.set(dashboard.dataSourceId, {
+      expiresAt: Date.now() + 5 * 60_000,
+      counts
+    });
+  } catch {
+    // Metadata lookup is best-effort for query planning
+  }
+  return counts;
+}
+
+export function parseMysqlEnumValues(columnType: string): string[] {
+  const match = columnType.trim().match(/^enum\((.+)\)$/i);
+  if (!match) return [];
+  const inner = match[1];
+  const values: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch === "'") {
+      if (inQuotes && inner[i + 1] === "'") {
+        current += "'";
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+        if (!inQuotes) {
+          values.push(current);
+          current = '';
+        }
+      }
+    } else if (inQuotes) {
+      current += ch;
+    }
+  }
+  return values.filter(v => v !== '');
+}
+
 /**
  * Fetches distinct values for a slicer dropdown safely from the linked DataSource.
+ * Supports optional bounded sampling, timeout hints, and zero-scan ENUM metadata lookup for AI hints.
  */
 export async function getSlicerDistinctValues(
   dashboardId: string,
   table: string,
   field: string,
   search = '',
-  limit = 100
+  limit = 100,
+  options?: {
+    maxExecutionMs?: number;
+    sampleRows?: number;
+    preferEnumMetadata?: boolean;
+  }
 ): Promise<string[]> {
   const dashboard = await prisma.dashboard.findUnique({
     where: { id: dashboardId },
@@ -1244,22 +1317,58 @@ export async function getSlicerDistinctValues(
   const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
   const safeLimit = Math.min(200, Math.max(1, limit));
 
+  if ((options?.preferEnumMetadata || options?.maxExecutionMs) && schemaField.type.toLowerCase() === 'enum' && !search.trim()) {
+    try {
+      const [colRows] = await pool.query<Array<RowDataPacket & { columnType: string }>>(
+        `SELECT COLUMN_TYPE AS columnType
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?
+         LIMIT 1`,
+        [table, field]
+      );
+      const enumVals = parseMysqlEnumValues(String(colRows[0]?.columnType ?? ''));
+      if (enumVals.length > 0) {
+        return enumVals.slice(0, safeLimit);
+      }
+    } catch {
+      // Fall back to bounded table query if metadata query fails
+    }
+  }
+
   const params: any[] = [];
   let searchSql = '';
   if (search.trim()) {
     searchSql = `AND \`${field}\` LIKE ?`;
     params.push(`%${search.trim()}%`);
   }
-  params.push(safeLimit);
 
-  const [rows] = await pool.query(
-    `SELECT DISTINCT \`${field}\` AS val
+  const maxExecHint = options?.maxExecutionMs
+    ? `/*+ MAX_EXECUTION_TIME(${Math.max(200, Math.min(30_000, Math.floor(options.maxExecutionMs)))}) */ `
+    : '';
+
+  let sql: string;
+  if (options?.sampleRows && options.sampleRows > 0) {
+    const safeSample = Math.min(100_000, Math.max(100, Math.floor(options.sampleRows)));
+    params.push(safeSample, safeLimit);
+    sql = `SELECT ${maxExecHint}DISTINCT \`val\`
+     FROM (
+       SELECT \`${field}\` AS \`val\`
+       FROM \`${table}\`
+       WHERE \`${field}\` IS NOT NULL ${searchSql}
+       LIMIT ?
+     ) AS \`_dm_sample\`
+     ORDER BY \`val\` ASC
+     LIMIT ?`;
+  } else {
+    params.push(safeLimit);
+    sql = `SELECT ${maxExecHint}DISTINCT \`${field}\` AS val
      FROM \`${table}\`
      WHERE \`${field}\` IS NOT NULL ${searchSql}
      ORDER BY \`${field}\` ASC
-     LIMIT ?`,
-    params
-  );
+     LIMIT ?`;
+  }
+
+  const [rows] = await pool.query(sql, params);
 
   return (rows as any[])
     .map(r => r.val)

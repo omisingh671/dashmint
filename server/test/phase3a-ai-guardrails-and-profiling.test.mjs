@@ -6,6 +6,9 @@ import {
   runStructuredLlmPrompt,
   sanitizeUntrustedPromptValue
 } from '../dist/services/llmClient.js';
+import { normalizeLlmProposal, parsePromptLocally } from '../dist/services/aiPrompt.js';
+import { parseMysqlEnumValues } from '../dist/services/biQuery.js';
+import prisma from '../dist/lib/prisma.js';
 
 const testSchema = z.object({
   title: z.string().min(1),
@@ -107,4 +110,160 @@ test('runStructuredLlmPrompt enforces external consent, Zod validation, caching,
   });
   assert.equal(invalid.data, undefined);
   assert.match(invalid.errorReason ?? '', /Zod validation/i);
+});
+
+test('normalizeLlmProposal resolves bare sortBy names and deduplicates repeated dimension keys', () => {
+  const normalized = normalizeLlmProposal(
+    {
+      title: 'Batches and Owners',
+      subtitle: '',
+      explanation: 'Lists batch names with owner',
+      type: 'table',
+      layout: { colSpan: 12, height: 'md' },
+      queryConfig: {
+        baseTable: 'batch',
+        dimensions: [
+          { key: 'group_key', table: 'batch', field: 'name', label: 'Batch' },
+          { key: 'group_key', table: 'user', field: 'name', label: 'Owner' }
+        ],
+        metrics: [],
+        sortBy: 'name',
+        sortOrder: 'ASC'
+      },
+      visualConfig: {}
+    },
+    [
+      {
+        name: 'batch',
+        displayName: 'Batch',
+        isVisible: true,
+        fields: [
+          { name: 'id', displayName: 'Id', type: 'varchar', isPrimaryKey: true, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+          { name: 'name', displayName: 'Name', type: 'varchar', isPrimaryKey: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' }
+        ]
+      }
+    ]
+  );
+
+  assert.equal(normalized.queryConfig.dimensions?.[0].key, 'group_key');
+  assert.equal(normalized.queryConfig.dimensions?.[1].key, 'group_key_2');
+  assert.equal(normalized.queryConfig.sortBy, 'group_key');
+});
+
+test('parseMysqlEnumValues parses enum definitions cleanly including escaped quotes', () => {
+  assert.deepEqual(
+    parseMysqlEnumValues("enum('PAID','PENDING','O''Brien','FAILED')"),
+    ['PAID', 'PENDING', "O'Brien", 'FAILED']
+  );
+  assert.deepEqual(parseMysqlEnumValues('varchar(50)'), []);
+});
+
+test('normalizeLlmProposal adds default currencyCode for monetary queries on currency-scoped tables', () => {
+  const models = [
+    {
+      name: 'orders',
+      displayName: 'Orders',
+      isVisible: true,
+      fields: [
+        { name: 'id', displayName: 'Id', type: 'int', isPrimaryKey: true, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+        { name: 'partner_id', displayName: 'Partner Id', type: 'int', isPrimaryKey: false, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+        { name: 'paid_order_amount', displayName: 'Paid Order Amount', type: 'decimal', isPrimaryKey: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
+        { name: 'currency', displayName: 'Currency', type: 'varchar', isPrimaryKey: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' }
+      ]
+    }
+  ];
+
+  const scoped = normalizeLlmProposal(
+    {
+      title: 'Top 5 Partners by Revenue',
+      subtitle: '',
+      explanation: 'Sum of paid_order_amount grouped by partner',
+      type: 'bar',
+      layout: { colSpan: 6, height: 'md' },
+      queryConfig: {
+        baseTable: 'orders',
+        joins: [{ type: 'LEFT', fromTable: 'orders', fromColumn: 'partner_id', relatedTable: 'partners', toColumn: 'id' }],
+        dimensions: [{ key: 'group_key', table: 'partners', field: 'title', label: 'Partners', timeGrain: 'none' }],
+        metrics: [{ key: 'metric_val', table: 'orders', field: 'paid_order_amount', label: 'Revenue', function: 'SUM', format: 'currency' }],
+        filters: [],
+        sortBy: 'metric_val',
+        sortOrder: 'DESC',
+        limit: 5
+      },
+      visualConfig: { format: 'currency', currencySymbol: 'INR' }
+    },
+    models,
+    'INR',
+    'top 5 partner by revenue'
+  );
+
+  assert.equal(scoped.queryConfig.currencyCode, 'INR');
+  assert.match(scoped.explanation, /INR/);
+});
+
+test('parsePromptLocally picks direct 1-hop revenue fact table and scopes currency over massive share tables', async (t) => {
+  t.after(async () => {
+    await prisma.$disconnect();
+  });
+  const models = [
+    {
+      name: 'partner_share',
+      displayName: 'Partner Share',
+      isVisible: true,
+      fields: [
+        { name: 'id', displayName: 'Id', type: 'int', isPrimaryKey: true, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+        { name: 'partner_id', displayName: 'Partner Id', type: 'varchar', isPrimaryKey: false, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+        { name: 'partner_share_value', displayName: 'Partner Share Value', type: 'decimal', isPrimaryKey: false, isVisible: true, semanticRole: 'metric', displayFormat: 'percent' },
+        { name: 'max_partner_amount', displayName: 'Max Partner Amount', type: 'decimal', isPrimaryKey: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
+        { name: 'amount', displayName: 'Amount', type: 'decimal', isPrimaryKey: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
+        { name: 'order_id', displayName: 'Order Id', type: 'int', isPrimaryKey: false, isVisible: true, semanticRole: 'id', displayFormat: 'default' }
+      ]
+    },
+    {
+      name: 'partners',
+      displayName: 'Partners',
+      isVisible: true,
+      fields: [
+        { name: 'id', displayName: 'Id', type: 'int', isPrimaryKey: true, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+        { name: 'title', displayName: 'Title', type: 'varchar', isPrimaryKey: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' }
+      ]
+    },
+    {
+      name: 'orders',
+      displayName: 'Orders',
+      isVisible: true,
+      fields: [
+        { name: 'id', displayName: 'Id', type: 'int', isPrimaryKey: true, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+        { name: 'partner_id', displayName: 'Partner Id', type: 'int', isPrimaryKey: false, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+        { name: 'order_tax', displayName: 'Order Tax', type: 'decimal', isPrimaryKey: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
+        { name: 'paid_order_amount', displayName: 'Paid Order Amount', type: 'decimal', isPrimaryKey: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
+        { name: 'currency', displayName: 'Currency', type: 'varchar', isPrimaryKey: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' }
+      ]
+    }
+  ];
+  const relations = [
+    { fromTable: 'orders', fromColumn: 'partner_id', toTable: 'partners', toColumn: 'id' },
+    { fromTable: 'partner_share', fromColumn: 'order_id', toTable: 'orders', toColumn: 'id' }
+  ];
+  const rowCounts = new Map([
+    ['partner_share', 15_000_000],
+    ['orders', 30_000],
+    ['partners', 22]
+  ]);
+
+  const proposal = await parsePromptLocally(
+    'dash-test',
+    'top 5 partner by revenue',
+    models,
+    relations,
+    'INR',
+    rowCounts
+  );
+
+  assert.equal(proposal.queryConfig.baseTable, 'orders');
+  assert.equal(proposal.queryConfig.metrics?.[0].field, 'paid_order_amount');
+  assert.equal(proposal.queryConfig.dimensions?.[0].table, 'partners');
+  assert.equal(proposal.queryConfig.dimensions?.[0].field, 'title');
+  assert.equal(proposal.queryConfig.currencyCode, 'INR');
+  assert.equal(proposal.queryConfig.limit, 5);
 });
