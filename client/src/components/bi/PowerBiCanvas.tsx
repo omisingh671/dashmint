@@ -92,7 +92,8 @@ interface DashboardRevisionSummary {
 
 interface GenerationProposal {
   proposalId: string;
-  pages: Array<{ name: string; candidates: Array<{ title: string; table: string }> }>;
+  qualityNotes?: string[];
+  pages: Array<{ name: string; reasons?: string[]; candidates: Array<{ title: string; table: string }> }>;
   reviewedMeasure?: { name: string; revision: number; description: string; value: string | number };
 }
 
@@ -477,8 +478,17 @@ export default function PowerBiCanvas({
         });
         return;
       }
+      const pageSummary = proposal.pages
+        .map(page => {
+          const base = `${page.name} (${page.candidates.length} widgets from ${page.candidates[0]?.table ?? 'the catalog'})`;
+          return page.reasons?.length ? `${base} — ${page.reasons.join('; ')}` : base;
+        })
+        .join('. ');
+      const qualitySummary = proposal.qualityNotes?.length
+        ? ` Data quality: ${proposal.qualityNotes.join(' · ')}.`
+        : '';
       setConfirmState({ isOpen: true, title: 'Review generated pages',
-        message: `${proposal.pages.map(page => `${page.name} (${page.candidates.length} widgets from ${page.candidates[0]?.table ?? 'the catalog'})`).join('. ')}. Review generated metric definitions before wider sharing. Publishing replaces the canvas and saves a recovery revision.`,
+        message: `${pageSummary}.${qualitySummary} Publishing replaces the canvas and saves a recovery revision.`,
         variant: 'danger', confirmLabel: 'Publish pages', onConfirm: () => {
           setConfirmState(previous => ({ ...previous, isOpen: false }));
           regenerateMutation.mutate({ proposalId: proposal.proposalId });

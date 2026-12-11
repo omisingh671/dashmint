@@ -53,6 +53,37 @@ interface RelationNode {
   toColumn: string;
 }
 
+function isBooleanField(f: SchemaFieldNode): boolean {
+  const lt = f.type.toLowerCase();
+  const ln = f.name.toLowerCase();
+  return lt === 'boolean' || lt === 'tinyint' || ln.startsWith('is_') || ln.startsWith('has_') || /^is[A-Z]/.test(f.name);
+}
+
+function pickSoftDeleteField(model: SchemaModelNode): SchemaFieldNode | null {
+  return (
+    model.fields.find(f => {
+      if (!f.isVisible) return false;
+      const norm = f.name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+      return (
+        (f.semanticRole === 'date' && norm === 'deleted_at') ||
+        (isBooleanField(f) && (norm === 'is_deleted' || norm === 'deleted'))
+      );
+    }) || null
+  );
+}
+
+function isAuditOrNoiseModelName(name: string): boolean {
+  const ln = name.toLowerCase();
+  return (
+    /(?:_audit|_log|_logs|_history|_outbox|_token|_session|_queue|auditlog|auditlogs|outbox|changelog)$/i.test(ln) ||
+    /(?:^|_)(?:audit|logs?|history|queue|outbox|sessions?|tokens?)(?:_|$)/i.test(ln)
+  );
+}
+
+function extractEmailLiterals(text: string): string[] {
+  return text.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) ?? [];
+}
+
 const STOPWORDS = new Set([
   'show', 'me', 'the', 'a', 'an', 'of', 'for', 'in', 'on', 'with', 'as', 'to', 'and',
   'or', 'is', 'are', 'was', 'were', 'what', 'which', 'give', 'create', 'add', 'build',
@@ -168,6 +199,7 @@ async function parsePromptLocally(
   currencySymbol: string
 ): Promise<AiWidgetProposal> {
   const lower = prompt.toLowerCase();
+  const emailLiterals = extractEmailLiterals(prompt);
   const tokens = tokenize(prompt);
   const validTables = new Set(models.map(m => m.name));
 
@@ -422,6 +454,47 @@ async function parsePromptLocally(
     }
   }
 
+  let unmatchedEmailWarning: string | undefined;
+  if (emailLiterals.length > 0) {
+    const targetEmail = emailLiterals[0];
+    let matchedEmailField = false;
+    for (const { model: fm, joinPath } of candidateFilterModels) {
+      const emailField = fm.fields.find(
+        f => f.isVisible && /email/i.test(f.name) && !/hash|token/i.test(f.name)
+      );
+      if (emailField) {
+        for (const j of joinPath) {
+          if (!joins.some(ej => ej.relatedTable === j.relatedTable && ej.fromColumn === j.fromColumn)) {
+            joins = [...joins, j];
+          }
+        }
+        filters.push({
+          table: fm.name,
+          field: emailField.name,
+          operator: 'equals',
+          value: targetEmail
+        });
+        matchedEmailField = true;
+        break;
+      }
+    }
+    if (!matchedEmailField) {
+      unmatchedEmailWarning = `Could not filter by "${targetEmail}" because no matching email field is visible on ${baseModel.displayName} or its linked tables (check Data Model → Visible Tables).`;
+    }
+  }
+
+  // Apply active-record soft-delete filter unless user explicitly asks for deleted/all rows
+  if (!/\b(deleted|archived|trashed|including deleted|all rows|all records)\b/.test(lower)) {
+    const softDelete = pickSoftDeleteField(baseModel);
+    if (softDelete && !filters.some(f => f.table === baseModel.name && f.field === softDelete.name)) {
+      filters.push(
+        isBooleanField(softDelete)
+          ? { table: baseModel.name, field: softDelete.name, operator: 'equals', value: false }
+          : { table: baseModel.name, field: softDelete.name, operator: 'isNull' }
+      );
+    }
+  }
+
   for (const { model: fm, joinPath } of candidateFilterModels.slice(0, 5)) {
     const dimFilterFields = fm.fields
       .filter(
@@ -463,11 +536,13 @@ async function parsePromptLocally(
     }
   }
 
-  const hasExplicitFilterPhrase = /\b(where|only|from\s+[a-z0-9_]+|filtered\s+by)\b/.test(lower);
+  const hasExplicitFilterPhrase = /\b(where|only|from\s+[a-z0-9_]+|filtered\s+by|this\s+user|for\s+user)\b/.test(lower);
+  const nonSoftDeleteFilters = filters.filter(f => !/deleted/i.test(f.field));
   const filterWarning =
-    hasExplicitFilterPhrase && filters.length === 0
+    unmatchedEmailWarning ||
+    (hasExplicitFilterPhrase && nonSoftDeleteFilters.length === 0
       ? 'Could not match a specific filter value from your phrasing — showing unfiltered results.'
-      : undefined;
+      : undefined);
 
   const format =
     aggFn === 'COUNT' || aggFn === 'COUNT_DISTINCT'
@@ -478,9 +553,15 @@ async function parsePromptLocally(
           ? 'percent'
           : 'number';
 
+  const formatFilterDesc = (f: WidgetFilter) =>
+    f.operator === 'isNull'
+      ? `${f.table}.${f.field} is NULL`
+      : f.operator === 'isNotNull'
+        ? `${f.table}.${f.field} is present`
+        : `${f.table}.${f.field} = ${f.value}`;
   const filterSummary =
     filters.length > 0
-      ? ` · Filtered by ${filters.map(f => `${f.table}.${f.field} = ${f.value}`).join(', ')}`
+      ? ` · Filtered by ${filters.map(formatFilterDesc).join(', ')}`
       : '';
 
   if (visualType === 'table') {
@@ -598,77 +679,156 @@ async function parsePromptLocally(
   };
 }
 
+async function fetchLlmSchemaHints(
+  dashboardId: string,
+  prompt: string,
+  models: SchemaModelNode[]
+): Promise<{
+  rankedModels: SchemaModelNode[];
+  statusValuesByTable: Map<string, Record<string, string[]>>;
+}> {
+  const promptTokens = tokenize(prompt);
+  const scored = [...models].sort((a, b) => {
+    const scoreModel = (m: SchemaModelNode) => {
+      let s = isAuditOrNoiseModelName(m.name) ? -20 : 0;
+      for (const t of promptTokens) {
+        if (matchesToken(m.name, t) || matchesToken(m.displayName, t)) s += 15;
+        if (m.fields.some(f => f.isVisible && (matchesToken(f.name, t) || matchesToken(f.displayName, t)))) s += 5;
+      }
+      if (m.fields.some(f => f.isVisible && f.semanticRole === 'date')) s += 2;
+      if (m.fields.some(f => f.isVisible && f.semanticRole === 'metric')) s += 2;
+      return s;
+    };
+    return scoreModel(b) - scoreModel(a);
+  });
+
+  const rankedModels = scored.slice(0, 40);
+  const statusValuesByTable = new Map<string, Record<string, string[]>>();
+
+  for (const m of rankedModels.slice(0, 4)) {
+    const statusFields = m.fields
+      .filter(f => f.isVisible && (f.name.toLowerCase() === 'status' || f.type.toLowerCase() === 'enum'))
+      .slice(0, 2);
+    for (const sf of statusFields) {
+      try {
+        const vals = await getSlicerDistinctValues(dashboardId, m.name, sf.name, '', 12);
+        if (vals.length > 0) {
+          const existing = statusValuesByTable.get(m.name) ?? {};
+          existing[sf.name] = vals;
+          statusValuesByTable.set(m.name, existing);
+        }
+      } catch {
+        // Ignore lookup error for schema hint
+      }
+    }
+  }
+
+  return { rankedModels, statusValuesByTable };
+}
+
 /**
  * Optional free-tier LLM call (Gemini Free Tier / Groq Free Tier / Local Ollama)
  * returning a strict JSON widget proposal grounded in the dashboard schema.
  */
 async function callFreeLlmIfConfigured(
+  dashboardId: string,
   prompt: string,
   models: SchemaModelNode[],
   relations: RelationNode[],
   currencySymbol: string
-): Promise<{ proposal: AiWidgetProposal; provider: string } | null> {
+): Promise<{ proposal?: AiWidgetProposal; provider?: string; errorReason?: string }> {
   const geminiKey = process.env.GEMINI_API_KEY;
   const groqKey = process.env.GROQ_API_KEY;
   const ollamaUrl = process.env.OLLAMA_URL;
 
   if (!geminiKey && !groqKey && !ollamaUrl) {
-    return null;
+    return {};
   }
 
-  const compactSchema = models.slice(0, 25).map(m => ({
-    table: m.name,
-    label: m.displayName,
-    fields: m.fields.filter(f => f.isVisible).map(f => ({
-      name: f.name,
-      role: f.semanticRole,
-      format: f.displayFormat
-    }))
-  }));
+  const { rankedModels, statusValuesByTable } = await fetchLlmSchemaHints(dashboardId, prompt, models);
+  const includedTableNames = new Set(rankedModels.map(m => m.name));
+  const compactSchema = rankedModels.map(m => {
+    const softDelete = pickSoftDeleteField(m);
+    const enumHints = statusValuesByTable.get(m.name);
+    return {
+      table: m.name,
+      label: m.displayName,
+      ...(softDelete ? { softDeleteField: softDelete.name } : {}),
+      ...(enumHints ? { sampleValues: enumHints } : {}),
+      fields: m.fields.filter(f => f.isVisible).map(f => ({
+        name: f.name,
+        type: f.type,
+        role: f.semanticRole,
+        format: f.displayFormat
+      }))
+    };
+  });
+  const compactRelations = relations.filter(
+    r => includedTableNames.has(r.fromTable) && includedTableNames.has(r.toTable)
+  );
 
   const systemInstruction = `You are a BI dashboard architect. Given a MySQL schema and a user request, output ONLY valid JSON (no markdown) matching:
 {
   "title": string,
   "subtitle": string,
   "explanation": string,
+  "warning"?: string,
   "type": "kpi" | "bar" | "line" | "area" | "donut" | "table",
   "layout": { "colSpan": 3|4|6|8|12, "height": "sm"|"md"|"lg" },
   "queryConfig": {
     "baseTable": string,
     "joins": [{ "type": "LEFT", "fromTable": string, "fromColumn": string, "relatedTable": string, "toColumn": string }],
     "dimensions": [{ "key": "group_key", "table": string, "field": string, "label": string, "timeGrain": "none"|"day"|"week"|"month"|"quarter"|"year" }],
-    "metrics": [{ "key": "metric_val", "table": string, "field": string, "label": string, "function": "SUM"|"COUNT"|"COUNT_DISTINCT"|"AVG"|"MIN"|"MAX"|"NONE" }],
-    "filters": [{ "table": string, "field": string, "operator": "equals"|"contains"|"greaterThan"|"lessThan"|"between", "value": any, "valueTo"?: any }],
+    "metrics": [{ "key": "metric_val", "table": string, "field": string, "label": string, "function": "SUM"|"COUNT"|"COUNT_DISTINCT"|"AVG"|"MIN"|"MAX"|"NONE", "format"?: "number"|"currency"|"percent"|"default" }],
+    "filters": [{ "table": string, "field": string, "operator": "equals"|"notEquals"|"contains"|"greaterThan"|"lessThan"|"between"|"in"|"isNull"|"isNotNull", "value"?: any, "valueTo"?: any }],
     "sortBy": string,
     "sortOrder": "ASC"|"DESC",
     "limit": number
   },
   "visualConfig": { "format": "default"|"number"|"currency"|"percent"|"date", "currencySymbol": "${currencySymbol}", "orientation": "vertical"|"horizontal", "allowTimeGrainToggle": boolean }
 }
-Use ONLY exact table and field names from the provided schema and relations.`;
+Rules:
+1. Use ONLY exact visible table and field names from the provided Schema and Relations.
+2. If a table has "softDeleteField" (e.g. deletedAt), ALWAYS include a filter { "table": ..., "field": softDeleteField, "operator": "isNull" } unless the user explicitly asks for deleted or all records.
+3. For COUNT or COUNT_DISTINCT or non-monetary integer counts, set format to "number" (never "currency").
+4. If the user asks about a specific email, ID, status, or category, include the matching filter. If no matching visible column exists, explain it in "warning".
+5. Mention any applied soft-delete or status filters clearly in "explanation".`;
 
-  const userMsg = `Schema:\n${JSON.stringify(compactSchema)}\nRelations:\n${JSON.stringify(relations)}\nRequest: ${prompt}`;
+  const userMsg = `Schema:\n${JSON.stringify(compactSchema)}\nRelations:\n${JSON.stringify(compactRelations)}\nRequest: ${prompt}`;
 
   try {
     let rawJsonText = '';
     let provider = '';
+    let errorReason: string | undefined;
 
     if (geminiKey) {
       provider = 'gemini-free';
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: `${systemInstruction}\n\n${userMsg}` }] }],
-            generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
-          })
+      const configuredModel = process.env.GEMINI_MODEL?.trim();
+      const candidateModels = configuredModel
+        ? [configuredModel, 'gemini-3.5-flash-lite']
+        : ['gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+
+      for (const modelName of [...new Set(candidateModels)]) {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: `${systemInstruction}\n\n${userMsg}` }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+            })
+          }
+        );
+        if (resp.ok) {
+          const body = (await resp.json()) as any;
+          rawJsonText = body?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          errorReason = undefined;
+          break;
         }
-      );
-      if (resp.ok) {
-        const body = (await resp.json()) as any;
-        rawJsonText = body?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const errText = await resp.text().catch(() => '');
+        errorReason = `Gemini HTTP ${resp.status} (${modelName})${errText ? `: ${errText.slice(0, 140)}` : ''}`;
+        if (resp.status !== 404) break;
       }
     } else if (groqKey) {
       provider = 'groq-free';
@@ -691,6 +851,8 @@ Use ONLY exact table and field names from the provided schema and relations.`;
       if (resp.ok) {
         const body = (await resp.json()) as any;
         rawJsonText = body?.choices?.[0]?.message?.content || '';
+      } else {
+        errorReason = `Groq HTTP ${resp.status}`;
       }
     } else if (ollamaUrl) {
       provider = 'ollama-local';
@@ -710,16 +872,22 @@ Use ONLY exact table and field names from the provided schema and relations.`;
       if (resp.ok) {
         const body = (await resp.json()) as any;
         rawJsonText = body?.message?.content || '';
+      } else {
+        errorReason = `Ollama HTTP ${resp.status}`;
       }
     }
 
-    if (!rawJsonText) return null;
+    if (!rawJsonText) {
+      return { errorReason: errorReason || `${provider} returned an empty response` };
+    }
     const cleaned = rawJsonText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
     const parsed = JSON.parse(cleaned) as AiWidgetProposal;
-    if (!parsed?.queryConfig?.baseTable || !parsed?.type) return null;
+    if (!parsed?.queryConfig?.baseTable || !parsed?.type) {
+      return { errorReason: `${provider} output was missing queryConfig.baseTable or type` };
+    }
     return { proposal: parsed, provider };
-  } catch {
-    return null;
+  } catch (err) {
+    return { errorReason: err instanceof Error ? err.message : 'LLM call failed' };
   }
 }
 
@@ -727,6 +895,7 @@ export async function runAiDashboardPrompt(dashboardId: string, prompt: string):
   proposal: AiWidgetProposal;
   result: WidgetQueryResult;
   providerUsed: string;
+  fallbackReason?: string;
 }> {
   const dashboard = await prisma.dashboard.findUnique({
     where: { id: dashboardId },
@@ -752,16 +921,21 @@ export async function runAiDashboardPrompt(dashboardId: string, prompt: string):
   const currencySymbol = dashboard.dataSource.currencySymbol || '$';
 
   // Try free LLM first if configured; validate with executeWidgetQuery, fallback cleanly to local NLP
-  const llmRes = await callFreeLlmIfConfigured(prompt, models, relations, currencySymbol);
-  if (llmRes) {
+  let fallbackReason: string | undefined;
+  const llmRes = await callFreeLlmIfConfigured(dashboardId, prompt, models, relations, currencySymbol);
+  if (llmRes.proposal && llmRes.provider) {
     try {
       const result = await executeWidgetQuery(dashboardId, llmRes.proposal.queryConfig, {
         includeComparison: llmRes.proposal.type === 'kpi'
       });
       return { proposal: llmRes.proposal, result, providerUsed: llmRes.provider };
-    } catch {
-      // LLM referenced an invalid column/join; fall back cleanly to deterministic local parser
+    } catch (err) {
+      fallbackReason = err instanceof Error
+        ? `AI query failed validation (${err.message}); used Instant Local Engine instead.`
+        : 'AI query could not be validated against visible schema; used Instant Local Engine instead.';
     }
+  } else if (llmRes.errorReason) {
+    fallbackReason = `${llmRes.errorReason}; used Instant Local Engine instead.`;
   }
 
   const localProposal = await parsePromptLocally(dashboardId, prompt, models, relations, currencySymbol);
@@ -772,7 +946,8 @@ export async function runAiDashboardPrompt(dashboardId: string, prompt: string):
   return {
     proposal: localProposal,
     result,
-    providerUsed: 'smart-local-engine'
+    providerUsed: 'smart-local-engine',
+    ...(fallbackReason ? { fallbackReason } : {})
   };
 }
 
@@ -795,18 +970,30 @@ export async function getStarterPromptsForDashboard(dashboardId: string): Promis
   if (!dashboard?.dataSource) return [];
   const models = dashboard.dataSource.models as SchemaModelNode[];
   const relations = dashboard.dataSource.relations as RelationNode[];
+  const nonNoiseModels = models.filter(m => !isAuditOrNoiseModelName(m.name));
+  const pool = nonNoiseModels.length > 0 ? nonNoiseModels : models;
 
   const fact =
-    models.find(m => m.fields.some(f => f.semanticRole === 'metric' && f.displayFormat === 'currency')) ||
-    models.find(m => m.fields.some(f => f.semanticRole === 'date')) ||
-    models[0];
+    pool.find(m => m.fields.some(f => f.semanticRole === 'metric' && f.displayFormat === 'currency')) ||
+    pool.find(m => m.fields.some(f => f.semanticRole === 'date')) ||
+    pool[0];
 
   if (!fact) return [];
 
-  const metric = fact.fields.find(f => f.semanticRole === 'metric' && f.displayFormat === 'currency') ||
-    fact.fields.find(f => f.semanticRole === 'metric');
-  const dateCol = fact.fields.find(f => f.semanticRole === 'date');
-  const dimCol = fact.fields.find(f => f.semanticRole === 'dimension' && !f.isPrimaryKey);
+  const nonCounterMetric = (f: SchemaFieldNode) =>
+    f.semanticRole === 'metric' &&
+    !/(?:sequence|order|version|revision|attempts?)$/i.test(f.name);
+
+  const metric =
+    fact.fields.find(f => nonCounterMetric(f) && f.displayFormat === 'currency') ||
+    fact.fields.find(nonCounterMetric);
+  const dateCol = fact.fields.find(f => f.semanticRole === 'date' && !/deleted|updated|archived/i.test(f.name)) ||
+    fact.fields.find(f => f.semanticRole === 'date');
+  const dimCol =
+    fact.fields.find(f => f.semanticRole === 'dimension' && !f.isPrimaryKey && !isBooleanField(f) &&
+      (/status|source|type|category|channel|method|role|tier|grade/i.test(f.name) || f.type.toLowerCase() === 'enum')) ||
+    fact.fields.find(f => f.semanticRole === 'dimension' && !f.isPrimaryKey && !isBooleanField(f) && !/slug|code|name|title/i.test(f.name)) ||
+    fact.fields.find(f => f.semanticRole === 'dimension' && !f.isPrimaryKey);
   const rel = relations.find(r => r.fromTable === fact.name);
   const targetModel = rel ? models.find(m => m.name === rel.toTable) : null;
 

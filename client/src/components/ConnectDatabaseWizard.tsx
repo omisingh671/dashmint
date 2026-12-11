@@ -108,7 +108,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
     setStep(1);
     setName('');
     setDomainHint('auto');
-    setCurrencySymbol('₹');
+    setCurrencySymbol('');
     setHost('127.0.0.1');
     setPort('3306');
     setUsername('root');

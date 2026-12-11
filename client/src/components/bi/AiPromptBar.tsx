@@ -42,6 +42,7 @@ interface AiPromptResponse {
   proposal: AiWidgetProposal;
   result: WidgetQueryResult;
   providerUsed: string;
+  fallbackReason?: string;
 }
 
 interface AiPromptBarProps {
@@ -324,10 +325,20 @@ export default function AiPromptBar({
             </div>
           </div>
 
-          {preview.proposal.warning && (
-            <div className="px-4 py-2 bg-warning-soft border-b border-warning-line text-xs text-warning-ink flex items-center gap-2 font-medium">
-              <AlertCircle className="h-3.5 w-3.5 text-warning shrink-0" />
-              <span>{preview.proposal.warning}</span>
+          {(preview.fallbackReason || preview.proposal.warning) && (
+            <div className="px-4 py-2 bg-warning-soft border-b border-warning-line text-xs text-warning-ink flex flex-col gap-1 font-medium">
+              {preview.fallbackReason && (
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-3.5 w-3.5 text-warning shrink-0" />
+                  <span>{preview.fallbackReason}</span>
+                </div>
+              )}
+              {preview.proposal.warning && (
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-3.5 w-3.5 text-warning shrink-0" />
+                  <span>{preview.proposal.warning}</span>
+                </div>
+              )}
             </div>
           )}
 

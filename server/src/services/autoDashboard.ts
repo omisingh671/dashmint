@@ -1,7 +1,10 @@
 import prisma from '../lib/prisma.js';
 import { createHash } from 'node:crypto';
+import type { RowDataPacket } from 'mysql2';
+import { escapeId } from 'mysql2/promise';
 import { createAuditLog } from './audit.js';
-import { executeWidgetQuery, type WidgetQueryConfig, type WidgetJoin } from './biQuery.js';
+import { executeWidgetQuery, type WidgetFilter, type WidgetQueryConfig, type WidgetJoin } from './biQuery.js';
+import { dbPoolManager } from './query.js';
 import { getMeasureRevision } from './semanticMeasures.js';
 import { readSavedWidgetConfig } from './savedWidgets.js';
 
@@ -102,10 +105,40 @@ const PREFERRED_DATE_NAMES = [
   'timestamp'
 ];
 
+function isSecondaryNoiseTable(tableName: string): boolean {
+  const ln = tableName.toLowerCase();
+  if (SECONDARY_NOISE_PATTERNS.some(pat => ln.includes(pat))) return true;
+  return (
+    /(?:auditlog|auditlogs|outbox|changelog|verificationrequest|resettoken|refreshtoken|accesstoken|batchmapping|mappings?|migrations?)$/i.test(ln) ||
+    /(?:^|_)(?:audit|logs?|history|queue|outbox|sessions?|tokens?|mappings?)(?:_|$)/i.test(ln)
+  );
+}
+
 function isBooleanField(f: FieldNode): boolean {
   const lt = f.type.toLowerCase();
   const ln = f.name.toLowerCase();
   return lt === 'boolean' || lt === 'tinyint' || ln.startsWith('is_') || ln.startsWith('has_') || /^is[A-Z]/.test(f.name);
+}
+
+function pickSoftDeleteField(model: ModelNode): FieldNode | null {
+  return (
+    model.fields.find(f => {
+      const norm = f.name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+      return (
+        (f.semanticRole === 'date' && norm === 'deleted_at') ||
+        (isBooleanField(f) && (norm === 'is_deleted' || norm === 'deleted'))
+      );
+    }) || null
+  );
+}
+
+function softDeleteFilters(model: ModelNode): WidgetFilter[] {
+  const field = pickSoftDeleteField(model);
+  if (!field) return [];
+  if (isBooleanField(field)) {
+    return [{ table: model.name, field: field.name, operator: 'equals', value: false }];
+  }
+  return [{ table: model.name, field: field.name, operator: 'isNull' }];
 }
 
 function pickPrimaryKey(model: ModelNode): FieldNode {
@@ -117,7 +150,11 @@ function pickBestDateField(model: ModelNode): FieldNode | null {
   if (dateFields.length === 0) return null;
 
   const nonAuditDates = dateFields.filter(
-    f => !['updatedat', 'updated_at', 'deletedat', 'deleted_at'].includes(f.name.toLowerCase())
+    f => ![
+      'updatedat', 'updated_at', 'deletedat', 'deleted_at',
+      'archivedat', 'archived_at', 'readat', 'read_at',
+      'processedat', 'processed_at', 'expiresat', 'expires_at'
+    ].includes(f.name.toLowerCase())
   );
   const pool = nonAuditDates.length > 0 ? nonAuditDates : dateFields;
 
@@ -129,17 +166,17 @@ function pickBestDateField(model: ModelNode): FieldNode | null {
 }
 
 function pickRankedMetrics(model: ModelNode): FieldNode[] {
-  const nonSumNames = ['order', 'sequence', 'seq', 'index', 'position', 'floor', 'port', 'year', 'zip', 'postal', 'code'];
-  const metrics = model.fields.filter(
-    f =>
-      f.semanticRole === 'metric' &&
-      !isBooleanField(f) &&
-      !/^(?:unitprice|unitcost|priceperunit|costperunit)$/.test(f.name.toLowerCase().replace(/_/g, '')) &&
-      !nonSumNames.some(kw => {
-        const ln = f.name.toLowerCase();
-        return ln === kw || ln.endsWith('_' + kw) || f.name.endsWith(kw[0].toUpperCase() + kw.slice(1));
-      })
-  );
+  const nonSumNames = new Set([
+    'order', 'sequence', 'seq', 'index', 'position', 'floor', 'port',
+    'year', 'zip', 'postal', 'code', 'version', 'revision', 'attempt', 'attempts', 'step', 'steps'
+  ]);
+  const metrics = model.fields.filter(f => {
+    if (f.semanticRole !== 'metric' || isBooleanField(f)) return false;
+    const compact = f.name.toLowerCase().replace(/_/g, '');
+    if (/^(?:unitprice|unitcost|priceperunit|costperunit)$/.test(compact)) return false;
+    const tokens = f.name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split('_').filter(Boolean);
+    return !tokens.some(token => nonSumNames.has(token));
+  });
   return [...metrics].sort((a, b) => {
     const score = (f: FieldNode) => {
       const ln = f.name.toLowerCase();
@@ -195,6 +232,11 @@ const DOMAIN_CONFIG: Record<
     factBoost: ['enrollment', 'enrolment', 'certificate', 'batch', 'submission', 'payment'],
     preferredEntities: ['courses', 'batches', 'students', 'users']
   },
+  credentials: {
+    overviewTitle: 'Certificates & Issuance Overview',
+    factBoost: ['certificate', 'batch', 'issuance', 'credential'],
+    preferredEntities: ['template', 'templates', 'organization', 'organizations', 'user', 'users']
+  },
   ecommerce: {
     overviewTitle: 'Store Sales Overview',
     factBoost: ['order', 'order_items', 'payment', 'invoice'],
@@ -215,12 +257,13 @@ function inferDomain(domainHint: string | null | undefined, models: ModelNode[])
   const hasAny = (kws: string[]) => names.some(n => kws.some(k => n.includes(k)));
 
   if (hasAny(['room', 'tariff', 'checkin', 'check_in', 'property', 'properties', 'guest'])) return 'hotel';
-  if (hasAny(['course', 'student', 'enrollment', 'enrolment', 'certificate', 'batch', 'lesson'])) return 'edtech';
+  if (hasAny(['certificate', 'credential']) && hasAny(['template', 'issuance', 'pdf'])) return 'credentials';
+  if (hasAny(['course', 'enrollment', 'enrolment', 'lesson', 'lms'])) return 'edtech';
   if (hasAny(['order', 'cart', 'sku', 'inventory', 'shipping'])) return 'ecommerce';
   return 'general';
 }
 
-function scoreFactTable(model: ModelNode, relations: RelationEdge[], domain: string): number {
+function scoreFactTable(model: ModelNode, relations: RelationEdge[], domain: string, liveRowCounts?: Map<string, number>): number {
   const ln = model.name.toLowerCase();
   let score = 0;
 
@@ -238,7 +281,11 @@ function scoreFactTable(model: ModelNode, relations: RelationEdge[], domain: str
   const domainBoost = DOMAIN_CONFIG[domain]?.factBoost || [];
   if (domainBoost.some(kw => ln.includes(kw))) score += 6;
 
-  if (SECONDARY_NOISE_PATTERNS.some(pat => ln.includes(pat))) score -= 10;
+  if (isSecondaryNoiseTable(model.name)) score -= 25;
+
+  const rowCount = liveRowCounts?.get(model.name);
+  if (rowCount === 0) score -= 8;
+  else if (typeof rowCount === 'number' && rowCount > 0) score += 3;
 
   return score;
 }
@@ -379,13 +426,17 @@ function buildWidgetsForFactPage(
 ): {
   slicers: Array<{ id: string; type: 'dateRange' | 'dropdown'; table: string; field: string; label: string; defaultPreset?: string }>;
   widgets: GeneratedWidgetInput[];
+  reasons: string[];
 } {
   const pk = pickPrimaryKey(factModel);
   const dateField = pickBestDateField(factModel);
+  const softDeleteField = pickSoftDeleteField(factModel);
+  const baseFilters = softDeleteFilters(factModel);
   const rankedMetrics = pickRankedMetrics(factModel);
   const primaryMetric = rankedMetrics[0] || null;
   const secondaryMetric = rankedMetrics[1] || null;
   const resolvedDims = resolveDimensions(factModel, modelsByName, relations);
+  const reasons: string[] = [];
 
   const primaryFormat = primaryMetric?.displayFormat === 'currency' ? 'currency' : 'number';
   const primaryField = primaryMetric?.name.toLowerCase().replace(/_/g, '');
@@ -394,6 +445,18 @@ function buildWidgetsForFactPage(
   const primaryLabel = sumsRecordedPayments
     ? 'Recorded Payment Amount'
     : primaryField === 'linetotal' ? 'Line Amount' : primaryMetric?.displayName;
+
+  if (softDeleteField) {
+    reasons.push(`Active rows only (${factModel.displayName}.${softDeleteField.name} excludes soft-deleted records)`);
+  }
+  if (primaryMetric) {
+    reasons.push(`Primary metric: ${primaryLabel} (${primaryFormat})`);
+  } else {
+    reasons.push(`Primary metric: ${factModel.displayName} record count (no currency/numeric summary metric)`);
+  }
+  if (dateField) {
+    reasons.push(`Trend axis: ${dateField.displayName}`);
+  }
 
   // Slicers
   const slicers: Array<{ id: string; type: 'dateRange' | 'dropdown'; table: string; field: string; label: string; defaultPreset?: string }> = [];
@@ -425,11 +488,12 @@ function buildWidgetsForFactPage(
   // Row 1: KPI Cards
   widgets.push({
     title: `Total ${factModel.displayName}`,
-    subtitle: 'Record count',
+    subtitle: softDeleteField ? 'Active record count' : 'Record count',
     type: 'kpi',
     layout: { colSpan: 3, height: 'sm', order: order++ },
     queryConfig: {
       baseTable: factModel.name,
+      ...(baseFilters.length ? { filters: baseFilters } : {}),
       metrics: [{ key: 'total_count', table: factModel.name, field: pk.name, function: 'COUNT', label: 'Count' }],
       ...(dateField ? { dateField: { table: factModel.name, field: dateField.name } } : {})
     },
@@ -446,6 +510,7 @@ function buildWidgetsForFactPage(
       layout: { colSpan: 3, height: 'sm', order: order++ },
       queryConfig: {
         baseTable: factModel.name,
+        ...(baseFilters.length ? { filters: baseFilters } : {}),
         metrics: [
           {
             key: 'total_primary',
@@ -458,7 +523,7 @@ function buildWidgetsForFactPage(
         ],
         ...(dateField ? { dateField: { table: factModel.name, field: dateField.name } } : {})
       },
-      visualConfig: { format: primaryFormat, currencySymbol }
+      visualConfig: { format: primaryFormat, ...(primaryFormat === 'currency' ? { currencySymbol } : {}) }
     });
 
     widgets.push({
@@ -468,6 +533,7 @@ function buildWidgetsForFactPage(
       layout: { colSpan: 3, height: 'sm', order: order++ },
       queryConfig: {
         baseTable: factModel.name,
+        ...(baseFilters.length ? { filters: baseFilters } : {}),
         metrics: [
           {
             key: 'avg_primary',
@@ -480,9 +546,10 @@ function buildWidgetsForFactPage(
         ],
         ...(dateField ? { dateField: { table: factModel.name, field: dateField.name } } : {})
       },
-      visualConfig: { format: primaryFormat, currencySymbol }
+      visualConfig: { format: primaryFormat, ...(primaryFormat === 'currency' ? { currencySymbol } : {}) }
     });
   } else if (secondaryMetric) {
+    const secFormat = secondaryMetric.displayFormat === 'currency' ? 'currency' : 'number';
     widgets.push({
       title: `Total ${secondaryMetric.displayName}`,
       subtitle: `${factModel.displayName} sum`,
@@ -490,9 +557,10 @@ function buildWidgetsForFactPage(
       layout: { colSpan: 3, height: 'sm', order: order++ },
       queryConfig: {
         baseTable: factModel.name,
+        ...(baseFilters.length ? { filters: baseFilters } : {}),
         metrics: [{ key: 'total_sec', table: factModel.name, field: secondaryMetric.name, function: 'SUM' }]
       },
-      visualConfig: { format: secondaryMetric.displayFormat === 'currency' ? 'currency' : 'number' }
+      visualConfig: { format: secFormat, ...(secFormat === 'currency' ? { currencySymbol } : {}) }
     });
   }
 
@@ -507,6 +575,7 @@ function buildWidgetsForFactPage(
       layout: { colSpan: 3, height: 'sm', order: order++ },
       queryConfig: {
         baseTable: factModel.name,
+        ...(baseFilters.length ? { filters: baseFilters } : {}),
         metrics: [
           {
             key: 'unique_entity',
@@ -522,6 +591,7 @@ function buildWidgetsForFactPage(
     });
   } else if (lookupEntity) {
     const lpk = pickPrimaryKey(lookupEntity);
+    const lookupFilters = softDeleteFilters(lookupEntity);
     widgets.push({
       title: `Total ${lookupEntity.displayName}`,
       subtitle: 'Directory count',
@@ -529,6 +599,7 @@ function buildWidgetsForFactPage(
       layout: { colSpan: 3, height: 'sm', order: order++ },
       queryConfig: {
         baseTable: lookupEntity.name,
+        ...(lookupFilters.length ? { filters: lookupFilters } : {}),
         metrics: [{ key: 'entity_count', table: lookupEntity.name, field: lpk.name, function: 'COUNT' }]
       },
       visualConfig: { format: 'number' }
@@ -566,6 +637,10 @@ function buildWidgetsForFactPage(
   const donutDim = resolvedDims.find(d => d.joins.length === 0) || resolvedDims[0] || null;
   const barDim = resolvedDims.find(d => d !== donutDim) || resolvedDims[0] || null;
 
+  if (donutDim) {
+    reasons.push(`Breakdown dimension: ${donutDim.label}`);
+  }
+
   if (dateField) {
     widgets.push({
       title: `${chartMetric.label} Over Time`,
@@ -574,6 +649,7 @@ function buildWidgetsForFactPage(
       layout: { colSpan: donutDim ? 8 : 12, height: 'md', order: order++ },
       queryConfig: {
         baseTable: factModel.name,
+        ...(baseFilters.length ? { filters: baseFilters } : {}),
         dimensions: [
           {
             key: 'period',
@@ -585,7 +661,11 @@ function buildWidgetsForFactPage(
         ],
         metrics: [chartMetric]
       },
-      visualConfig: { format: chartMetric.format, currencySymbol, allowTimeGrainToggle: true }
+      visualConfig: {
+        format: chartMetric.format,
+        ...(chartMetric.format === 'currency' ? { currencySymbol } : {}),
+        allowTimeGrainToggle: true
+      }
     });
   }
 
@@ -598,6 +678,7 @@ function buildWidgetsForFactPage(
       queryConfig: {
         baseTable: factModel.name,
         joins: donutDim.joins,
+        ...(baseFilters.length ? { filters: baseFilters } : {}),
         dimensions: [
           {
             key: 'category',
@@ -609,7 +690,11 @@ function buildWidgetsForFactPage(
         metrics: [chartMetric],
         limit: 8
       },
-      visualConfig: { format: chartMetric.format, currencySymbol, showLegend: true }
+      visualConfig: {
+        format: chartMetric.format,
+        ...(chartMetric.format === 'currency' ? { currencySymbol } : {}),
+        showLegend: true
+      }
     });
   }
 
@@ -623,6 +708,7 @@ function buildWidgetsForFactPage(
       queryConfig: {
         baseTable: factModel.name,
         joins: barDim.joins,
+        ...(baseFilters.length ? { filters: baseFilters } : {}),
         dimensions: [
           {
             key: 'group_key',
@@ -634,7 +720,11 @@ function buildWidgetsForFactPage(
         metrics: [chartMetric],
         limit: 10
       },
-      visualConfig: { format: chartMetric.format, currencySymbol, orientation: 'horizontal' }
+      visualConfig: {
+        format: chartMetric.format,
+        ...(chartMetric.format === 'currency' ? { currencySymbol } : {}),
+        orientation: 'horizontal'
+      }
     });
   }
 
@@ -660,7 +750,11 @@ function buildWidgetsForFactPage(
   }
 
   const directTableFields = factModel.fields
-    .filter(f => !f.isPrimaryKey && f.semanticRole !== 'id' && f.semanticRole !== 'text' && !isBooleanField(f))
+    .filter(f => {
+      if (f.isPrimaryKey || f.semanticRole === 'id' || f.semanticRole === 'text' || isBooleanField(f)) return false;
+      const ln = f.name.toLowerCase();
+      return !['deletedat', 'deleted_at', 'updatedat', 'updated_at', 'slug', 'publicslug', 'public_slug'].includes(ln);
+    })
     .slice(0, 4);
 
   for (const f of directTableFields) {
@@ -678,22 +772,23 @@ function buildWidgetsForFactPage(
 
   widgets.push({
     title: `Recent ${factModel.displayName}`,
-    subtitle: 'Latest records',
+    subtitle: softDeleteField ? 'Latest active records' : 'Latest records',
     type: 'table',
     layout: { colSpan: barDim ? 6 : 12, height: 'md', order: order++ },
     queryConfig: {
       baseTable: factModel.name,
       joins: tableJoins,
+      ...(baseFilters.length ? { filters: baseFilters } : {}),
       dimensions: tableCols.map(c => ({ key: c.key, table: c.table, field: c.field, label: c.label })),
       metrics: [],
       sortBy: dateField ? `${factModel.name}.${dateField.name}` : `${factModel.name}.${pk.name}`,
       sortOrder: 'DESC',
       limit: 20
     },
-    visualConfig: { currencySymbol }
+    visualConfig: { ...(primaryFormat === 'currency' ? { currencySymbol } : {}) }
   });
 
-  return { slicers, widgets };
+  return { slicers, widgets, reasons };
 }
 
 interface DashboardSnapshotWidget {
@@ -770,6 +865,52 @@ async function snapshotDashboardPages(
   return revision.id;
 }
 
+async function probeFactTableQuality(dataSourceId: string, models: ModelNode[]): Promise<string[]> {
+  const notes: string[] = [];
+  try {
+    const pool = await dbPoolManager.getPool(dataSourceId);
+    for (const model of models.slice(0, 3)) {
+      const tableId = escapeId(model.name, true);
+      const softDelete = pickSoftDeleteField(model);
+      const activeExpr = softDelete
+        ? isBooleanField(softDelete)
+          ? `COUNT(CASE WHEN ${escapeId(softDelete.name, true)} = 0 OR ${escapeId(softDelete.name, true)} IS NULL THEN 1 END)`
+          : `COUNT(CASE WHEN ${escapeId(softDelete.name, true)} IS NULL THEN 1 END)`
+        : 'COUNT(*)';
+      const [rows] = await pool.query<RowDataPacket[]>({
+        sql: `SELECT /*+ MAX_EXECUTION_TIME(1500) */ COUNT(*) AS totalRows, ${activeExpr} AS activeRows FROM ${tableId}`,
+        timeout: 2000
+      });
+      const total = Number(rows[0]?.totalRows ?? 0);
+      const active = Number(rows[0]?.activeRows ?? total);
+      if (softDelete && total > active) {
+        notes.push(`${model.displayName}: ${active.toLocaleString()} active rows (${(total - active).toLocaleString()} soft-deleted rows excluded via ${softDelete.name})`);
+      } else {
+        notes.push(`${model.displayName}: ${total.toLocaleString()} rows available`);
+      }
+
+      const statusField = model.fields.find(f => f.name.toLowerCase() === 'status' && !f.isPrimaryKey);
+      if (statusField) {
+        const whereClause = softDelete && !isBooleanField(softDelete) ? `WHERE ${escapeId(softDelete.name, true)} IS NULL` : '';
+        const [statusRows] = await pool.query<RowDataPacket[]>({
+          sql: `SELECT /*+ MAX_EXECUTION_TIME(1500) */ ${escapeId(statusField.name, true)} AS val, COUNT(*) AS cnt FROM ${tableId} ${whereClause} GROUP BY val ORDER BY cnt DESC LIMIT 5`,
+          timeout: 2000
+        });
+        const summary = statusRows
+          .filter(r => r.val !== null && r.val !== '')
+          .map(r => `${String(r.val)}: ${Number(r.cnt).toLocaleString()}`)
+          .join(', ');
+        if (summary) {
+          notes.push(`${model.displayName} ${statusField.displayName} breakdown → ${summary}`);
+        }
+      }
+    }
+  } catch {
+    // Gracefully skip live notes if source DB is unreachable or over budget
+  }
+  return notes;
+}
+
 /**
  * Automatically analyzes a dashboard's DataSource schema & relations and generates
  * multi-page Power BI visual dashboards (KPIs, trend charts, breakdowns, tables, slicers).
@@ -822,7 +963,7 @@ export async function generateAutoDashboard(
   const primaryFact = rankedModels[0];
   const secondaryFacts = rankedModels
     .slice(1)
-    .filter(m => scoreFactTable(m, relations, domain) >= 5 && !SECONDARY_NOISE_PATTERNS.some(p => m.name.toLowerCase().includes(p)))
+    .filter(m => scoreFactTable(m, relations, domain) >= 5 && !isSecondaryNoiseTable(m.name))
     .slice(0, 2);
 
   const lookupCandidate =
@@ -835,7 +976,7 @@ export async function generateAutoDashboard(
       m =>
         m.name !== primaryFact.name &&
         !secondaryFacts.some(sf => sf.name === m.name) &&
-        !SECONDARY_NOISE_PATTERNS.some(p => m.name.toLowerCase().includes(p))
+        !isSecondaryNoiseTable(m.name)
     ) ||
     null;
 
@@ -843,6 +984,7 @@ export async function generateAutoDashboard(
     name: string;
     slicers: any[];
     widgets: GeneratedWidgetInput[];
+    reasons: string[];
   }> = [];
 
   const overviewSpec = buildWidgetsForFactPage(
@@ -871,10 +1013,31 @@ export async function generateAutoDashboard(
     });
   }
 
-  const proposalId = createHash('sha256').update(JSON.stringify({ dashboardId, source: dashboard.dataSourceId, pages: pageSpecs })).digest('hex');
+  // Keep proposalId anchored strictly to generated page definitions (slicers + widgets)
+  const proposalHashPayload = pageSpecs.map(({ name, slicers, widgets }) => ({ name, slicers, widgets }));
+  const proposalId = createHash('sha256')
+    .update(JSON.stringify({ dashboardId, source: dashboard.dataSourceId, pages: proposalHashPayload }))
+    .digest('hex');
+
   if (options.previewOnly) {
-    return { proposalId, domain, pages: pageSpecs.map(page => ({ name: page.name,
-      candidates: page.widgets.map(widget => ({ title: widget.title, type: widget.type, table: widget.queryConfig.baseTable })) })) };
+    const qualityNotes = await probeFactTableQuality(
+      dashboard.dataSourceId!,
+      [primaryFact, ...secondaryFacts]
+    );
+    return {
+      proposalId,
+      domain,
+      qualityNotes,
+      pages: pageSpecs.map(page => ({
+        name: page.name,
+        reasons: page.reasons,
+        candidates: page.widgets.map(widget => ({
+          title: widget.title,
+          type: widget.type,
+          table: widget.queryConfig.baseTable
+        }))
+      }))
+    };
   }
   if (options.proposalId && options.proposalId !== proposalId) {
     throw new Error('The generated proposal changed with the data model. Review a fresh proposal.');
