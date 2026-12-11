@@ -32,7 +32,7 @@ const sameLineFilterGroupSchema = z.object({
   fields: z.array(z.string().min(1)).min(2, 'Choose at least two fields that must match the same child row.')
 }).strict();
 
-const filterPathBindingSchema = z.object({
+export const filterPathBindingSchema = z.object({
   table: z.string().min(1),
   field: z.string().min(1),
   direction: z.enum(['forward', 'reverse']),
@@ -49,6 +49,7 @@ export const widgetQueryConfigSchema = z.object({
   currencyCode: z.string().regex(/^[A-Z]{3}$/).optional(),
   customSql: z.string().optional(),
   sqlParameters: sqlParametersSchema.optional(),
+  sqlTemplateRevisionId: z.string().uuid().optional(),
   sqlFilterBindings: z.array(z.object({
     table: z.string().min(1), field: z.string().min(1), output: z.string().min(1), kind: z.enum(['text', 'date'])
   }).strict()).max(16).optional(),
@@ -97,7 +98,7 @@ export const widgetQueryConfigSchema = z.object({
   dateField: z.object({ table: z.string().min(1), field: z.string().min(1) }).optional()
 }).superRefine((config, ctx) => {
   const bindings = config.sqlFilterBindings ?? [];
-  if (config.sqlParameters?.length && !config.customSql?.trim()) {
+  if ((config.sqlParameters?.length || config.sqlTemplateRevisionId) && !config.customSql?.trim()) {
     ctx.addIssue({ code: 'custom', path: ['sqlParameters'], message: 'SQL parameters require an authored SQL widget.' });
   }
   if (config.sqlParameters?.some(parameter => bindings.some(binding =>

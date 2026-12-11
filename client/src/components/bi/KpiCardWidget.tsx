@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { TrendingUp, TrendingDown, Minus, AlertCircle } from 'lucide-react';
+import WidgetFilterInspector from './WidgetFilterInspector';
 import {
   DashboardWidgetModel,
   WidgetQueryResult,
@@ -81,6 +82,9 @@ export default function KpiCardWidget({ widget, result, isLoading, currencySymbo
             </div>
           )}
         </div>
+      )}
+      {!isLoading && !result?.error && result?.filterContext && (
+        <div className="mt-3"><WidgetFilterInspector title={widget.title} context={result.filterContext} /></div>
       )}
     </div>
   );

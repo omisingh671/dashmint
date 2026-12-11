@@ -64,25 +64,26 @@ export function compileSqlParameters(rawSql: string, parameters: SqlParameters =
   return { sql: parts.join(''), values };
 }
 
-export function readReportSqlParameters(filtersJson: string): SqlParameters {
+export function readReportSqlInputs(filtersJson: string) {
   let metadata: unknown;
   try {
     metadata = JSON.parse(filtersJson || '[]');
   } catch {
     throw new SqlParameterError('Review the saved SQL parameter JSON.');
   }
-  if (Array.isArray(metadata)) return [];
-  const parsed = z.object({ sqlParameters: sqlParametersSchema }).strict().safeParse(metadata);
+  if (Array.isArray(metadata)) return { parameters: [] as SqlParameters };
+  const parsed = z.object({ sqlParameters: sqlParametersSchema, sqlTemplateRevisionId: z.string().uuid().optional() }).strict().safeParse(metadata);
   if (!parsed.success || parsed.data.sqlParameters.some(parameter => parameter.binding)) {
     throw new SqlParameterError('Review the saved SQL parameters. Standalone reports use stored values.');
   }
-  return parsed.data.sqlParameters;
+  return { parameters: parsed.data.sqlParameters, sqlTemplateRevisionId: parsed.data.sqlTemplateRevisionId };
 }
 
 export function bindWidgetSqlParameters<T extends { table: string; field: string; operator: string; value?: unknown; valueTo?: unknown }>(
   parameters: SqlParameters, filters: T[]
 ) {
   const values: Record<string, unknown> = Object.create(null);
+  const matchesByParameter = new Map<string, T>();
   const consumed = new Map<T, Set<NonNullable<Parameter['binding']>['part']>>();
   for (const parameter of parameters) {
     const binding = parameter.binding;
@@ -99,6 +100,7 @@ export function bindWidgetSqlParameters<T extends { table: string; field: string
     const parts = consumed.get(filter) ?? new Set();
     parts.add(binding.part);
     consumed.set(filter, parts);
+    matchesByParameter.set(parameter.name, filter);
   }
   for (const [filter, parts] of consumed) {
     if (filter.operator !== 'between') continue;
@@ -109,5 +111,5 @@ export function bindWidgetSqlParameters<T extends { table: string; field: string
       throw new SqlParameterError('The active date filter start must precede its end.');
     }
   }
-  return { values, remaining: filters.filter(filter => !consumed.has(filter)) };
+  return { values, matchesByParameter, remaining: filters.filter(filter => !consumed.has(filter)) };
 }

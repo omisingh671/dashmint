@@ -14,7 +14,7 @@ import { sendCsv } from '../services/csv.js';
 import { ReportGrainError } from '../services/reportGrain.js';
 import { CurrencyScopeError } from '../services/currencyScope.js';
 import { MeasureReviewRequired } from '../services/semanticMeasures.js';
-import { readReportSqlParameters, SqlParameterError } from '../lib/sqlParameters.js';
+import { readReportSqlInputs, SqlParameterError } from '../lib/sqlParameters.js';
 
 const router = Router();
 const unusableSourceResponse = {
@@ -69,7 +69,7 @@ function reportJson(value: unknown, fallback = '[]') {
 }
 
 async function validateReportDefinition(report: Parameters<typeof prepareReportRecords>[0], customSql: string | null) {
-  if (customSql) await verifyDashboardSql(report.dashboardId, customSql, readReportSqlParameters(report.filtersJson));
+  if (customSql) await verifyDashboardSql(report.dashboardId, customSql, readReportSqlInputs(report.filtersJson));
   else await prepareReportRecords(report, {});
 }
 
@@ -331,14 +331,14 @@ router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
 
 // POST /api/reports/sql-preview - Execute a safe read-only SELECT query preview (SUPER_ADMIN only)
 router.post('/sql-preview', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
-  const { dashboardId, sql, page, limit, search, sortBy, sortOrder, sqlParameters = [] } = req.body;
+  const { dashboardId, sql, page, limit, search, sortBy, sortOrder, sqlParameters = [], sqlTemplateRevisionId } = req.body;
   if (!dashboardId || !sql) {
     return res.status(400).json({ error: 'dashboardId and sql are required' });
   }
 
   try {
     const result = await executeCustomSqlReport(dashboardId, sql, {
-      parameters: readReportSqlParameters(JSON.stringify({ sqlParameters })),
+      ...readReportSqlInputs(JSON.stringify({ sqlParameters, sqlTemplateRevisionId })),
       page: page ? Number(page) : 1,
       limit: limit ? Number(limit) : 25,
       search: typeof search === 'string' ? search : undefined,
@@ -518,12 +518,14 @@ router.get('/:id/query', async (req: AuthenticatedRequest, res: Response): Promi
       }
     }
 
-    const { asOf } = req.query;
-    if (asOf !== undefined && (typeof asOf !== 'string' || report.customSql)) {
-      return res.status(400).json({ error: 'Provide one as-of date for a rolling inventory report.' });
+    const { asOf, snapshotFrom } = req.query;
+    if ((asOf !== undefined && (typeof asOf !== 'string' || report.customSql)) ||
+        (snapshotFrom !== undefined && (typeof snapshotFrom !== 'string' || report.customSql))) {
+      return res.status(400).json({ error: 'Provide one start or end date per inventory report date control.' });
     }
     const queryOpts = {
       asOf,
+      snapshotFrom,
       page: page ? parseInt(page as string) : undefined,
       limit: limit ? parseInt(limit as string) : undefined,
       search: search as string,
@@ -533,7 +535,7 @@ router.get('/:id/query', async (req: AuthenticatedRequest, res: Response): Promi
 
     const results = report.customSql
       ? await executeCustomSqlReport(report.dashboardId, report.customSql, {
-        ...queryOpts, parameters: readReportSqlParameters(report.filtersJson)
+        ...queryOpts, ...readReportSqlInputs(report.filtersJson)
       })
       : await getReportRecords(report, queryOpts);
 
@@ -582,19 +584,21 @@ router.get('/:id/export', async (req: AuthenticatedRequest, res: Response): Prom
       }
     }
 
-    const { asOf } = req.query;
-    if (asOf !== undefined && (typeof asOf !== 'string' || report.customSql)) {
-      return res.status(400).json({ error: 'Provide one as-of date for a rolling inventory report.' });
+    const { asOf, snapshotFrom } = req.query;
+    if ((asOf !== undefined && (typeof asOf !== 'string' || report.customSql)) ||
+        (snapshotFrom !== undefined && (typeof snapshotFrom !== 'string' || report.customSql))) {
+      return res.status(400).json({ error: 'Provide one start or end date per inventory report date control.' });
     }
     const exportOpts = {
       asOf,
+      snapshotFrom,
       search: search as string,
       sortBy: sortBy as string,
       sortOrder: sortOrder as 'ASC' | 'DESC'
     };
     const query = report.customSql
       ? await prepareCustomSqlReport(report.dashboardId, report.customSql, {
-        ...exportOpts, parameters: readReportSqlParameters(report.filtersJson)
+        ...exportOpts, ...readReportSqlInputs(report.filtersJson)
       })
       : await prepareReportRecords(report, exportOpts);
     if (!query?.columns.length) {

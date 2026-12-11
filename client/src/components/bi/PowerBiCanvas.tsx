@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import {
@@ -45,6 +45,7 @@ import AiPromptBar from './AiPromptBar';
 import WidgetEditorDrawer from './WidgetEditorDrawer';
 import PageSlicerModal from './PageSlicerModal';
 import ConfirmationModal from '@/components/ConfirmationModal';
+import { loadMeasureRevisions, measureListKey } from '@/lib/semanticMeasures';
 
 const COL_SPAN_CLASSES: Record<number, string> = {
   3: 'col-span-12 sm:col-span-6 xl:col-span-3',
@@ -89,6 +90,12 @@ interface DashboardRevisionSummary {
   widgetCount: number;
 }
 
+interface GenerationProposal {
+  proposalId: string;
+  pages: Array<{ name: string; candidates: Array<{ title: string; table: string }> }>;
+  reviewedMeasure?: { name: string; revision: number; description: string; value: string | number };
+}
+
 type ViewerFilters = Pick<ReturnType<typeof useBiFilterStore.getState>,
   'dateRange' | 'roleDateRanges' | 'dropdownSelections' | 'crossFilter' | 'timeGrainOverrides'>;
 
@@ -111,6 +118,15 @@ export default function PowerBiCanvas({
   const viewerId = useContext(AdminViewerContext);
   const viewerScope = viewerId ? `${viewerId}:${dashboardId}` : null;
   const [editMode, setEditMode] = useState(false);
+  const measurePickerId = useId();
+  const [reviewedMeasureRevisionId, setReviewedMeasureRevisionId] = useState('');
+  const { data: measureRevisions } = useQuery({
+    queryKey: measureListKey(dashboardId),
+    queryFn: ({ signal }) => loadMeasureRevisions(dashboardId, signal),
+    enabled: editMode && isSuperAdmin
+  });
+  const reviewedCounts = measureRevisions?.filter(item => item.definition.function === 'COUNT_DISTINCT') ?? [];
+  const selectedReviewedCount = reviewedCounts.find(item => item.id === reviewedMeasureRevisionId);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingWidget, setEditingWidget] = useState<DashboardWidgetModel | null>(null);
@@ -396,7 +412,7 @@ export default function PowerBiCanvas({
   });
 
   const regenerateMutation = useMutation({
-    mutationFn: (proposalId: string) =>
+    mutationFn: ({ proposalId, reviewedMeasureRevisionId }: { proposalId: string; reviewedMeasureRevisionId?: string }) =>
       api.post<{
         pagesCreated: number;
         widgetsCreated: number;
@@ -404,10 +420,22 @@ export default function PowerBiCanvas({
         revisionId?: string | null;
       }>(
         `/dashboards/${dashboardId}/auto-generate`,
-        { replaceExisting: true, proposalId }
+        reviewedMeasureRevisionId ? { reviewedMeasureRevisionId, proposalId } : { replaceExisting: true, proposalId }
       ),
-    onSuccess: (res) => {
+    onSuccess: (res, { reviewedMeasureRevisionId }) => {
       setGenerationError('');
+      if (reviewedMeasureRevisionId) {
+        setGenerationNotice('Added the reviewed KPI page.');
+        const addedPage = res.data.pages?.[0];
+        if (addedPage) {
+          queryClient.setQueryData<DashboardPageModel[]>(['dashboard-pages', dashboardId], (cached = pages) =>
+            cached.some(page => page.id === addedPage.id) ? cached : [...cached, addedPage]
+          );
+          router.replace(`${pathname}?page=${encodeURIComponent(addedPage.id)}`, { scroll: false });
+        }
+        invalidateCanvas();
+        return;
+      }
       setLastBackupRevisionId(res.data.revisionId || null);
       setGenerationNotice(
         res.data.revisionId
@@ -429,16 +457,31 @@ export default function PowerBiCanvas({
   });
 
   const generationPreview = useMutation({
-    mutationFn: () => api.post<{ proposalId: string; pages: Array<{ name: string; candidates: Array<{ title: string; table: string }> }> }>(
-      `/dashboards/${dashboardId}/auto-generate`, { previewOnly: true }
+    mutationFn: (reviewedMeasureRevisionId: string | undefined) => api.post<GenerationProposal>(
+      `/dashboards/${dashboardId}/auto-generate`, { previewOnly: true, reviewedMeasureRevisionId }
     ).then(response => response.data),
-    onSuccess: proposal => {
+    onSuccess: (proposal, reviewedMeasureRevisionId) => {
       setGenerationError('');
+      const measure = proposal.reviewedMeasure;
+      if (measure) {
+        setConfirmState({
+          isOpen: true,
+          title: `Review ${measure.name} · v${measure.revision}`,
+          message: `${measure.description} Preview value with the measure’s saved rules and all dates is ${measure.value}. Add this KPI on its own page and keep the existing pages.`,
+          variant: 'info',
+          confirmLabel: 'Add KPI page',
+          onConfirm: () => {
+            setConfirmState(previous => ({ ...previous, isOpen: false }));
+            regenerateMutation.mutate({ proposalId: proposal.proposalId, reviewedMeasureRevisionId });
+          }
+        });
+        return;
+      }
       setConfirmState({ isOpen: true, title: 'Review generated pages',
         message: `${proposal.pages.map(page => `${page.name} (${page.candidates.length} widgets from ${page.candidates[0]?.table ?? 'the catalog'})`).join('. ')}. Review generated metric definitions before wider sharing. Publishing replaces the canvas and saves a recovery revision.`,
         variant: 'danger', confirmLabel: 'Publish pages', onConfirm: () => {
           setConfirmState(previous => ({ ...previous, isOpen: false }));
-          regenerateMutation.mutate(proposal.proposalId);
+          regenerateMutation.mutate({ proposalId: proposal.proposalId });
         } });
     },
     onError: error => setGenerationError(getApiErrorMessage(error, 'Could not prepare a dashboard proposal.'))
@@ -757,12 +800,32 @@ export default function PowerBiCanvas({
             <button
               type="button"
               disabled={regenerateMutation.isPending || generationPreview.isPending}
-              onClick={() => generationPreview.mutate()}
+              onClick={() => generationPreview.mutate(undefined)}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-card-bg hover:bg-success-soft border border-success-line text-success-ink text-xs font-bold cursor-pointer disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
               {regenerateMutation.isPending ? 'Publishing…' : generationPreview.isPending ? 'Preparing…' : 'Review generation'}
             </button>
+            {reviewedCounts.length > 0 && (
+              <div className="flex flex-wrap items-end gap-2">
+                <div>
+                  <label htmlFor={measurePickerId} className="block text-xs font-semibold text-text-main">Reviewed measure</label>
+                  <select id={measurePickerId} name="reviewedMeasure" value={selectedReviewedCount?.id ?? ''}
+                    onChange={event => setReviewedMeasureRevisionId(event.target.value)}
+                    className="mt-1 block max-w-56 rounded-lg border border-card-border bg-card-bg px-2 py-1.5 text-xs">
+                    <option value="">Choose a measure</option>
+                    {reviewedCounts.map(measure => (
+                      <option key={measure.id} value={measure.id}>{measure.name} · v{measure.revision}</option>
+                    ))}
+                  </select>
+                </div>
+                <button type="button" disabled={!selectedReviewedCount || generationPreview.isPending || regenerateMutation.isPending}
+                  onClick={() => generationPreview.mutate(selectedReviewedCount?.id)}
+                  className="rounded-xl border border-success-line bg-card-bg px-3 py-1.5 text-xs font-bold text-success-ink hover:bg-success-soft disabled:opacity-50">
+                  Review KPI
+                </button>
+              </div>
+            )}
             {revisions && revisions.length > 0 && (
               <button
                 type="button"
@@ -833,7 +896,7 @@ export default function PowerBiCanvas({
                   <button
                     type="button"
                     disabled={regenerateMutation.isPending || generationPreview.isPending}
-                    onClick={() => generationPreview.mutate()}
+                    onClick={() => generationPreview.mutate(undefined)}
                     className="px-3 py-1 rounded-lg bg-card-bg border border-danger-line font-bold text-danger-ink hover:bg-danger-subtle cursor-pointer disabled:opacity-50"
                   >
                     Retry

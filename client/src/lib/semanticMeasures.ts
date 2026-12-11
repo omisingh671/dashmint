@@ -1,5 +1,6 @@
 import api from './api';
 import type { SnapshotContext } from './biTypes';
+import type { WidgetQueryConfig } from './biTypes';
 
 export interface MeasureDefinition {
   table: string;
@@ -9,6 +10,9 @@ export interface MeasureDefinition {
   snapshotDate?: string;
   rollingSnapshot?: SnapshotContext & { entityKeys: string[]; tieBreaker: string };
   dateField?: string;
+  dateRole?: string;
+  grainKeys?: string[];
+  filterPaths?: WidgetQueryConfig['filterPathBindings'];
   currencyCode?: string;
   description: string;
   filters: Array<{ field: string; value: string }>;

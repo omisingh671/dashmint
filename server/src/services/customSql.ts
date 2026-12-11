@@ -3,8 +3,10 @@ import { compileSqlParameters, type SqlParameters } from '../lib/sqlParameters.j
 import { escapeId, type Connection } from 'mysql2/promise';
 import { pagination, readSnapshot } from '../lib/customerMysql.js';
 import { acquireRestrictedSqlConnection, RestrictedSqlError, withRestrictedSql, type SqlSourceLocation } from './restrictedSql.js';
+import { verifySqlTemplatePin } from './sqlTemplates.js';
 
-export async function verifyCustomSqlSource(dataSourceId: string, rawSql: string, proposed?: SqlSourceLocation, parameters?: SqlParameters) {
+export async function verifyCustomSqlSource(dataSourceId: string, rawSql: string, proposed?: SqlSourceLocation, parameters?: SqlParameters, sqlTemplateRevisionId?: string) {
+  await verifySqlTemplatePin(dataSourceId, rawSql, parameters, sqlTemplateRevisionId);
   const compiled = compileSqlParameters(rawSql, parameters);
   await withRestrictedSql(dataSourceId, connection => connection.execute({
     sql: `SELECT * FROM (${compiled.sql}) AS __dm_probe LIMIT 0`, values: compiled.values, timeout: 10000
@@ -17,8 +19,8 @@ async function dashboardSource(dashboardId: string) {
   return dashboard.dataSourceId;
 }
 
-export async function verifyDashboardSql(dashboardId: string, rawSql: string, parameters?: SqlParameters) {
-  await verifyCustomSqlSource(await dashboardSource(dashboardId), rawSql, undefined, parameters);
+export async function verifyDashboardSql(dashboardId: string, rawSql: string, inputs: Pick<CustomSqlQueryParams, 'parameters' | 'sqlTemplateRevisionId'> = {}) {
+  await verifyCustomSqlSource(await dashboardSource(dashboardId), rawSql, undefined, inputs.parameters, inputs.sqlTemplateRevisionId);
 }
 
 export class SqlKpiReviewRequired extends Error {}
@@ -30,6 +32,7 @@ export type SqlOutputFilter = { output: string } & (
 );
 
 export async function readCustomSqlKpi(dataSourceId: string, rawSql: string, valueField: string, params: CustomSqlQueryParams = {}) {
+  await verifySqlTemplatePin(dataSourceId, rawSql, params.parameters, params.sqlTemplateRevisionId);
   const compiled = compileSqlParameters(rawSql, params.parameters, params.parameterValues);
   // Count up to two rows before applying any widget paging or search.
   const [result, fields] = await withRestrictedSql(dataSourceId, connection => connection.execute({
@@ -53,6 +56,7 @@ export interface CustomSqlColumn {
 }
 
 export interface CustomSqlQueryParams {
+  sqlTemplateRevisionId?: string;
   page?: number;
   limit?: number;
   search?: string;
@@ -96,6 +100,7 @@ export async function prepareCustomSqlReport(
   params: CustomSqlQueryParams = {}
 ) {
   const dataSourceId = await dashboardSource(dashboardId);
+  await verifySqlTemplatePin(dataSourceId, rawSql, params.parameters, params.sqlTemplateRevisionId);
   const query = await withRestrictedSql(dataSourceId, connection => buildCustomSqlQuery(connection, rawSql, params));
   return { ...query, dataSourceId, prepared: true, acquireConnection: () => acquireRestrictedSqlConnection(dataSourceId) };
 }
@@ -197,7 +202,9 @@ export async function executeCustomSqlReport(
   rawSql: string,
   params: CustomSqlQueryParams = {}
 ) {
-  return withRestrictedSql(await dashboardSource(dashboardId), connection =>
+  const dataSourceId = await dashboardSource(dashboardId);
+  await verifySqlTemplatePin(dataSourceId, rawSql, params.parameters, params.sqlTemplateRevisionId);
+  return withRestrictedSql(dataSourceId, connection =>
     readSnapshot(connection, () => readCustomSqlRows(connection, rawSql, params)));
 }
 

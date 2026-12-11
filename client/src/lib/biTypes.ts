@@ -78,6 +78,7 @@ export interface SqlParameter {
 export interface WidgetQueryConfig {
   measureRevisionId?: string;
   sqlParameters?: SqlParameter[];
+  sqlTemplateRevisionId?: string;
   sqlFilterBindings?: Array<{ table: string; field: string; output: string; kind: 'text' | 'date' }>;
   baseTable: string;
   currencyCode?: string;
@@ -155,10 +156,34 @@ export interface WidgetColumnMeta {
 export interface SnapshotContext {
   asOfDate: string;
   policy: 'carryForward' | 'sameDay';
+  fromDate?: string;
 }
 
 export function snapshotLabel(snapshot: SnapshotContext) {
-  return `As of ${snapshot.asOfDate} · ${snapshot.policy === 'carryForward' ? 'Carry forward' : 'Same day only'}`;
+  const window = snapshot.fromDate ? `${snapshot.fromDate} to ${snapshot.asOfDate}` : `As of ${snapshot.asOfDate}`;
+  return `${window} · ${snapshot.policy === 'carryForward' ? 'Carry forward' : 'Same day only'}`;
+}
+
+type FilterValue = string | number | boolean | null;
+
+export interface WidgetFilterTrace {
+  source: 'page' | 'crossVisual' | 'widget' | 'measure' | 'system' | 'sqlDefault' | 'search';
+  stage: 'rows' | 'relatedRows' | 'sameLine' | 'asOf' | 'snapshotRows' | 'sqlInput' | 'sqlOutput' | 'previousPeriod';
+  field?: string;
+  operator?: FilterOperator;
+  value?: FilterValue | FilterValue[];
+  valueTo?: FilterValue;
+  parameter?: string;
+  boundary?: 'from' | 'to';
+  output?: string;
+  path?: string[];
+  redacted?: true;
+}
+
+export interface WidgetFilterContext {
+  authoredSql: boolean;
+  entries: WidgetFilterTrace[];
+  businessDate?: { field: string; role: string };
 }
 
 export interface WidgetQueryResult {
@@ -168,6 +193,7 @@ export interface WidgetQueryResult {
   error?: string;
   unappliedFilters?: string[];
   snapshot?: SnapshotContext;
+  filterContext?: WidgetFilterContext;
   comparison?: {
     previousValue: number | string | null;
     currentValue: number | string | null;

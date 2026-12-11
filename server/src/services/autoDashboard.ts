@@ -1,7 +1,9 @@
 import prisma from '../lib/prisma.js';
 import { createHash } from 'node:crypto';
 import { createAuditLog } from './audit.js';
-import { WidgetQueryConfig, WidgetJoin } from './biQuery.js';
+import { executeWidgetQuery, type WidgetQueryConfig, type WidgetJoin } from './biQuery.js';
+import { getMeasureRevision } from './semanticMeasures.js';
+import { readSavedWidgetConfig } from './savedWidgets.js';
 
 interface FieldNode {
   id: string;
@@ -933,6 +935,77 @@ export async function generateAutoDashboard(
     pages: createdPages,
     revisionId
   };
+}
+
+export async function generateReviewedKpi(
+  dashboardId: string,
+  userId: string,
+  options: { reviewedMeasureRevisionId: string; previewOnly?: boolean; proposalId?: string }
+) {
+  if (!options.previewOnly && !options.proposalId) throw new Error('Preview this reviewed KPI before adding it.');
+  const dashboard = await prisma.dashboard.findUnique({
+    where: { id: dashboardId }, select: { name: true, dataSourceId: true }
+  });
+  if (!dashboard?.dataSourceId) throw new Error('Connect a data source before generating a reviewed KPI.');
+  const { dataSourceId } = dashboard;
+  const measure = await getMeasureRevision(dataSourceId, options.reviewedMeasureRevisionId);
+  const { definition } = measure;
+  if (definition.function !== 'COUNT_DISTINCT') throw new Error('Choose a reviewed distinct-count measure for this KPI.');
+
+  const queryConfig: WidgetQueryConfig = { baseTable: definition.table, measureRevisionId: measure.id };
+  const title = `${measure.name} · v${measure.revision}`;
+  const dateField = definition.dateField && await prisma.schemaField.findFirst({
+    where: { name: definition.dateField, isVisible: true, schemaModel: { dataSourceId, name: definition.table, isVisible: true } },
+    select: { displayName: true }
+  });
+  const slicers = definition.dateField && dateField ? [{
+    id: 'reviewed-kpi-business-date', type: 'dateRange', table: definition.table, field: definition.dateField,
+    label: dateField.displayName, defaultPreset: 'all'
+  }] : [];
+  const result = await executeWidgetQuery(dashboardId, queryConfig, { widgetType: 'kpi' });
+  const value: unknown = result.data[0]?.metric_val;
+  if (result.data.length !== 1 || (typeof value !== 'number' && typeof value !== 'string')) {
+    throw new Error('The reviewed KPI must return one distinct-count value.');
+  }
+  const proposalId = createHash('sha256').update(JSON.stringify({
+    dashboardId, dataSourceId, queryConfig, title, slicers, value
+  })).digest('hex');
+  if (options.previewOnly) return {
+    proposalId,
+    reviewedMeasure: { id: measure.id, name: measure.name, revision: measure.revision, description: definition.description, value },
+    pages: [{ name: title, candidates: [{ title, type: 'kpi', table: definition.table }], slicers }]
+  };
+  if (options.proposalId !== proposalId) throw new Error('Preview this reviewed KPI again before adding it. The proposal or count may have changed.');
+
+  const page = await prisma.$transaction(async tx => {
+    // Serialize reviewed KPI appends so a repeated or concurrent apply cannot create a second widget.
+    await tx.$queryRaw`SELECT id FROM dashboards WHERE id = ${dashboardId} FOR UPDATE`;
+    const current = await tx.dashboard.findUnique({
+      where: { id: dashboardId }, select: { dataSourceId: true, pages: { select: {
+        sortOrder: true, widgets: { where: { type: 'kpi' }, select: { queryConfigJson: true } }
+      } } }
+    });
+    if (current?.dataSourceId !== dataSourceId) throw new Error('The dashboard source changed. Preview the KPI again.');
+    if (current.pages.some(savedPage => savedPage.widgets.some(widget =>
+      readSavedWidgetConfig(widget.queryConfigJson)?.measureRevisionId === measure.id))) {
+      throw new Error('This reviewed measure revision already has a KPI on the dashboard.');
+    }
+    const sortOrder = current.pages.reduce((last, savedPage) => Math.max(last, savedPage.sortOrder), -1) + 1;
+    return tx.dashboardPage.create({
+      data: {
+        dashboardId, name: title, sortOrder, slicersJson: JSON.stringify(slicers),
+        widgets: { create: {
+          title: measure.name, subtitle: definition.description, type: 'kpi',
+          layoutJson: JSON.stringify({ colSpan: 3, height: 'sm', order: 0 }),
+          queryConfigJson: JSON.stringify(queryConfig),
+          visualConfigJson: JSON.stringify({ format: 'number' })
+        } }
+      },
+      include: { widgets: true }
+    });
+  });
+  await createAuditLog(userId, 'AUTO_GENERATE_DASHBOARD', `Added reviewed KPI '${title}' to dashboard '${dashboard.name}'`);
+  return { pagesCreated: 1, widgetsCreated: 1, pages: [page], revisionId: null };
 }
 
 export async function listDashboardRevisions(dashboardId: string) {

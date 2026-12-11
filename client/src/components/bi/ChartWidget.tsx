@@ -4,6 +4,7 @@ import React, { useMemo } from 'react';
 import type { EChartsOption, ECElementEvent } from 'echarts';
 import { AlertCircle, Filter } from 'lucide-react';
 import EChartBox from './EChartBox';
+import WidgetFilterInspector from './WidgetFilterInspector';
 import {
   DashboardWidgetModel,
   TimeGrain,
@@ -59,7 +60,7 @@ export default function ChartWidget({
     [result?.columns]
   );
   const primaryDimConfig = queryConfig.dimensions?.[0];
-  const canGroupTime = interactive && !queryConfig.customSql &&
+  const canGroupTime = interactive && !queryConfig.customSql && !result?.snapshot?.fromDate &&
     primaryDimConfig?.timeGrain && primaryDimConfig.timeGrain !== 'none';
 
   const activeTimeGrain: TimeGrain =
@@ -340,6 +341,9 @@ export default function ChartWidget({
       </div>
       {!isLoading && !result?.error && hasNumericValues && hasMissingValues && (
         <p className="mt-2 text-xs text-text-muted">Some values are unavailable.</p>
+      )}
+      {!isLoading && !result?.error && result?.filterContext && (
+        <div className="mt-3"><WidgetFilterInspector title={widget.title} context={result.filterContext} /></div>
       )}
     </div>
   );

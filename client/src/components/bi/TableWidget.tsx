@@ -6,6 +6,7 @@ import { Download, AlertCircle, ChevronUp, ChevronDown } from 'lucide-react';
 import api, { API_BASE_URL } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/types';
 import TableCellValue from '@/components/TableCellValue';
+import WidgetFilterInspector from './WidgetFilterInspector';
 import {
   DashboardWidgetModel,
   WidgetFilter,
@@ -244,6 +245,9 @@ export default function TableWidget({
           </table>
         )}
       </div>
+      {!loading && !error && tableResult?.filterContext && (
+        <div className="mt-3"><WidgetFilterInspector title={widget.title} context={tableResult.filterContext} /></div>
+      )}
     </div>
   );
 }

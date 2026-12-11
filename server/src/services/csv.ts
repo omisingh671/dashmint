@@ -2,11 +2,12 @@ import { once } from 'node:events';
 import type { Response } from 'express';
 import type { PoolConnection } from 'mysql2';
 import { dbPoolManager } from './query.js';
+import type { SnapshotContext } from './rollingSnapshot.js';
 import { EXPORT_TIMEOUT_MS, READ_TIMEOUT_MS } from '../lib/customerMysql.js';
 
 export interface CsvQuery {
   prepared?: boolean;
-  snapshot?: { asOfDate: string; policy: string };
+  snapshot?: SnapshotContext;
   dataSourceId: string;
   acquireConnection?: () => Promise<PoolConnection>;
   sql: string;
@@ -81,6 +82,7 @@ export async function sendCsv(
   const writeHeader = () => {
     res.attachment(filename).type('text/csv');
     if (query.snapshot) res.set('X-DashMint-As-Of', query.snapshot.asOfDate).set('X-DashMint-Snapshot-Policy', query.snapshot.policy);
+    if (query.snapshot?.fromDate) res.set('X-DashMint-From-Date', query.snapshot.fromDate);
     return res.write(header);
   };
 

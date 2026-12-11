@@ -3,6 +3,7 @@ import prisma from '../lib/prisma.js';
 import { authenticateToken, readDashboardPermissions, requireDashboardAccess, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
 import { GlobalRole } from '@prisma/client';
+import { z } from 'zod';
 import {
   introspectMySQLConnection,
   parsePrismaSchemaText,
@@ -12,7 +13,7 @@ import {
   testMySQLConnection
 } from '../services/introspect.js';
 import { autoLinkHighConfidenceRelations } from '../services/relationDiscovery.js';
-import { generateAutoDashboard, listDashboardRevisions, restoreDashboardRevision } from '../services/autoDashboard.js';
+import { generateAutoDashboard, generateReviewedKpi, listDashboardRevisions, restoreDashboardRevision } from '../services/autoDashboard.js';
 import { dbPoolManager } from '../services/query.js';
 import { encrypt } from '../lib/crypto.js';
 import { checkSourceReplacement, SourceCompatibilityError } from '../services/sourceCompatibility.js';
@@ -574,11 +575,24 @@ router.put('/:id/schema-config', requireGlobalRole([GlobalRole.SUPER_ADMIN]), as
 });
 
 // POST /api/dashboards/:id/auto-generate - Auto-generate multi-page Power BI dashboard (SUPER_ADMIN only)
+const reviewedKpiRequest = z.object({
+  reviewedMeasureRevisionId: z.string().uuid(),
+  previewOnly: z.boolean().optional(),
+  proposalId: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  replaceExisting: z.literal(false).optional()
+}).strict();
+
 router.post('/:id/auto-generate', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
   const { replaceExisting, previewOnly, proposalId } = req.body || {};
 
   try {
+    if (req.body?.reviewedMeasureRevisionId !== undefined) {
+      const parsed = reviewedKpiRequest.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: 'Choose a reviewed measure revision to add a KPI without replacing pages.' });
+      const result = await generateReviewedKpi(id, req.user!.id, parsed.data);
+      return res.status(parsed.data.previewOnly ? 200 : 201).json(result);
+    }
     const result = await generateAutoDashboard(id, req.user!.id, {
       replaceExisting: !!replaceExisting,
       previewOnly: previewOnly === true,

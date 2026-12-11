@@ -8,11 +8,12 @@ import type { CsvQuery, CsvRows } from './csv.js';
 import type { FilterPathBinding, SameLineFilterGroup, SqlFilterBinding, WidgetRelation } from '../lib/widgetConfig.js';
 import { findRelatedFilterPaths, isFilterPathConnected, relationKey, usesCompositeFilterKey } from './filterPaths.js';
 import { exactDeltaPercent } from './decimalComparison.js';
-import { checkMeasureFields, getMeasureRevision, measureAggregation, measureFilters, ratioExpression, MeasureReviewRequired, type MeasureDefinition } from './semanticMeasures.js';
-import { planRollingSnapshot, snapshotQuantity } from './rollingSnapshot.js';
+import { checkMeasureFields, getMeasureRevision, measureAggregation, measureBusinessDate, measureFilters, ratioExpression, verifyMeasureGrain, MeasureReviewRequired, type MeasureDefinition } from './semanticMeasures.js';
+import { completeSnapshotCalendar, planRollingSnapshot, snapshotQuantity, type SnapshotContext } from './rollingSnapshot.js';
 import { bindWidgetSqlParameters, type SqlParameters } from '../lib/sqlParameters.js';
 import { validateReportGrain } from './reportGrain.js';
 import { CurrencyScopeError, currencyCode, exactCurrencyCondition, invalidCurrencyCheck, isCurrencyField, requireValidGroupedCurrencies, resolveMoneyScope } from './currencyScope.js';
+import { traceValues, type WidgetFilterContext, type WidgetFilterTrace } from './widgetFilterContext.js';
 
 export type TimeGrain = 'none' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 export type AggFunction = 'SUM' | 'COUNT' | 'COUNT_DISTINCT' | 'AVG' | 'MIN' | 'MAX' | 'NONE';
@@ -64,6 +65,7 @@ export interface WidgetQueryConfig {
   measureRevisionId?: string;
   sqlFilterBindings?: SqlFilterBinding[];
   sqlParameters?: SqlParameters;
+  sqlTemplateRevisionId?: string;
   baseTable: string;
   currencyCode?: string;
   customSql?: string;
@@ -83,6 +85,7 @@ export interface WidgetQueryConfig {
 
 export interface WidgetRuntimeParams {
   measureDefinition?: MeasureDefinition;
+  inspectPrivateFilters?: boolean;
   page?: number;
   limit?: number;
   search?: string;
@@ -110,7 +113,8 @@ export interface WidgetColumnMeta {
 }
 
 export interface WidgetQueryResult {
-  snapshot?: { asOfDate: string; policy: 'carryForward' | 'sameDay' };
+  filterContext?: WidgetFilterContext;
+  snapshot?: SnapshotContext;
   data: Record<string, any>[];
   columns: WidgetColumnMeta[];
   totalCount: number;
@@ -129,6 +133,9 @@ interface WidgetSqlPreview {
 }
 
 export class WidgetFilterApplicabilityError extends Error {}
+
+const describeFilterRelation = ({ fromTable, fromColumn, toTable, toColumn }: WidgetRelation) =>
+  `${fromTable}.${fromColumn} → ${toTable}.${toColumn}`;
 
 function assertSafeAlias(alias: string): string {
   if (!/^[a-zA-Z0-9_.\- ]{1,80}$/.test(alias)) {
@@ -195,9 +202,10 @@ function buildWhereParts(
   filters: WidgetFilter[],
   validFieldKeys: Set<string>,
   fieldTypeMap: Map<string, string>
-): { conditions: string[]; params: any[] } {
+) {
   const conditions: string[] = [];
   const params: any[] = [];
+  const applied: Array<{ filter: WidgetFilter; effective: WidgetFilter }> = [];
 
   for (const filter of filters) {
     const key = `${filter.table}.${filter.field}`;
@@ -207,6 +215,8 @@ function buildWhereParts(
 
     const colExpr = `\`${filter.table}\`.\`${filter.field}\``;
     const fType = fieldTypeMap.get(key) || 'varchar';
+    const previousCount = conditions.length;
+    let effective = filter;
 
     switch (filter.operator) {
       case 'equals':
@@ -228,6 +238,7 @@ function buildWhereParts(
       case 'contains':
         conditions.push(`${colExpr} LIKE ?`);
         params.push(`%${filter.value ?? ''}%`);
+        effective = { ...filter, value: String(filter.value ?? '') };
         break;
       case 'greaterThan':
         conditions.push(`${colExpr} > ?`);
@@ -252,6 +263,10 @@ function buildWhereParts(
             : `${colExpr} <= ?`);
           params.push(filter.valueTo);
         }
+        effective = {
+          ...filter, value: filter.value === '' ? undefined : filter.value ?? undefined,
+          valueTo: filter.valueTo === '' ? undefined : filter.valueTo ?? undefined
+        };
         break;
       case 'in': {
         const vals = Array.isArray(filter.value) ? filter.value : [filter.value];
@@ -260,6 +275,7 @@ function buildWhereParts(
           const placeholders = cleanVals.map(() => '?').join(', ');
           conditions.push(`${colExpr} IN (${placeholders})`);
           params.push(...cleanVals);
+          effective = { ...filter, value: cleanVals };
         }
         break;
       }
@@ -272,9 +288,12 @@ function buildWhereParts(
       default:
         break;
     }
+    if (conditions.length > previousCount) {
+      applied.push({ filter, effective });
+    }
   }
 
-  return { conditions, params };
+  return { conditions, params, applied };
 }
 
 /**
@@ -326,6 +345,10 @@ async function runWidgetQuery(
   const { dataSourceId } = dashboard;
   const measure = config.measureRevisionId ? await getMeasureRevision(dataSourceId, config.measureRevisionId) : undefined;
   const definition = measure?.definition ?? runtime.measureDefinition;
+  const measurePredicates: WidgetFilter[] = definition ? measureFilters(definition) : [];
+  const fixedSnapshotFilter: WidgetFilter | undefined = definition?.dateField && definition.snapshotDate ? {
+    table: definition.table, field: definition.dateField, operator: 'between', value: definition.snapshotDate, valueTo: definition.snapshotDate
+  } : undefined;
   if (definition) {
     if (config.customSql || config.baseTable !== definition.table || (config.metrics?.length ?? 0) > 1) {
       throw new MeasureReviewRequired('Use a single reviewed measure on its structured source table.');
@@ -334,15 +357,30 @@ async function runWidgetQuery(
       ...config,
       currencyCode: definition.currencyCode,
       dateField: definition.dateField ? { table: definition.table, field: definition.dateField } : undefined,
-      filters: [...measureFilters(definition), ...(config.filters ?? []), ...(definition.dateField && definition.snapshotDate ? [{
-        table: definition.table, field: definition.dateField, operator: 'between' as const, value: definition.snapshotDate, valueTo: definition.snapshotDate
-      }] : [])],
+      filters: [...measurePredicates, ...(config.filters ?? []), ...(fixedSnapshotFilter ? [fixedSnapshotFilter] : [])],
+      filterPathBindings: [...(definition.filterPaths ?? []), ...(config.filterPathBindings ?? [])],
       metrics: [{ key: config.metrics?.[0]?.key ?? 'metric_val', table: definition.table, field: definition.field,
         function: measureAggregation(definition), label: measure ? `${measure.name} · v${measure.revision}` : undefined,
         format: definition.currencyCode && !definition.denominator ? 'currency' : 'number' }]
     };
   }
   let runtimeFilters = [...(runtime.slicers || []), ...(runtime.crossFilters || [])];
+  const filterContext: WidgetFilterContext = { authoredSql: Boolean(config.customSql?.trim()), entries: [] };
+  const sourceFor = (filter: WidgetFilter): WidgetFilterTrace['source'] => {
+    if (runtime.slicers?.includes(filter)) return 'page';
+    if (runtime.crossFilters?.includes(filter)) return 'crossVisual';
+    return filter === fixedSnapshotFilter || measurePredicates.includes(filter) ? 'measure' : 'widget';
+  };
+  const traceFilter = (
+    filter: WidgetFilter, stage: WidgetFilterTrace['stage'], details: Partial<WidgetFilterTrace> = {}, effective = filter
+  ) => {
+    const source = sourceFor(filter);
+    filterContext.entries.push({
+      source, stage, field: `${filter.table}.${filter.field}`, operator: filter.operator,
+      ...traceValues(effective.value, effective.valueTo, !runtime.inspectPrivateFilters && (source === 'widget' || source === 'measure')),
+      ...details
+    });
+  };
 
   // Handle Custom Read-Only SQL Widget / KPI pinned by Super Admin
   if (config.customSql && config.customSql.trim()) {
@@ -358,7 +396,18 @@ async function runWidgetQuery(
     if (config.filters?.length || (bound.remaining.length && !config.sqlFilterBindings?.length)) {
       throw noSqlFilter();
     }
-    const sqlInputs = { parameters: config.sqlParameters, parameterValues: bound.values };
+    const sqlInputs = { parameters: config.sqlParameters, parameterValues: bound.values, sqlTemplateRevisionId: config.sqlTemplateRevisionId };
+    if (!csv) {
+      for (const parameter of config.sqlParameters ?? []) {
+        const filter = bound.matchesByParameter.get(parameter.name);
+        filterContext.entries.push({
+          source: filter ? sourceFor(filter) : 'sqlDefault', stage: 'sqlInput', parameter: parameter.name,
+          ...(filter && { field: `${filter.table}.${filter.field}` }),
+          ...(filter && parameter.binding?.part !== 'value' && { boundary: parameter.binding?.part }),
+          ...traceValues(filter ? bound.values[parameter.name] : parameter.defaultValue, undefined, !filter && !runtime.inspectPrivateFilters)
+        });
+      }
+    }
     const code = currencyCode(config.currencyCode);
     if ((config.currencyCode || runtime.format === 'currency' || config.metrics?.some(metric => metric.format === 'currency')) && !code) {
       throw new CurrencyScopeError('Confirm the currency returned by this SQL query before displaying or exporting money totals.');
@@ -380,6 +429,7 @@ async function runWidgetQuery(
       const data = rows.map(row => ({ [key]: widgetMetricValue(row[valueField] ?? null) }));
       if (csv) return { rows: data, columns: [{ name: key, displayName }] };
       return {
+        filterContext,
         data,
         totalCount: data.length,
         columns: [{
@@ -401,6 +451,7 @@ async function runWidgetQuery(
       if (binding.kind === 'text' && (filter.operator === 'equals' || filter.operator === 'in')) {
         const values: unknown[] = filter.operator === 'in' && Array.isArray(filter.value) ? filter.value : [filter.value];
         if (values.length && values.length <= 200 && values.every((value): value is string => typeof value === 'string')) {
+          if (!csv) traceFilter(filter, 'sqlOutput', { output: binding.output });
           return { kind: 'text', output: binding.output, values };
         }
       }
@@ -410,6 +461,7 @@ async function runWidgetQuery(
           validateCalendarDate(from);
           validateCalendarDate(to);
           if (from && to && from > to) throw new WidgetFilterApplicabilityError('Choose an ending date on or after the start date.');
+          if (!csv) traceFilter(filter, 'sqlOutput', { output: binding.output });
           return { kind: 'date', output: binding.output, from, to };
         }
       }
@@ -439,6 +491,9 @@ async function runWidgetQuery(
     if (isChartMode && config.labelField && !sqlRes.columns.some(column => column.name === config.labelField)) {
       throw new Error('The SQL query does not return the selected label column.');
     }
+    if (!csv && runtime.search?.trim() && sqlRes.columns.length) {
+      filterContext.entries.push({ source: 'search', stage: 'sqlOutput', value: runtime.search.trim() });
+    }
 
     if (isTableMode) {
       if (prepared) return prepared;
@@ -451,7 +506,7 @@ async function runWidgetQuery(
         function: 'NONE',
         format: c.type === 'datetime' ? 'date' : 'default'
       }));
-      return { data: sqlRes.data, columns: cols, totalCount: sqlRes.totalCount };
+      return { data: sqlRes.data, columns: cols, totalCount: sqlRes.totalCount, filterContext };
     }
 
     {
@@ -485,6 +540,7 @@ async function runWidgetQuery(
       const rows = sqlRes.data.map(mapRow);
 
       return {
+        filterContext,
         data: rows,
         totalCount: rows.length,
         columns: [
@@ -529,7 +585,11 @@ async function runWidgetQuery(
     })
   ]);
   const visibleFields = knownFields.filter(field => field.isVisible);
-  if (definition) checkMeasureFields(definition, visibleFields.filter(field => field.schemaModel.name === definition.table));
+  if (definition) {
+    checkMeasureFields(definition, visibleFields.filter(field => field.schemaModel.name === definition.table));
+    await verifyMeasureGrain(definition, () => dbPoolManager.getPool(dataSourceId));
+    filterContext.businessDate = measureBusinessDate(definition);
+  }
   const currencyFields = new Map(knownFields.filter(field => isCurrencyField(field.name))
     .map(field => [field.schemaModel.name, { table: field.schemaModel.name, field: field.name, type: field.type }]));
   if (definition?.denominator && currencyFields.has(definition.table) && !definition.currencyCode) {
@@ -549,17 +609,23 @@ async function runWidgetQuery(
   const metrics = config.metrics || [];
   if (dimensions.length === 0 && metrics.length === 0) {
     if (mode === 'sql') throw new Error('Select at least one field or measure to generate SQL.');
-    return { data: [], columns: [], totalCount: 0 };
+    return { data: [], columns: [], totalCount: 0, filterContext };
   }
 
   // 1. Build multi-hop FROM / JOIN clauses
   const joinedTables = new Set<string>([config.baseTable]);
   const appliedJoins: WidgetJoin[] = [];
   let asOf: string | undefined;
+  let snapshotDateFilter: WidgetFilter | undefined;
+  let dailyDimension: WidgetDimension | undefined;
   if (definition?.rollingSnapshot) {
     const isSnapshotDate = (field: { table: string; field: string }) => field.table === definition.table && field.field === definition.dateField;
-    if (config.dimensions?.some(isSnapshotDate) || config.filters?.some(isSnapshotDate)) {
-      throw new MeasureReviewRequired('Use the as-of date slicer for a rolling snapshot. Group by inventory dimensions.');
+    dailyDimension = dimensions.find(isSnapshotDate);
+    if (dailyDimension && (dimensions.length !== 1 || dailyDimension.timeGrain !== 'day' || runtime.widgetType === 'kpi')) {
+      throw new MeasureReviewRequired('Use only the inventory business date at day grain for a daily snapshot chart or table.');
+    }
+    if (config.filters?.some(isSnapshotDate)) {
+      throw new MeasureReviewRequired('Use the business-date slicer to choose the inventory date or daily trend window.');
     }
     const dateFilters = runtimeFilters.filter(isSnapshotDate);
     const dateFilter = dateFilters[0];
@@ -567,12 +633,22 @@ async function runWidgetQuery(
       throw new MeasureReviewRequired('A rolling snapshot needs a single ending date on its business-date filter.');
     }
     asOf = dateFilter?.valueTo;
+    snapshotDateFilter = dateFilter;
     if (dateFilter?.value && asOf && String(dateFilter.value) > asOf) throw new MeasureReviewRequired('Choose an ending date on or after the start date.');
     runtimeFilters = runtimeFilters.filter(filter => filter !== dateFilter);
   }
   const rolling = definition && await planRollingSnapshot(
-    definition, knownFields.filter(field => field.schemaModel.name === config.baseTable), () => dbPoolManager.getPool(dataSourceId), asOf
+    definition, knownFields.filter(field => field.schemaModel.name === config.baseTable), () => dbPoolManager.getPool(dataSourceId), asOf,
+    dailyDimension ? { from: snapshotDateFilter?.value } : undefined
   );
+  if (rolling && !csv) {
+    filterContext.entries.push({
+      source: snapshotDateFilter ? sourceFor(snapshotDateFilter) : 'measure', stage: 'asOf',
+      field: `${definition.table}.${definition.dateField}`,
+      ...(rolling.context.fromDate ? { operator: 'between' as const, value: rolling.context.fromDate, valueTo: rolling.context.asOfDate } :
+        { value: rolling.context.asOfDate })
+    });
+  }
   let sqlFrom = rolling?.from ?? `FROM \`${config.baseTable}\``;
 
   for (const join of config.joins || []) {
@@ -622,7 +698,8 @@ async function runWidgetQuery(
     usedKeys.add(safeKey);
 
     const grain: TimeGrain = dim.timeGrain || 'none';
-    const expr = buildTimeGrainExpression(dim.table, dim.field, grain);
+    const expr = dim === dailyDimension ? `${escapeId(dim.table, true)}.${escapeId(dim.field, true)}` :
+      buildTimeGrainExpression(dim.table, dim.field, grain);
     selectParts.push(`${expr} AS \`${safeKey}\``);
     aliasToExpr.set(safeKey, expr);
 
@@ -634,7 +711,7 @@ async function runWidgetQuery(
     columnsMeta.push({
       key: safeKey,
       name: keyRef,
-      displayName: dim.label || fMeta?.displayName || dim.field,
+      displayName: dim.label || (dim === dailyDimension && definition?.dateRole) || fMeta?.displayName || dim.field,
       type: fMeta?.type || 'varchar',
       role: 'dimension',
       function: 'NONE',
@@ -761,6 +838,7 @@ async function runWidgetQuery(
   const filterBindings = new Map<string, FilterPathBinding>();
   const activePathRelations: WidgetRelation[] = [];
   const implicitJoins = new Map<string, WidgetRelation>();
+  const implicitFilterPaths = new Map<WidgetFilter, WidgetRelation[]>();
   const inferredPaths: Array<{ filter: WidgetFilter; direction: FilterPathBinding['direction']; last: WidgetRelation }> = [];
   for (const binding of config.filterPathBindings ?? []) {
     const key = `${binding.table}.${binding.field}`;
@@ -772,13 +850,18 @@ async function runWidgetQuery(
     filterBindings.set(key, binding);
   }
 
-  const addRelatedExists = (relation: WidgetRelation, filters: WidgetFilter[]) => {
-    const { conditions, params } = buildWhereParts(filters, validFieldKeys, fieldTypeMap);
+  const addRelatedExists = (relation: WidgetRelation, filters: WidgetFilter[], stage: 'relatedRows' | 'sameLine') => {
+    const { conditions, params, applied } = buildWhereParts(filters, validFieldKeys, fieldTypeMap);
     if (conditions.length === 0) return;
     existsConditions.push(
       `EXISTS (SELECT 1 FROM \`${relation.fromTable}\` WHERE \`${relation.fromTable}\`.\`${relation.fromColumn}\` = \`${relation.toTable}\`.\`${relation.toColumn}\` AND ${conditions.join(' AND ')})`
     );
     existsParams.push(...params);
+    if (!csv) {
+      for (const { filter, effective } of applied) {
+        traceFilter(filter, stage, { path: [describeFilterRelation(relation)] }, effective);
+      }
+    }
   };
 
   for (const f of runtimeFilters) {
@@ -817,7 +900,7 @@ async function runWidgetQuery(
     activePathRelations.push(...path.relations);
     if (!binding) inferredPaths.push({ filter: f, direction: path.direction, last: path.relations[path.relations.length - 1] });
     if (path.direction === 'reverse') {
-      addRelatedExists(path.relations[0], [f]);
+      addRelatedExists(path.relations[0], [f], 'relatedRows');
       continue;
     }
     for (const rel of path.relations) {
@@ -836,6 +919,7 @@ async function runWidgetQuery(
       joinedTables.add(rel.toTable);
       implicitJoins.set(rel.toTable, rel);
     }
+    implicitFilterPaths.set(f, path.relations);
     directFilters.push(f);
   }
   // A later filter can introduce an independent anchor. Descendants of the
@@ -857,7 +941,7 @@ async function runWidgetQuery(
     }
   }
   for (const { relation, activeFilters } of sameLineGroups) {
-    addRelatedExists(relation, activeFilters);
+    addRelatedExists(relation, activeFilters, 'sameLine');
   }
 
   if (mode !== 'sql' && unappliedFilters.size) {
@@ -868,11 +952,21 @@ async function runWidgetQuery(
   }
   await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), config.baseTable, metrics, appliedJoins);
 
-  const { conditions: builtConditions, params: builtParams } = buildWhereParts(directFilters, validFieldKeys, fieldTypeMap);
+  const { conditions: builtConditions, params: builtParams, applied: appliedDirectFilters } = buildWhereParts(directFilters, validFieldKeys, fieldTypeMap);
   const currencyConditions = [...currencyFilters.values()].map(filter => filter.sql);
   const currencyParams = [...currencyFilters.values()].map(filter => filter.code);
   const conditions = [...builtConditions, ...existsConditions, ...currencyConditions];
   const params = [...(rolling?.values ?? []), ...builtParams, ...existsParams, ...currencyParams];
+  const rowsStage = rolling ? 'snapshotRows' : 'rows';
+  if (!csv) {
+    for (const { filter, effective } of appliedDirectFilters) {
+      const path = implicitFilterPaths.get(filter);
+      traceFilter(filter, rowsStage, path ? { path: path.map(describeFilterRelation) } : undefined, effective);
+    }
+    for (const [field, currency] of currencyFilters) {
+      filterContext.entries.push({ source: 'system', stage: rowsStage, field, operator: 'equals', value: currency.code });
+    }
+  }
 
   if (runtime.search && runtime.search.trim()) {
     const searchStr = `%${runtime.search.trim()}%`;
@@ -887,6 +981,7 @@ async function runWidgetQuery(
     }
     if (searchParts.length > 0) {
       conditions.push(`(${searchParts.join(' OR ')})`);
+      if (!csv) filterContext.entries.push({ source: 'search', stage: rowsStage, value: runtime.search.trim() });
     }
   }
 
@@ -986,11 +1081,19 @@ async function runWidgetQuery(
   // 5. Pagination / Limit
   const { limit: effectiveLimit, offset } = pagination(runtime.page, runtime.limit ?? config.limit, 200);
 
-  const recordsSql = [
-    `SELECT ${selectParts.join(', ')}`, sqlFrom, whereClause, groupByClause, orderByClause
-  ].filter(Boolean).join('\n');
+  const groupedSql = [`SELECT ${selectParts.join(', ')}`, sqlFrom, whereClause, groupByClause].filter(Boolean).join('\n');
+  let recordsSql = [groupedSql, orderByClause].filter(Boolean).join('\n');
+  let readParams = params;
+  if (rolling?.daily && dailyDimension) {
+    const requestedSort = runtime.sortBy || config.sortBy;
+    const sortCol = runtime.widgetType === 'table' && columnsMeta.find(col => col.key === requestedSort || col.name === requestedSort);
+    const direction = sortCol && (runtime.sortOrder || config.sortOrder) === 'DESC' ? 'DESC' : 'ASC';
+    recordsSql = completeSnapshotCalendar(groupedSql, dailyDimension.key, metrics[0].key,
+      sortCol ? sortCol.key : dailyDimension.key, direction);
+    readParams = [rolling.daily.calendar, ...params];
+  }
   const pagedSql = `${recordsSql}\nLIMIT ? OFFSET ?`;
-  const pagedParameters = [...params, effectiveLimit, offset];
+  const pagedParameters = [...readParams, effectiveLimit, offset];
   if (mode === 'sql') {
     return { sql: pagedSql, parameters: pagedParameters, unappliedFilters: [...unappliedFilters] };
   }
@@ -1008,7 +1111,7 @@ async function runWidgetQuery(
     return {
       dataSourceId: dashboard.dataSourceId,
       sql: recordsSql,
-      values: params,
+      values: readParams,
       snapshot: rolling?.context,
       columns: columnsMeta.map(column => ({ name: column.key, displayName: column.displayName })),
       mapRow
@@ -1020,8 +1123,8 @@ async function runWidgetQuery(
   try {
     const read = async () => {
       const isSingleAggregate = hasAggregation && groupByParts.length === 0;
-      let totalCount = isSingleAggregate ? 1 : 0;
-      if (runtime.includeTotal && !isSingleAggregate) {
+      let totalCount = rolling?.daily?.days ?? (isSingleAggregate ? 1 : 0);
+      if (runtime.includeTotal && !isSingleAggregate && !rolling?.daily) {
         const countSql = hasAggregation
           ? `SELECT COUNT(*) AS total FROM (SELECT 1 ${sqlFrom} ${whereClause} ${groupByClause}) AS sub`
           : `SELECT COUNT(*) AS total ${sqlFrom} ${whereClause}`;
@@ -1070,6 +1173,10 @@ async function runWidgetQuery(
             const prevWhereSql = prevConds.length > 0 ? `WHERE ${prevConds.join(' AND ')}` : '';
             const prevSql = `SELECT ${selectParts[0]} ${sqlFrom} ${prevWhereSql}`;
             const [prevRows] = await connection.query(prevSql, prevAllParams);
+            filterContext.entries.push({
+              source: 'system', stage: 'previousPeriod', field: `${activeDateRange.table}.${activeDateRange.field}`,
+              operator: 'between', value: prevStart, valueTo: prevEnd
+            });
             const key = metrics[0].key;
             const previous = (prevRows as Record<string, unknown>[])[0]?.[key];
             const previousValue = comparisonValue(widgetMetricValue(previous));
@@ -1085,9 +1192,9 @@ async function runWidgetQuery(
       }
 
       return {
-        data, columns: columnsMeta, totalCount, comparison,
-      ...(unappliedFilters.size ? { unappliedFilters: [...unappliedFilters] } : {}),
-      snapshot: rolling?.context
+        data, columns: columnsMeta, totalCount, comparison, filterContext,
+        ...(unappliedFilters.size ? { unappliedFilters: [...unappliedFilters] } : {}),
+        snapshot: rolling?.context
       };
     };
     const needsComparison = !definition?.snapshotDate && !rolling && runtime.includeComparison && dimensions.length === 0 && metrics.length === 1 &&

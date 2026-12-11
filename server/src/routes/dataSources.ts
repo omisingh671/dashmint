@@ -437,7 +437,7 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
             }
           });
           await writeDataSourceSchema(tx, id, candidateModels, {
-            verifySql: (sql, parameters) => verifyCustomSqlSource(id, sql, proposed, parameters),
+            verifySql: (sql, parameters, templateId) => verifyCustomSqlSource(id, sql, proposed, parameters, templateId),
             verifyFields: async (table, fields) => {
               const projection = fields.length ? fields.map(field => escapeId(field, true)).join(', ') : '*';
               await candidate.query({ sql: `SELECT ${projection} FROM ${escapeId(table, true)} LIMIT 0`, timeout: 10000 });

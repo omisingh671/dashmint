@@ -1,7 +1,17 @@
 import { escapeId } from 'mysql2';
-import type { Pool, RowDataPacket } from 'mysql2/promise';
+import type { Pool } from 'mysql2/promise';
 import { z } from 'zod';
 import { MeasureReviewRequired, type MeasureDefinition } from './semanticMeasures.js';
+import { hasPhysicalKey } from './physicalKeys.js';
+
+export interface SnapshotContext {
+  asOfDate: string;
+  policy: 'carryForward' | 'sameDay';
+  fromDate?: string;
+}
+
+const dayMs = 86_400_000;
+const calendarSql = "JSON_TABLE(?, '$[*]' COLUMNS (as_of VARCHAR(10) PATH '$'))";
 
 interface SnapshotField {
   name: string;
@@ -11,7 +21,8 @@ interface SnapshotField {
 }
 
 export async function planRollingSnapshot(
-  definition: MeasureDefinition, fields: SnapshotField[], getPool: () => Promise<Pool>, requestedDate?: string
+  definition: MeasureDefinition, fields: SnapshotField[], getPool: () => Promise<Pool>, requestedDate?: string,
+  daily?: { from?: string }
 ) {
   const { rollingSnapshot: snapshot, dateField } = definition;
   if (!snapshot || !dateField) return undefined;
@@ -27,20 +38,7 @@ export async function planRollingSnapshot(
     throw new MeasureReviewRequired('Inventory snapshots require non-NULL entity keys, a single unique non-NULL tie-break field, and a quantity field.');
   }
   const required = [...snapshot.entityKeys, snapshot.tieBreaker];
-  const pool = await getPool();
-  const [[keys], [indexes]] = await Promise.all([
-    pool.query<RowDataPacket[]>(
-      "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND IS_NULLABLE = 'NO' AND COLUMN_NAME IN (?)",
-      [definition.table, required]
-    ),
-    pool.query<RowDataPacket[]>(
-      `SELECT INDEX_NAME FROM information_schema.STATISTICS
-       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND NON_UNIQUE = 0
-       GROUP BY INDEX_NAME HAVING COUNT(*) = 1 AND MAX(COLUMN_NAME) = ?`,
-      [definition.table, snapshot.tieBreaker]
-    )
-  ]);
-  if (keys.length !== required.length || !indexes.length) {
+  if (!await hasPhysicalKey(await getPool(), definition.table, [snapshot.tieBreaker], required)) {
     throw new MeasureReviewRequired('The live source must enforce a unique tie-break key and non-NULL inventory keys.');
   }
 
@@ -52,6 +50,32 @@ export async function planRollingSnapshot(
   const columns = visible.map(field => id(field.name)).join(', ');
   const partition = snapshot.entityKeys.map(id).join(', ');
   const sameDay = snapshot.policy === 'sameDay';
+  const context: SnapshotContext = { asOfDate: asOf.data, policy: snapshot.policy };
+  if (daily) {
+    const defaultStart = new Date(Math.max(Date.parse('1000-01-01'), Date.parse(asOf.data) - 29 * dayMs)).toISOString().slice(0, 10);
+    const start = z.string().date().safeParse(daily.from ?? defaultStart);
+    if (!start.success || start.data < '1000-01-01' || start.data > asOf.data) {
+      throw new MeasureReviewRequired('Choose valid start and end dates for the inventory trend.');
+    }
+    const beginning = Date.parse(start.data);
+    const days = (Date.parse(asOf.data) - beginning) / dayMs + 1;
+    if (days > 90) throw new MeasureReviewRequired('Choose at most 90 days for a daily inventory trend.');
+    context.fromDate = start.data;
+    const calendar = JSON.stringify(Array.from({ length: days }, (_, index) => new Date(beginning + index * dayMs).toISOString().slice(0, 10)));
+    const projection = visible.map(field => field.name === dateField
+      ? `d.as_of AS ${date}` : `s.${id(field.name)}`).join(', ');
+    const entities = snapshot.entityKeys.map(key => `s.${id(key)}`).join(', ');
+    return {
+      from: `FROM (SELECT ${columns} FROM (
+        SELECT ${projection}, ROW_NUMBER() OVER (
+          PARTITION BY d.as_of, ${entities} ORDER BY s.${date} DESC, s.${id(snapshot.tieBreaker)} DESC
+        ) AS ${id(rank)} FROM ${calendarSql} AS d
+        JOIN ${id(definition.table)} AS s ON s.${date} < DATE_ADD(d.as_of, INTERVAL 1 DAY)
+        ${sameDay ? `AND s.${date} >= d.as_of` : ''}
+      ) AS __dm_inventory WHERE ${id(rank)} = 1) AS ${id(definition.table)}`,
+      values: [calendar], context, daily: { calendar, days }
+    };
+  }
   return {
     from: `FROM (SELECT ${columns} FROM (SELECT ${columns}, ROW_NUMBER() OVER (
       PARTITION BY ${partition} ORDER BY ${date} DESC, ${id(snapshot.tieBreaker)} DESC
@@ -59,8 +83,17 @@ export async function planRollingSnapshot(
     WHERE ${date} < DATE_ADD(?, INTERVAL 1 DAY)${sameDay ? ` AND ${date} >= ?` : ''}
     ) AS __dm_inventory WHERE ${id(rank)} = 1) AS ${id(definition.table)}`,
     values: sameDay ? [asOf.data, asOf.data] : [asOf.data],
-    context: { asOfDate: asOf.data, policy: snapshot.policy }
+    context
   };
+}
+
+export function completeSnapshotCalendar(sql: string, dateAlias: string, valueAlias: string, sortKey: string, direction: 'ASC' | 'DESC') {
+  const date = escapeId(dateAlias, true);
+  const value = escapeId(valueAlias, true);
+  const order = sortKey === valueAlias ? `totals.${value} IS NULL ASC, totals.${value} ${direction}, d.as_of ASC` :
+    `d.as_of ${direction}`;
+  return `SELECT d.as_of AS ${date}, totals.${value} FROM ${calendarSql} AS d
+    LEFT JOIN (${sql}) AS totals ON d.as_of = totals.${date} ORDER BY ${order}`;
 }
 
 export function snapshotQuantity(expression: string) {

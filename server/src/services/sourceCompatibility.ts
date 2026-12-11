@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { widgetQueryConfigSchema, type WidgetRelation } from '../lib/widgetConfig.js';
 import { verifyCustomSqlSource } from './customSql.js';
 import { relationKey } from './filterPaths.js';
-import { readReportSqlParameters, type SqlParameters } from '../lib/sqlParameters.js';
+import { readReportSqlInputs, type SqlParameters } from '../lib/sqlParameters.js';
 
 type FieldRef = { table: string; field?: string };
 type SourceModel = { name: string; isVisible?: boolean; fields: { name: string; type?: string; isVisible?: boolean }[] };
@@ -13,6 +13,7 @@ type Asset = {
   refs: FieldRef[];
   sql?: string;
   sqlParameters?: SqlParameters;
+  sqlTemplateRevisionId?: string;
   reportSqlMetadata?: string;
   filterRelations?: WidgetRelation[];
 };
@@ -20,7 +21,7 @@ type Conflict = Pick<Asset, 'kind' | 'id' | 'title'> & { missing?: string[]; rea
 
 export interface SourceRefreshOptions {
   verifyLiveSql?: boolean;
-  verifySql?: (sql: string, parameters?: SqlParameters) => Promise<void>;
+  verifySql?: (sql: string, parameters?: SqlParameters, sqlTemplateRevisionId?: string) => Promise<void>;
   verifyFields?: (table: string, fields: string[]) => Promise<void>;
 }
 
@@ -169,6 +170,7 @@ async function savedAssets(tx: Prisma.TransactionClient, where: Prisma.Dashboard
         assets.push({
           kind: 'widget', id: widget.id, title: widget.title, refs, sql: query.customSql?.trim() || undefined,
           sqlParameters: query.sqlParameters,
+          sqlTemplateRevisionId: query.sqlTemplateRevisionId,
           filterRelations
         });
       }
@@ -214,7 +216,7 @@ export async function checkSourceRefresh(
   const removedFields: Array<{ table: string; field: string }> = [];
   const incompatibleTypeLabels = compareFieldTypes(currentModels, scannedModels);
   const verifySql = options.verifySql ?? (options.verifyLiveSql
-    ? (sql: string, parameters?: SqlParameters) => verifyCustomSqlSource(dataSourceId, sql, undefined, parameters)
+    ? (sql: string, parameters?: SqlParameters, id?: string) => verifyCustomSqlSource(dataSourceId, sql, undefined, parameters, id)
     : undefined);
 
   for (const [table, fields] of current) {
@@ -302,7 +304,8 @@ export async function checkSourceRefresh(
       const key = sqlAssetKey(asset);
       if (!checkedSql.has(key)) {
         try {
-          await verifySql(asset.sql, sqlAssetParameters(asset));
+          const { parameters, sqlTemplateRevisionId } = sqlAssetInputs(asset);
+          await verifySql(asset.sql, parameters, sqlTemplateRevisionId);
           checkedSql.set(key, true);
         } catch {
           checkedSql.set(key, false);
@@ -353,7 +356,8 @@ export async function checkSourceReplacement(tx: Prisma.TransactionClient, dashb
     const key = sqlAssetKey(asset);
     if (!checked.has(key)) {
       try {
-        await verifyCustomSqlSource(dataSourceId, sql, undefined, sqlAssetParameters(asset));
+        const { parameters, sqlTemplateRevisionId } = sqlAssetInputs(asset);
+        await verifyCustomSqlSource(dataSourceId, sql, undefined, parameters, sqlTemplateRevisionId);
         checked.set(key, true);
       } catch {
         checked.set(key, false);
@@ -364,10 +368,11 @@ export async function checkSourceReplacement(tx: Prisma.TransactionClient, dashb
   if (affected.length) throw new SourceCompatibilityError(affected);
 }
 
-function sqlAssetParameters(asset: Asset) {
-  return asset.kind === 'report' ? readReportSqlParameters(asset.reportSqlMetadata ?? '[]') : asset.sqlParameters;
+function sqlAssetInputs(asset: Asset) {
+  return asset.kind === 'report' ? readReportSqlInputs(asset.reportSqlMetadata ?? '[]') :
+    { parameters: asset.sqlParameters, sqlTemplateRevisionId: asset.sqlTemplateRevisionId };
 }
 
 function sqlAssetKey(asset: Asset) {
-  return JSON.stringify([asset.sql, asset.reportSqlMetadata, asset.sqlParameters]);
+  return JSON.stringify([asset.sql, asset.reportSqlMetadata, asset.sqlParameters, asset.sqlTemplateRevisionId]);
 }

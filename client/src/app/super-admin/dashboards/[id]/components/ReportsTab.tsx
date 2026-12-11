@@ -1,6 +1,6 @@
 'use client';
 
-import { storedSqlParameterDraft } from '@/lib/sqlParameterDraft';
+import { storedSqlParameterDraft, storedSqlTemplateRevisionId } from '@/lib/sqlParameterDraft';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -81,6 +81,7 @@ interface StoredReportDraft {
   sqlDescription: string;
   sqlText: string;
   sqlParametersText?: string;
+  sqlTemplateRevisionId?: string;
   sqlDirty?: boolean;
 }
 
@@ -204,6 +205,7 @@ function createDraftFromReport(report: ReportRecord): StoredReportDraft {
       sqlDescription: report.description || '',
       sqlText: report.customSql,
       sqlParametersText: storedSqlParameterDraft(report.filtersJson),
+      sqlTemplateRevisionId: storedSqlTemplateRevisionId(report.filtersJson),
       sqlDirty: false
     };
   }
@@ -760,7 +762,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
   };
 
   const handleSqlDraftChange = useCallback(
-    (sqlDraft: { name: string; description: string; sql: string; parameters: string; isDirty: boolean }) => {
+    (sqlDraft: { name: string; description: string; sql: string; parameters: string; templateRevisionId: string; isDirty: boolean }) => {
       setStoredDraft((prev) => {
         const base =
           prev ||
@@ -772,6 +774,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
           base.sqlDescription === sqlDraft.description &&
           base.sqlText === sqlDraft.sql &&
           (base.sqlParametersText ?? '[]') === sqlDraft.parameters &&
+          (base.sqlTemplateRevisionId ?? '') === sqlDraft.templateRevisionId &&
           Boolean(base.sqlDirty) === sqlDraft.isDirty
         ) {
           return prev;
@@ -782,6 +785,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
           sqlDescription: sqlDraft.description,
           sqlText: sqlDraft.sql,
           sqlParametersText: sqlDraft.parameters,
+          sqlTemplateRevisionId: sqlDraft.templateRevisionId,
           sqlDirty: sqlDraft.isDirty
         };
         writeStoredDraft(dashboardId, next);
@@ -900,6 +904,8 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 baselineSql={editingReport?.customSql || undefined}
                 initialParameters={activeDraft.sqlParametersText ?? storedSqlParameterDraft(editingReport?.filtersJson)}
                 baselineParameters={storedSqlParameterDraft(editingReport?.filtersJson)}
+                initialTemplateRevisionId={activeDraft.sqlTemplateRevisionId ?? storedSqlTemplateRevisionId(editingReport?.filtersJson)}
+                baselineTemplateRevisionId={storedSqlTemplateRevisionId(editingReport?.filtersJson)}
                 onDraftChange={handleSqlDraftChange}
                 onSaved={(msg) => {
                   setReportsSuccess(msg);

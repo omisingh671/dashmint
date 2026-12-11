@@ -2,6 +2,9 @@ import { z } from 'zod';
 import prisma from '../lib/prisma.js';
 import { currencyCode } from './currencyScope.js';
 import { escapeId } from 'mysql2';
+import type { Pool } from 'mysql2/promise';
+import { hasPhysicalKey } from './physicalKeys.js';
+import { filterPathBindingSchema } from '../lib/widgetConfig.js';
 
 const identifier = z.string().trim().min(1).max(64);
 export const measureDefinitionSchema = z.object({
@@ -17,12 +20,16 @@ export const measureDefinitionSchema = z.object({
     policy: z.enum(['carryForward', 'sameDay'])
   }).strict().optional(),
   dateField: identifier.optional(),
+  dateRole: z.string().trim().min(1).max(80).optional(),
+  grainKeys: z.array(identifier).min(1).max(6).refine(keys => new Set(keys).size === keys.length).optional(),
+  filterPaths: z.array(filterPathBindingSchema).max(16).optional(),
   currencyCode: z.string().refine(value => currencyCode(value) === value, 'Choose a valid currency code.').optional(),
   description: z.string().trim().min(1).max(500),
   filters: z.array(z.object({ field: identifier, value: z.string().max(200) }).strict()).max(8)
 }).strict().refine(definition => (definition.function === 'SUM_RATIO') === Boolean(definition.denominator) &&
   (!(definition.snapshotDate || definition.rollingSnapshot) || Boolean(definition.dateField) && definition.function === 'SUM') &&
-  !(definition.snapshotDate && definition.rollingSnapshot) && !(definition.currencyCode && definition.rollingSnapshot),
+  !(definition.snapshotDate && definition.rollingSnapshot) && !(definition.currencyCode && definition.rollingSnapshot) &&
+  (!definition.dateRole || Boolean(definition.dateField)),
   'Use one snapshot mode on a quantity sum with a business date. A ratio needs a denominator.');
 
 export type MeasureDefinition = z.infer<typeof measureDefinitionSchema>;
@@ -55,6 +62,7 @@ export function checkMeasureFields(definition: MeasureDefinition, fields: Array<
   const field = (name: string) => fields.find(column => column.name === name);
   const metric = field(definition.field);
   if (!metric || definition.filters.some(filter => !field(filter.field)) ||
+      definition.grainKeys?.some(key => !field(key)) ||
       (definition.dateField && !/^(date|timestamp)/i.test(field(definition.dateField)?.type ?? ''))) {
     throw new MeasureReviewRequired('Choose visible fields from the measure table and a valid date field.');
   }
@@ -64,6 +72,17 @@ export function checkMeasureFields(definition: MeasureDefinition, fields: Array<
   if (definition.denominator && !numericMeasureType.test(field(definition.denominator)?.type ?? '')) {
     throw new MeasureReviewRequired('Choose a visible numeric denominator.');
   }
+}
+
+export async function verifyMeasureGrain(definition: MeasureDefinition, getPool: () => Promise<Pool>) {
+  if (definition.grainKeys && !await hasPhysicalKey(await getPool(), definition.table, definition.grainKeys)) {
+    throw new MeasureReviewRequired('The declared fact grain must match a non-NULL primary or unique key on the source table.');
+  }
+}
+
+export function measureBusinessDate(definition?: MeasureDefinition) {
+  return definition?.dateField && definition.dateRole
+    ? { field: `${definition.table}.${definition.dateField}`, role: definition.dateRole } : undefined;
 }
 
 export function decimalEvidence(value: string | number | null) {

@@ -37,6 +37,7 @@ import {
 } from '@/lib/biTypes';
 import { SchemaFieldMeta, SchemaModelMeta, TableRelationMeta, getApiErrorMessage } from '@/lib/types';
 import SameLineFilterGroups from './SameLineFilterGroups';
+import WidgetFilterInspector from './WidgetFilterInspector';
 
 interface WidgetEditorDrawerProps {
   isOpen: boolean;
@@ -171,6 +172,7 @@ export default function WidgetEditorDrawer({
   const [title, setTitle] = useState(initial.title);
   const [subtitle, setSubtitle] = useState(initial.subtitle);
   const [customSql, setCustomSql] = useState(initial.customSql);
+  const [sqlTemplateRevisionId, setSqlTemplateRevisionId] = useState(initial.rawQueryConfig?.sqlTemplateRevisionId);
   const [sqlBindings, setSqlBindings] = useState(JSON.stringify(initial.rawQueryConfig?.sqlFilterBindings ?? [], null, 2));
   const [sqlParameters, setSqlParameters] = useState(JSON.stringify(initial.rawQueryConfig?.sqlParameters ?? [], null, 2));
   const isCustomSqlWidget = !!initial.customSql;
@@ -181,6 +183,7 @@ export default function WidgetEditorDrawer({
   const [labelField, setLabelField] = useState(initial.rawQueryConfig?.labelField || '');
   const [currencyCode, setCurrencyCode] = useState(initial.rawQueryConfig?.currencyCode || '');
   const [measureRevisionId, setMeasureRevisionId] = useState(initial.rawQueryConfig?.measureRevisionId || '');
+  const [dailyInventoryTrend, setDailyInventoryTrend] = useState(initial.rawQueryConfig?.dimensions?.[0]?.timeGrain === 'day');
   const { data: measureRevisions } = useQuery({
     queryKey: measureListKey(dashboardId), queryFn: ({ signal }) => loadMeasureRevisions(dashboardId, signal),
     enabled: !isCustomSqlWidget, retry: false
@@ -388,6 +391,7 @@ export default function WidgetEditorDrawer({
         ...saved,
         currencyCode: declaredCode,
         customSql: customSql.trim(),
+        sqlTemplateRevisionId,
         sqlFilterBindings,
         sqlParameters: parseSqlParameterDraft(sqlParameters),
         metrics: type === 'table' ? [] : [{ ...metric, field: value || metric.field }],
@@ -412,7 +416,15 @@ export default function WidgetEditorDrawer({
 
     if (!baseTable) throw new Error('Please choose a data table');
     const filterGroups = sameLineFilterGroups.length ? sameLineFilterGroups : undefined;
-    if (saved && useSavedQueryShape) {
+    const reviewedInventory = measureRevisions?.find(revision => revision.id === measureRevisionId)?.definition;
+    if (type !== 'kpi' && dailyInventoryTrend && reviewedInventory?.rollingSnapshot && reviewedInventory.dateField) {
+      return {
+        baseTable, measureRevisionId, filters: saved?.filters, joins: saved?.joins,
+        sameLineFilterGroups: filterGroups, filterPathBindings: saved?.filterPathBindings,
+        dimensions: [{ key: 'group_key', table: baseTable, field: reviewedInventory.dateField, timeGrain: 'day' }]
+      };
+    }
+    if (saved && useSavedQueryShape && (!reviewedInventory?.rollingSnapshot || saved.dimensions?.[0]?.timeGrain !== 'day')) {
       return {
         ...saved, currencyCode: declaredCode, limit: limit === initial.limit ? saved.limit : limit,
         sameLineFilterGroups: filterGroups, measureRevisionId: measureRevisionId || undefined
@@ -757,6 +769,7 @@ export default function WidgetEditorDrawer({
                 id="widget-sql"
                 value={customSql}
                 onChange={(e) => setCustomSql(e.target.value)}
+                readOnly={Boolean(sqlTemplateRevisionId)}
                 rows={8}
                 spellCheck={false}
                 className="w-full rounded-xl border border-card-border bg-inverse text-success-bright font-mono text-xs p-3"
@@ -782,6 +795,10 @@ export default function WidgetEditorDrawer({
                   rows={3} spellCheck={false} className="mt-1 w-full rounded-lg border border-card-border bg-card-bg p-2 font-mono" />
                 <span className="block font-normal text-text-muted">Declare each named slot with a type and defaultValue. To use a slicer, add a binding with its table, field, and part (value, from, or to).</span>
               </label>
+              {sqlTemplateRevisionId && <p className="text-xs text-text-muted">
+                SQL and defaults are pinned to a template revision.
+                {' '}<button type="button" className="underline" onClick={() => setSqlTemplateRevisionId(undefined)}>Detach template</button>
+              </p>}
               {type !== 'kpi' && (
                 <label className="block text-xs font-semibold">
                   SQL output filter bindings
@@ -1070,6 +1087,17 @@ export default function WidgetEditorDrawer({
               joinedTables={joinedTables}
             />
           )}
+          {type !== 'kpi' && measureRevisions?.some(revision => revision.id === measureRevisionId && revision.definition.rollingSnapshot) && (
+            <label className="flex items-center gap-2 text-xs font-semibold">
+              <input type="checkbox" name="dailyInventoryTrend" checked={dailyInventoryTrend} onChange={event => {
+                setDailyInventoryTrend(event.target.checked);
+                if (!event.target.checked && dimSpec === `direct:${measureRevisions.find(revision => revision.id === measureRevisionId)?.definition.dateField}`) {
+                  setDimSpec('');
+                }
+              }} />
+              Plot one inventory snapshot per day
+            </label>
+          )}
           {!measureRevisionId && (type !== 'table' || format === 'currency') && (
             <label className="block space-y-1 text-xs font-semibold text-text-main">
               Currency code (optional)
@@ -1178,6 +1206,7 @@ export default function WidgetEditorDrawer({
                 <p role="status" className="text-xs text-warning-ink">Filters not applied: {preview.data.unappliedFilters.join(', ')}</p>
               )}
               {preview.data?.snapshot && <p role="status" className="text-xs text-text-muted">{snapshotLabel(preview.data.snapshot)}</p>}
+              {preview.data?.filterContext && <WidgetFilterInspector title={title || 'widget preview'} context={preview.data.filterContext} />}
               {preview.data && (
                 <div className="overflow-x-auto">
                   {preview.data.data.length > 0 && (

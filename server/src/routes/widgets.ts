@@ -53,6 +53,12 @@ function failure(req: AuthenticatedRequest, res: Response, error: unknown, fallb
 
 type BatchResult = WidgetQueryResult & { error?: string };
 
+function executeVisibleWidget(req: AuthenticatedRequest, dashboardId: string, config: WidgetQueryConfig, runtime?: WidgetRuntimeParams) {
+  return executeWidgetQuery(dashboardId, config, {
+    ...runtime, inspectPrivateFilters: req.user?.globalRole === GlobalRole.SUPER_ADMIN
+  });
+}
+
 async function executeBatch<T extends { id: string }>(
   req: AuthenticatedRequest,
   widgets: T[],
@@ -94,7 +100,8 @@ router.post('/query', requireDashboardAccess('read'), async (req: AuthenticatedR
   try {
     const { dashboardId, pageId, widgetId, runtime } = parsed.data;
     const saved = resolveSavedWidget(await loadSavedWidgetPage(dashboardId, pageId), widgetId, runtime);
-    return res.json(await executeWidgetQuery(dashboardId, saved.queryConfig, saved.runtime));
+    const result = await executeVisibleWidget(req, dashboardId, saved.queryConfig, saved.runtime);
+    return res.set('Cache-Control', 'no-store').json(result);
   } catch (error) {
     return failure(req, res, error, 'Could not load the saved widget.');
   }
@@ -111,9 +118,9 @@ router.post('/query-batch', requireDashboardAccess('read'), async (req: Authenti
     const page = await loadSavedWidgetPage(dashboardId, pageId);
     const results = await executeBatch(req, widgets, widget => {
       const saved = resolveSavedWidget(page, widget.id, { ...runtime, ...widget.runtime });
-      return executeWidgetQuery(dashboardId, saved.queryConfig, saved.runtime);
+      return executeVisibleWidget(req, dashboardId, saved.queryConfig, saved.runtime);
     });
-    return res.json({ results });
+    return res.set('Cache-Control', 'no-store').json({ results });
   } catch (error) {
     return failure(req, res, error, 'Could not load the saved dashboard page.');
   }
@@ -153,7 +160,8 @@ router.post('/preview', author, async (req: AuthenticatedRequest, res: Response)
   if (!parsed.success) return res.status(400).json({ error: 'Invalid widget preview payload.' });
   try {
     const { dashboardId, queryConfig, runtime, presentation } = parsed.data;
-    return res.json(await executeWidgetQuery(dashboardId, queryConfig, { ...runtime, ...presentation }));
+    const result = await executeVisibleWidget(req, dashboardId, queryConfig, { ...runtime, ...presentation });
+    return res.set('Cache-Control', 'no-store').json(result);
   } catch (error) {
     return failure(req, res, error, 'Could not preview the widget.');
   }
@@ -182,11 +190,11 @@ router.post('/preview/batch', author, async (req: AuthenticatedRequest, res: Res
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid widget batch preview payload.' });
   const { dashboardId, widgets, runtime } = parsed.data;
-  const results = await executeBatch(req, widgets, widget => executeWidgetQuery(dashboardId, widget.queryConfig, {
+  const results = await executeBatch(req, widgets, widget => executeVisibleWidget(req, dashboardId, widget.queryConfig, {
     ...runtime, ...widget.runtime, ...widget.presentation,
     crossFilters: (widget.runtime?.crossFilters ?? runtime?.crossFilters)?.filter(filter => filter.sourceWidgetId !== widget.id)
   }));
-  return res.json({ results });
+  return res.set('Cache-Control', 'no-store').json({ results });
 });
 
 router.post('/preview/export', author, async (req: AuthenticatedRequest, res: Response): Promise<any> => {

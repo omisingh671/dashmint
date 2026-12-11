@@ -23,6 +23,7 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
   const visibleModels = models.filter(model => model.isVisible);
   const [selectedTable, setTable] = useState('');
   const [rolling, setRolling] = useState(false);
+  const [authoringError, setAuthoringError] = useState('');
   const model = visibleModels.find(item => item.name === selectedTable) ?? visibleModels[0];
   const table = model?.name ?? '';
   const fields = (model?.fields ?? []).filter(field => field.isVisible);
@@ -34,10 +35,13 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
     onSuccess: () => cache.invalidateQueries({ queryKey: measureListKey(dashboardId) })
   });
   const createReport = useMutation({
-    mutationFn: (measure: MeasureRevision) => api.post('/reports', { dashboardId,
-      name: measure.name, description: measure.definition.description, baseTable: measure.definition.table,
-      columnsJson: [{ table: measure.definition.table, field: measure.definition.field,
-        function: measure.definition.function === 'SUM_RATIO' ? 'SUM' : measure.definition.function, measureRevisionId: measure.id }] }),
+    mutationFn: ({ measure, daily }: { measure: MeasureRevision; daily?: boolean }) => api.post('/reports', { dashboardId,
+      name: daily ? `${measure.name} daily trend` : measure.name, description: measure.definition.description, baseTable: measure.definition.table,
+      columnsJson: [
+        ...(daily && measure.definition.dateField ? [{ table: measure.definition.table, field: measure.definition.dateField }] : []),
+        { table: measure.definition.table, field: measure.definition.field,
+          function: measure.definition.function === 'SUM_RATIO' ? 'SUM' : measure.definition.function, measureRevisionId: measure.id }
+      ] }),
     onSuccess: () => cache.invalidateQueries({ queryKey: ['reports', dashboardId] })
   });
   const tableProfile = profile.variables === table ? profile.data : undefined;
@@ -80,9 +84,21 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
           event.preventDefault();
           const values = new FormData(event.currentTarget);
           const get = (name: string) => String(values.get(name) ?? '').trim();
+          const grainKeys = values.getAll('grainKey').map(String);
+          let filterPaths: MeasureDefinition['filterPaths'];
+          setAuthoringError('');
+          try {
+            const paths: unknown = JSON.parse(get('filterPaths') || '[]');
+            if (!Array.isArray(paths)) throw new Error();
+            filterPaths = paths.length ? paths : undefined;
+          } catch {
+            setAuthoringError('Enter relationship filter paths as a JSON array.');
+            return;
+          }
           publish.mutate({ name: get('name'), expected: get('expected').toUpperCase() === 'NULL' ? null : get('expected'), evidence: get('evidence'),
             definition: { table, field: get('field'), function: rolling ? 'SUM' : get('aggregation') as MeasureDefinition['function'],
               description: get('description'), dateField: get('dateField') || undefined, currencyCode: get('currency').toUpperCase() || undefined,
+              dateRole: get('dateRole') || undefined, grainKeys: grainKeys.length ? grainKeys : undefined, filterPaths,
               denominator: get('denominator') || undefined, snapshotDate: get('snapshotDate') || undefined,
               rollingSnapshot: rolling ? {
                 asOfDate: get('asOfDate'), entityKeys: values.getAll('entityKey').map(String),
@@ -102,6 +118,20 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
             {fields.map(field => <option key={field.name} value={field.name}>{field.displayName}</option>)}</select></label>}
           <label>Business date<select className={inputClass} name="dateField" required={rolling}><option value="">Select a date field</option>
             {fields.filter(field => /^(date|timestamp)/i.test(field.type)).map(field => <option key={field.name} value={field.name}>{field.displayName}</option>)}</select></label>
+          <label>Business date name (optional)<input className={inputClass} name="dateRole" placeholder="Payment date" maxLength={80} /></label>
+          <fieldset className="space-y-1.5 rounded-lg border border-card-border p-3">
+            <legend>Fact grain keys (optional)</legend>
+            <p className="text-xs text-text-muted">Choose the non-NULL columns that together form one unique source row.</p>
+            <div className="grid max-h-32 gap-1 overflow-auto">
+              {fields.filter(field => !field.isNullable).map(field => <label key={field.name} className="flex items-center gap-2">
+                <input type="checkbox" name="grainKey" value={field.name} />{field.displayName}
+              </label>)}
+            </div>
+          </fieldset>
+          <label>Reviewed filter paths (optional)
+            <textarea className={inputClass} name="filterPaths" rows={3} placeholder="[]" spellCheck={false} />
+            <span className="text-xs text-text-muted">Use a JSON array of widget filter path bindings to share approved routes across widgets.</span>
+          </label>
           <label className="flex items-center gap-2">
             <input type="checkbox" name="rollingSnapshot" checked={rolling} onChange={event => setRolling(event.target.checked)} />
             Rolling inventory snapshot
@@ -137,7 +167,7 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
           <label>Evidence or reconciliation reference<input className={inputClass} name="evidence" required maxLength={1000} /></label>
           <div><button className={actionClass} disabled={!fields.length || publish.isPending} type="submit">Verify and publish revision</button></div>
         </form>
-        {publish.isError && <p role="alert" className="text-sm text-danger-ink">{getApiErrorMessage(publish.error, 'Could not publish the measure.')}</p>}
+        {(authoringError || publish.isError) && <p role="alert" className="text-sm text-danger-ink">{authoringError || getApiErrorMessage(publish.error, 'Could not publish the measure.')}</p>}
         <p role="status" className="text-sm text-text-muted">{publish.isSuccess && 'Measure revision matched the supplied value and was published.'}</p>
       </section>
 
@@ -149,11 +179,17 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
           {measures.data?.map(measure => <li key={measure.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
             <div><p className="font-semibold">{measure.name} · v{measure.revision}</p>
               <p className="text-sm text-text-muted">{measure.definition.description}</p>
+              {measure.definition.grainKeys && <p className="text-xs text-text-muted">Fact grain · {measure.definition.grainKeys.join(', ')}</p>}
+              {measure.definition.dateRole && <p className="text-xs text-text-muted">{measure.definition.dateRole} · {measure.definition.dateField}</p>}
               {measure.evidence.snapshot && <p className="text-xs text-text-muted">{snapshotLabel(measure.evidence.snapshot)}</p>}
               <p className="text-xs text-text-muted">Expected {measure.evidence.expected ?? 'NULL'} · {measure.evidence.reference}</p></div>
-            <button className={actionClass} type="button" disabled={createReport.isPending} onClick={() => createReport.mutate(measure)}>
-              Create report<span className="sr-only"> for {measure.name} version {measure.revision}</span>
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button className={actionClass} type="button" disabled={createReport.isPending} onClick={() => createReport.mutate({ measure })}>
+                Create report<span className="sr-only"> for {measure.name} version {measure.revision}</span>
+              </button>
+              {measure.definition.rollingSnapshot && <button className={actionClass} type="button" disabled={createReport.isPending}
+                onClick={() => createReport.mutate({ measure, daily: true })}>Create daily trend report</button>}
+            </div>
           </li>)}
         </ul>
         {createReport.isError && <p role="alert">{getApiErrorMessage(createReport.error, 'Could not create the report.')}</p>}

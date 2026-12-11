@@ -6,13 +6,15 @@ import prisma from '../lib/prisma.js';
 import { decrypt } from '../lib/crypto.js';
 import { createReadOnlyCustomerPool, pagination, readSnapshot } from '../lib/customerMysql.js';
 import { validateReportGrain } from './reportGrain.js';
-import { checkMeasureFields, getMeasureRevision, measureAggregation, measureFilters, ratioExpression, MeasureReviewRequired, type MeasureDefinition } from './semanticMeasures.js';
-import { planRollingSnapshot, snapshotQuantity } from './rollingSnapshot.js';
+import { checkMeasureFields, getMeasureRevision, measureAggregation, measureBusinessDate, measureFilters, ratioExpression, verifyMeasureGrain, MeasureReviewRequired, type MeasureDefinition } from './semanticMeasures.js';
+import { completeSnapshotCalendar, planRollingSnapshot, snapshotQuantity, type SnapshotContext } from './rollingSnapshot.js';
 import { exactCurrencyCondition, invalidCurrencyCheck, isCurrencyField, requireValidGroupedCurrencies, resolveMoneyScope } from './currencyScope.js';
+import { relationKey } from './filterPaths.js';
 
 
 interface QueryParams {
   asOf?: string;
+  snapshotFrom?: string;
   page?: number;
   limit?: number;
   search?: string;
@@ -86,7 +88,9 @@ interface RecordColumn {
 }
 
 interface PreparedRecords {
-  snapshot?: { asOfDate: string; policy: 'carryForward' | 'sameDay' };
+  snapshot?: SnapshotContext;
+  businessDate?: ReturnType<typeof measureBusinessDate>;
+  knownTotal?: number;
   dataSourceId: string;
   sql: string;
   countSql?: string;
@@ -103,7 +107,7 @@ async function getPagedRecords(query: PreparedRecords | null, params: QueryParam
   const connection = await pool.getConnection();
   try {
     return await readSnapshot(connection, async () => {
-      let totalCount = 1;
+      let totalCount = query.knownTotal ?? 1;
       if (query.countSql) {
         const [counts] = await connection.query<Array<RowDataPacket & { total: number }>>(query.countSql, query.values);
         totalCount = Number(counts[0]?.total ?? 0);
@@ -392,11 +396,21 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   const joinWarnings: string[] = [];
   const { dataSourceId } = dashboard;
   if (params.asOf !== undefined && !reviewedDefinition?.rollingSnapshot) throw new MeasureReviewRequired('This report has no rolling inventory measure.');
+  if (reviewedDefinition) await verifyMeasureGrain(reviewedDefinition, () => dbPoolManager.getPool(dataSourceId));
+  const dateDimension = reviewedDefinition?.rollingSnapshot && selectedColumns.find(col => col !== linkedColumn &&
+    col.table === baseTable && col.field === reviewedDefinition?.dateField);
+  if (dateDimension && selectedColumns.length !== 2) {
+    throw new MeasureReviewRequired('Select only the inventory date and reviewed quantity for a daily trend.');
+  }
+  if (params.snapshotFrom !== undefined && !dateDimension) {
+    throw new MeasureReviewRequired('A snapshot start date requires a daily inventory trend report.');
+  }
   const rolling = reviewedDefinition && await planRollingSnapshot(
-    reviewedDefinition, knownFields.filter(field => field.schemaModel.name === baseTable), () => dbPoolManager.getPool(dataSourceId), params.asOf
+    reviewedDefinition, knownFields.filter(field => field.schemaModel.name === baseTable), () => dbPoolManager.getPool(dataSourceId), params.asOf,
+    dateDimension ? { from: params.snapshotFrom } : undefined
   );
-  if (rolling && [...selectedColumns, ...filters].some(field => field.table === baseTable && field.field === reviewedDefinition?.dateField)) {
-    throw new MeasureReviewRequired('Use the report as-of date for a rolling snapshot. Group by inventory dimensions.');
+  if (rolling && filters.some(field => field.table === baseTable && field.field === reviewedDefinition?.dateField)) {
+    throw new MeasureReviewRequired('Use the report date controls to choose the inventory date or daily trend window.');
   }
   let sqlFrom = rolling?.from ?? `FROM ${escapeId(baseTable, true)}`;
   const resolvedJoins = joins.map((join, index) => {
@@ -428,6 +442,16 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   });
   const queryFieldKeys = new Set(visibleFields.filter(field => joinedTables.has(field.schemaModel.name))
     .map(field => `${field.schemaModel.name}.${field.name}`));
+  if (reviewedDefinition?.filterPaths?.length) {
+    const joinedEdges = new Set(resolvedJoins.map(({ fromTable, fromColumn, relatedTable, toColumn }) =>
+      relationKey({ fromTable, fromColumn, toTable: relatedTable, toColumn })));
+    for (const binding of reviewedDefinition.filterPaths) {
+      if (filters.some(filter => filter.table === binding.table && filter.field === binding.field) &&
+          (binding.direction !== 'forward' || binding.relations.some(relation => !joinedEdges.has(relationKey(relation))))) {
+        throw new MeasureReviewRequired('This report filter needs the relationship path approved with the measure.');
+      }
+    }
+  }
 
   // 2. Validate selected columns and construct SELECT clause
   const selectParts: string[] = [];
@@ -576,24 +600,33 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   order.push(...[...new Set(tieBreakers)].filter(key => key !== activeSortBy).map(key => `${escapeId(key)} ASC`));
   const orderByClause = order.length ? `ORDER BY ${order.join(', ')}` : '';
 
-  const countSql = groupByClause
+  const countSql = rolling?.daily ? undefined : groupByClause
     ? `SELECT COUNT(*) as total FROM (SELECT 1 ${sqlFrom} ${whereClause} ${groupByClause}) AS subquery`
     : hasAggregation ? undefined : `SELECT COUNT(*) as total ${sqlFrom} ${whereClause}`;
 
   // 8. Query records
   const selectClause = selectParts.join(', ');
-  const recordsSql = `
+  const groupedSql = `
     SELECT ${selectClause} 
     ${sqlFrom} 
     ${whereClause} 
     ${groupByClause}
-    ${orderByClause} 
   `;
+  let recordsSql = `${groupedSql} ${orderByClause}`;
+  if (rolling?.daily && dateDimension && linkedColumn) {
+    const date = `${dateDimension.table}.${dateDimension.field}`;
+    const quantity = `${linkedColumn.table}.${linkedColumn.field}`;
+    if (activeSortBy && activeSortBy !== date && activeSortBy !== quantity) {
+      throw new MeasureReviewRequired('Sort a daily inventory trend by its date or reviewed quantity.');
+    }
+    recordsSql = completeSnapshotCalendar(groupedSql, date, quantity, activeSortBy || date, activeSortBy ? activeSortOrder : 'ASC');
+    queryParams.unshift(rolling.daily.calendar);
+  }
 
   // Prepare UI columns meta
   const uiColumns = selectedColumns.map(col => {
     const fieldDef = visibleFields.find(f => f.schemaModel.name === col.table && f.name === col.field);
-    let displayName = col.alias;
+    let displayName = col.alias || (col === dateDimension ? reviewedDefinition?.dateRole : undefined);
     if (!displayName) {
       const baseName = formatDisplayName(`${col.table} ${col.field}`);
       displayName = col.function && col.function !== 'NONE'
@@ -613,9 +646,11 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     dataSourceId,
     sql: recordsSql,
     countSql,
+    knownTotal: rolling?.daily?.days,
     values: queryParams,
     columns: uiColumns,
     ...(rolling && { snapshot: rolling.context }),
+    businessDate: measureBusinessDate(reviewedDefinition),
     ...(joinWarnings.length ? { joinWarnings } : {})
   };
 }
@@ -623,7 +658,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
 export async function getReportRecords(report: StructuredReport, params: QueryParams) {
   const query = await prepareReportRecords(report, params);
   const result = await getPagedRecords(query, params);
-  return { ...result, snapshot: query?.snapshot, ...(query?.joinWarnings ? { joinWarnings: query.joinWarnings } : {}) };
+  return { ...result, snapshot: query?.snapshot, businessDate: query?.businessDate, ...(query?.joinWarnings ? { joinWarnings: query.joinWarnings } : {}) };
 }
 
 function formatDisplayName(name: string): string {

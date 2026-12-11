@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { SqlParameter } from '@/lib/biTypes';
 import {
   AlertCircle,
   CheckCircle2,
@@ -37,10 +38,20 @@ interface CustomSqlStudioProps {
   baselineSql?: string;
   initialParameters?: string;
   baselineParameters?: string;
-  onDraftChange?: (draft: { name: string; description: string; sql: string; parameters: string; isDirty: boolean }) => void;
+  initialTemplateRevisionId?: string;
+  baselineTemplateRevisionId?: string;
+  onDraftChange?: (draft: { name: string; description: string; sql: string; parameters: string; templateRevisionId: string; isDirty: boolean }) => void;
   onSaved: (message: string) => void;
   onRequestPin: (source: PinSourceSql) => void;
   onCancel: () => void;
+}
+
+interface SqlTemplateRevision {
+  id: string;
+  name: string;
+  revision: number;
+  statement: string;
+  parameters: SqlParameter[];
 }
 
 export default function CustomSqlStudio({
@@ -55,6 +66,8 @@ export default function CustomSqlStudio({
   baselineSql,
   initialParameters = '[]',
   baselineParameters = '[]',
+  initialTemplateRevisionId = '',
+  baselineTemplateRevisionId = '',
   onDraftChange,
   onSaved,
   onRequestPin,
@@ -68,12 +81,45 @@ export default function CustomSqlStudio({
   const [description, setDescription] = useState(initialDescription);
   const [sql, setSql] = useState(initialSql || defaultSql);
   const [parameters, setParameters] = useState(initialParameters);
-  const latestDraft = useRef({ sql, parameters });
+  const [templateRevisionId, setTemplateRevisionId] = useState(initialTemplateRevisionId);
+  const [templateSelection, setTemplateSelection] = useState('');
+  const latestDraft = useRef({ sql, parameters, templateRevisionId });
   const editorId = useId();
   const [showSchemaRef, setShowSchemaRef] = useState(false);
   const [tableSearch, setTableSearch] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const cache = useQueryClient();
+  const templateListKey = ['sql-template-revisions', dashboardId];
+  const templatesUrl = `/analytics-model/${dashboardId}/sql-templates`;
+  const templates = useQuery({
+    queryKey: templateListKey,
+    queryFn: ({ signal }) => api.get<SqlTemplateRevision[]>(templatesUrl, { signal }).then(response => response.data),
+    retry: false
+  });
+  const selectedTemplate = templates.data?.find(item => item.id === templateSelection);
+  const pinnedTemplate = templates.data?.find(item => item.id === templateRevisionId);
+  const applyTemplateDraft = (revision?: SqlTemplateRevision) => {
+    const draft = revision ? {
+      sql: revision.statement, parameters: JSON.stringify(revision.parameters, null, 2), templateRevisionId: revision.id
+    } : { ...latestDraft.current, templateRevisionId: '' };
+    latestDraft.current = draft;
+    setSql(draft.sql);
+    setParameters(draft.parameters);
+    setTemplateRevisionId(draft.templateRevisionId);
+    setErrorMsg('');
+  };
+  const publishTemplate = useMutation({
+    mutationFn: async (draft: typeof latestDraft.current) => api.post<SqlTemplateRevision>(templatesUrl, {
+      name: name.trim(), statement: draft.sql, sqlParameters: parseSqlParameterDraft(draft.parameters)
+    }).then(response => response.data),
+    onSuccess: (revision, submitted) => {
+      if (latestDraft.current === submitted) applyTemplateDraft(revision);
+      void cache.invalidateQueries({ queryKey: templateListKey });
+    },
+    onError: error => setErrorMsg(getApiErrorMessage(error, 'Could not publish the SQL template revision.'))
+  });
   const editSql = (value: string) => {
+    if (templateRevisionId) return;
     latestDraft.current = { ...latestDraft.current, sql: value };
     setSql(value);
     setErrorMsg('');
@@ -82,11 +128,11 @@ export default function CustomSqlStudio({
   const isDirty =
     name !== (baselineName ?? initialName) ||
     description !== (baselineDescription ?? initialDescription) ||
-    sql !== (baselineSql ?? defaultSql) || parameters !== baselineParameters;
+    sql !== (baselineSql ?? defaultSql) || parameters !== baselineParameters || templateRevisionId !== baselineTemplateRevisionId;
 
   useEffect(() => {
-    onDraftChange?.({ name, description, sql, parameters, isDirty });
-  }, [name, description, sql, parameters, isDirty, onDraftChange]);
+    onDraftChange?.({ name, description, sql, parameters, templateRevisionId, isDirty });
+  }, [name, description, sql, parameters, templateRevisionId, isDirty, onDraftChange]);
 
   const starterSnippets = useMemo(() => {
     if (!defaultModel) return [];
@@ -138,14 +184,16 @@ export default function CustomSqlStudio({
   }, [visibleModels, tableSearch]);
 
   const runPreviewMutation = useMutation({
-    mutationFn: async (draft: { sql: string; parameters: string }) =>
+    mutationFn: async (draft: typeof latestDraft.current) =>
       api
         .post<SqlPreviewResult>('/reports/sql-preview', {
-          dashboardId, sql: draft.sql, sqlParameters: parseSqlParameterDraft(draft.parameters), limit: 20
+          dashboardId, sql: draft.sql, sqlParameters: parseSqlParameterDraft(draft.parameters),
+          sqlTemplateRevisionId: draft.templateRevisionId || undefined, limit: 20
         })
         .then(r => r.data)
   });
-  const matchesCurrent = runPreviewMutation.variables?.sql === sql && runPreviewMutation.variables.parameters === parameters;
+  const matchesCurrent = runPreviewMutation.variables?.sql === sql && runPreviewMutation.variables.parameters === parameters &&
+    runPreviewMutation.variables.templateRevisionId === templateRevisionId;
   const previewResult = matchesCurrent ? runPreviewMutation.data : undefined;
   const previewError = matchesCurrent && runPreviewMutation.isError
     ? getApiErrorMessage(runPreviewMutation.error, 'Query could not be executed') : '';
@@ -153,8 +201,9 @@ export default function CustomSqlStudio({
   const saveReportMutation = useMutation({
     mutationFn: async () => {
       const cleanName = name.trim() || 'Custom SQL Report';
-      const result = previewResult ?? await runPreviewMutation.mutateAsync({ sql, parameters });
-      if (latestDraft.current.sql !== sql || latestDraft.current.parameters !== parameters) {
+      const draft = latestDraft.current;
+      const result = previewResult ?? await runPreviewMutation.mutateAsync(draft);
+      if (latestDraft.current !== draft) {
         throw new Error('The SQL draft changed during preview. Save the updated draft again.');
       }
       const sqlParameters = parseSqlParameterDraft(parameters);
@@ -172,7 +221,7 @@ export default function CustomSqlStudio({
         customSql: sql,
         columnsJson: JSON.stringify(colsJson),
         joinsJson: '[]',
-        filtersJson: sqlParameters.length ? { sqlParameters } : []
+        filtersJson: sqlParameters.length || templateRevisionId ? { sqlParameters, sqlTemplateRevisionId: templateRevisionId || undefined } : []
       };
       if (editingReportId) {
         return api.put(`/reports/${editingReportId}`, payload);
@@ -192,16 +241,18 @@ export default function CustomSqlStudio({
     setErrorMsg('');
     try {
       // Ensure we run preview once first if user hasn't tested yet so column metadata is exact
+      const draft = latestDraft.current;
       let result = previewResult;
       if (!result) {
-        result = await runPreviewMutation.mutateAsync({ sql, parameters });
+        result = await runPreviewMutation.mutateAsync(draft);
       }
-      if (latestDraft.current.sql !== sql || latestDraft.current.parameters !== parameters) return;
+      if (latestDraft.current !== draft) return;
       onRequestPin({
         kind: 'sql',
         title: name.trim() || 'Custom Metric',
         sql,
         sqlParameters: parseSqlParameterDraft(parameters),
+        sqlTemplateRevisionId: templateRevisionId || undefined,
         columns: result.columns
       });
     } catch {
@@ -228,6 +279,27 @@ export default function CustomSqlStudio({
           <ShieldCheck className="h-3.5 w-3.5 text-success" />
           Read-only SQL
         </span>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-3 text-sm">
+        <div>
+          <label htmlFor={`${editorId}-template`} className="block font-semibold">SQL template revision</label>
+          <select id={`${editorId}-template`} name="sqlTemplateRevision" value={templateSelection}
+            onChange={event => setTemplateSelection(event.target.value)} className="mt-1 max-w-56 rounded-lg border border-card-border bg-card-bg px-2 py-1.5">
+            <option value="">Choose a revision</option>
+            {templates.data?.map(item => <option key={item.id} value={item.id}>{item.name} · v{item.revision}</option>)}
+          </select>
+        </div>
+        <button type="button" disabled={!selectedTemplate} onClick={() => applyTemplateDraft(selectedTemplate)}
+          className="rounded-lg border border-card-border px-3 py-1.5 font-semibold disabled:opacity-50">Load revision</button>
+        <button type="button" disabled={Boolean(templateRevisionId) || !name.trim() || !previewResult || publishTemplate.isPending}
+          onClick={() => publishTemplate.mutate(latestDraft.current)}
+          className="rounded-lg border border-card-border px-3 py-1.5 font-semibold disabled:opacity-50">Publish draft as revision</button>
+        {templateRevisionId && <p className="basis-full text-xs text-text-muted">
+          Pinned to {pinnedTemplate ? `${pinnedTemplate.name} · v${pinnedTemplate.revision}` : 'a saved SQL revision'}.
+          {' '}<button type="button" className="underline" onClick={() => applyTemplateDraft()}>Detach to edit a draft</button>
+        </p>}
+        {templates.isError && <p role="status" className="basis-full text-xs text-text-muted">Template catalog unavailable. Check the local schema.</p>}
       </div>
 
       {/* Step 1: Name & Optional Schema Helper Toggle */}
@@ -336,6 +408,7 @@ export default function CustomSqlStudio({
           aria-label="SQL statement"
           aria-describedby={`${editorId}-status`}
           value={sql}
+          readOnly={Boolean(templateRevisionId)}
           onChange={(e) => editSql(e.target.value)}
           rows={5}
           spellCheck={false}
@@ -352,6 +425,7 @@ export default function CustomSqlStudio({
           Use strings for dates and exact numbers. Types are text, date, integer, decimal, and boolean.
         </p>
         <textarea id={`${editorId}-parameters`} name="sqlParameters" rows={3} spellCheck={false}
+          readOnly={Boolean(templateRevisionId)}
           aria-describedby={`${editorId}-parameter-help`}
           placeholder={'[{"name":"status","type":"text","defaultValue":"PAID"}]'}
           className="mt-1 w-full rounded-lg border border-card-border bg-card-bg p-2 font-mono text-xs"
@@ -378,7 +452,7 @@ export default function CustomSqlStudio({
         <button
           type="button"
           disabled={runPreviewMutation.isPending || !sql.trim()}
-          onClick={() => { setErrorMsg(''); runPreviewMutation.mutate({ sql, parameters }); }}
+          onClick={() => { setErrorMsg(''); runPreviewMutation.mutate(latestDraft.current); }}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-inverse hover:bg-inverse-hover text-on-inverse text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
         >
           {runPreviewMutation.isPending ? (

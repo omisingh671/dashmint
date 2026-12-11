@@ -23,3 +23,14 @@ export function storedSqlParameterDraft(filtersJson?: string) {
   }
   return 'null';
 }
+
+export function storedSqlTemplateRevisionId(filtersJson?: string) {
+  try {
+    const metadata: unknown = JSON.parse(filtersJson || '[]');
+    if (metadata && typeof metadata === 'object' && 'sqlTemplateRevisionId' in metadata &&
+        typeof metadata.sqlTemplateRevisionId === 'string') return metadata.sqlTemplateRevisionId;
+  } catch {
+    // The SQL parameter editor already exposes invalid stored JSON for repair.
+  }
+  return '';
+}
