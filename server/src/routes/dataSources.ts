@@ -40,7 +40,8 @@ const connectionSchema = z.object({
   database: z.string().min(1),
   sslEnabled: z.boolean().optional().default(false),
   domainHint: z.string().optional().default('auto'),
-  currencySymbol: z.string().min(1).max(6).optional().default('₹')
+  currencySymbol: z.string().min(1).max(6).optional().default('₹'),
+  aiExternalConsent: z.boolean().optional().default(false)
 });
 
 const sourceSummary = {
@@ -68,7 +69,7 @@ router.post('/connect', async (req: AuthenticatedRequest, res: Response): Promis
   if (!parsed.success || !parsed.data.host.trim() || !parsed.data.username.trim() || !parsed.data.database.trim()) {
     return res.status(400).json({ error: 'Enter a MySQL host, valid port, username and database name.' });
   }
-  const { name, description, password, domainHint, currencySymbol, ...input } = parsed.data;
+  const { name, description, password, domainHint, currencySymbol, aiExternalConsent, ...input } = parsed.data;
   const identity = { ...input, host: input.host.trim().toLowerCase() };
   const isCancelled = () => {
     if (res.destroyed) throw new ConnectionCancelled();
@@ -155,7 +156,8 @@ router.post('/connect', async (req: AuthenticatedRequest, res: Response): Promis
                 description: description || null,
                 password: encryptedPassword,
                 domainHint,
-                currencySymbol
+                currencySymbol,
+                aiExternalConsent
               },
               select: { id: true, name: true, database: true }
             });
@@ -233,6 +235,7 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> =
         sslEnabled: true,
         domainHint: true,
         currencySymbol: true,
+        aiExternalConsent: true,
         lastSyncedAt: true,
         createdAt: true,
         updatedAt: true,
@@ -281,6 +284,7 @@ router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
         sslEnabled: true,
         domainHint: true,
         currencySymbol: true,
+        aiExternalConsent: true,
         lastSyncedAt: true,
         createdAt: true,
         updatedAt: true,
@@ -337,7 +341,8 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> 
         database: data.database,
         sslEnabled: data.sslEnabled,
         domainHint: data.domainHint || 'auto',
-        currencySymbol: data.currencySymbol || '₹'
+        currencySymbol: data.currencySymbol || '₹',
+        aiExternalConsent: !!data.aiExternalConsent
       },
       select: {
         id: true,
@@ -350,6 +355,7 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> 
         sslEnabled: true,
         domainHint: true,
         currencySymbol: true,
+        aiExternalConsent: true,
         lastSyncedAt: true,
         createdAt: true,
         updatedAt: true
@@ -373,7 +379,7 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> 
 // PUT /api/data-sources/:id - Update data source settings
 router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
-  const { name, description, host, port, username, password, database, sslEnabled, domainHint, currencySymbol } = req.body;
+  const { name, description, host, port, username, password, database, sslEnabled, domainHint, currencySymbol, aiExternalConsent } = req.body;
 
   try {
     const existing = await prisma.dataSource.findUnique({ where: { id } });
@@ -396,10 +402,16 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
       nextSsl !== existing.sslEnabled ||
       hasNewPassword;
 
-    const metadata = { name, description, domainHint, currencySymbol };
+    const metadata = {
+      name,
+      description,
+      domainHint,
+      currencySymbol,
+      ...(aiExternalConsent !== undefined ? { aiExternalConsent: !!aiExternalConsent } : {})
+    };
     const select = {
       id: true, name: true, description: true, host: true, port: true, username: true, database: true,
-      sslEnabled: true, domainHint: true, currencySymbol: true, lastSyncedAt: true, createdAt: true, updatedAt: true
+      sslEnabled: true, domainHint: true, currencySymbol: true, aiExternalConsent: true, lastSyncedAt: true, createdAt: true, updatedAt: true
     } as const;
     let updated;
     if (connectionChanged) {

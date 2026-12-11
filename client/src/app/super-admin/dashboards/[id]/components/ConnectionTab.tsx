@@ -96,6 +96,25 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
     }
   });
 
+  const aiConsentMutation = useMutation({
+    mutationFn: (aiExternalConsent: boolean) =>
+      api.put(`/dashboards/${dashboardId}/ai-consent`, { aiExternalConsent }),
+    onSuccess: (_res, nextValue) => {
+      setConnSuccess(
+        nextValue
+          ? 'External AI schema sharing enabled for this data source.'
+          : 'External AI schema sharing disabled. AI Builder will use Instant Local Engine.'
+      );
+      setConnError('');
+      queryClient.invalidateQueries({ queryKey: ['ai-status', dashboardId] });
+      refetch();
+    },
+    onError: (err: unknown) => {
+      setConnError(getApiErrorMessage(err, 'Failed to update external AI sharing setting.'));
+      setConnSuccess('');
+    }
+  });
+
   const handleConnectionSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setConnSuccess('');
@@ -212,6 +231,26 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
               Secure SSL Connection Required
             </label>
           </div>
+
+          {dashboard?.dataSource && (
+            <div className="sm:col-span-2 rounded-xl border border-card-border bg-surface-subtle p-3.5">
+              <label className="flex items-start gap-2.5 text-sm font-semibold text-text-main cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  disabled={aiConsentMutation.isPending}
+                  checked={!!dashboard.dataSource.aiExternalConsent}
+                  onChange={(e) => aiConsentMutation.mutate(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-card-border bg-card-bg text-accent focus:ring-focus"
+                />
+                <span>
+                  Allow external AI schema sharing (Gemini / Groq)
+                  <span className="block text-xs font-normal text-text-muted mt-0.5">
+                    Sends only visible table/column names, relationships, and sample enum labels. Credentials, raw rows, and hidden sensitive fields are never transmitted.
+                  </span>
+                </span>
+              </label>
+            </div>
+          )}
 
           <div className="sm:col-span-2 pt-4 border-t border-card-border flex flex-wrap gap-3">
             <button

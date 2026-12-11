@@ -35,9 +35,10 @@ model DataSource {
   password     String
   database     String
   sslEnabled     Boolean         @default(false)
-  domainHint     String?         @default("auto")
-  currencySymbol String          @default("$")
-  lastSyncedAt   DateTime?
+  domainHint        String?         @default("auto")
+  currencySymbol    String          @default("$")
+  aiExternalConsent Boolean         @default(false)
+  lastSyncedAt      DateTime?
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
   dashboards   Dashboard[]

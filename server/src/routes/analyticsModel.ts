@@ -1,15 +1,14 @@
 import { Router, Response } from 'express';
 import { GlobalRole } from '@prisma/client';
-import { escapeId, type RowDataPacket } from 'mysql2';
 import { z } from 'zod';
 import prisma from '../lib/prisma.js';
 import { authenticateToken, requireGlobalRole, type AuthenticatedRequest } from '../middleware/auth.js';
 import { executeWidgetQuery } from '../services/biQuery.js';
-import { dbPoolManager } from '../services/query.js';
 import { decimalEvidence, measureDefinitionSchema } from '../services/semanticMeasures.js';
 import { readReportSqlInputs } from '../lib/sqlParameters.js';
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
 import { verifyCustomSqlSource } from '../services/customSql.js';
+import { profileDataSourceQuality, profileSingleTable } from '../services/schemaProfiler.js';
 
 const router = Router();
 router.use(authenticateToken, requireGlobalRole([GlobalRole.SUPER_ADMIN]));
@@ -127,35 +126,23 @@ router.get('/:dashboardId/profile', async (req: AuthenticatedRequest, res: Respo
     include: { fields: { orderBy: [{ isPrimaryKey: 'desc' }, { name: 'asc' }] } } });
   const columns = model?.fields.filter(field => field.isVisible).slice(0, 16) ?? [];
   if (!model || !columns.length) return res.status(404).json({ error: 'No visible fields are available for this table.' });
-  const keys = model.fields.filter(field => field.isPrimaryKey);
-  const ordered = keys.length > 0 && keys.every(field => field.isVisible);
-  const order = ordered ? `ORDER BY ${keys.map(field => escapeId(field.name, true)).join(', ')}` : '';
-  const metrics = columns.flatMap((column, index) => {
-    const field = escapeId(column.name, true);
-    const expressions = [`COUNT(${field}) AS known_${index}`, `COUNT(DISTINCT ${field}) AS distinct_${index}`];
-    if (/^(tinyint|smallint|mediumint|int|bigint|decimal|numeric|float|double|real)/i.test(column.type)) {
-      expressions.push(`CAST(MIN(${field}) AS CHAR) AS min_${index}`, `CAST(MAX(${field}) AS CHAR) AS max_${index}`);
-    }
-    if (/^(date|timestamp)/i.test(column.type)) {
-      expressions.push(`COUNT(CASE WHEN LEFT(CAST(${field} AS CHAR), 10) = '0000-00-00' THEN 1 END) AS invalid_${index}`);
-    }
-    return expressions;
-  });
   try {
-    const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
-    const project = columns.map(field => escapeId(field.name, true)).join(', ');
-    const [rows] = await pool.query<RowDataPacket[]>({
-      sql: `SELECT /*+ MAX_EXECUTION_TIME(3000) */ COUNT(*) AS sampled, ${metrics.join(', ')}
-            FROM (SELECT ${project} FROM ${escapeId(model.name, true)} ${order} LIMIT 1000) AS sample_rows`,
-      timeout: 4000
-    });
-    const result = rows[0];
-    return res.json({ sampled: result.sampled, method: ordered ? 'primary key order' : 'source row order', columnLimit: 16, rowLimit: 1000,
-      columns: columns.map((column, index) => ({ field: column.name, label: column.displayName,
-        nulls: Number(result.sampled) - Number(result[`known_${index}`]), distinct: result[`distinct_${index}`],
-        min: result[`min_${index}`], max: result[`max_${index}`], invalidDates: result[`invalid_${index}`] })) });
+    const profile = await profileSingleTable(dashboard.dataSourceId, model);
+    return res.json(profile);
   } catch {
     return res.status(422).json({ error: 'The sample could not be profiled within the query budget.' });
+  }
+});
+
+router.get('/:dashboardId/quality-summary', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const refresh = req.query.refresh === 'true';
+    const summary = await profileDataSourceQuality(req.params.dashboardId, { refresh });
+    return res.json(summary);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'The database quality summary could not be computed.';
+    const status = /connect a data source/i.test(message) ? 404 : 422;
+    return res.status(status).json({ error: message });
   }
 });
 

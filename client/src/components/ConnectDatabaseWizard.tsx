@@ -88,6 +88,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
   const [password, setPassword] = useState('');
   const [database, setDatabase] = useState('');
   const [sslEnabled, setSslEnabled] = useState(false);
+  const [aiExternalConsent, setAiExternalConsent] = useState(false);
 
   const [testInfo, setTestInfo] = useState<{ version: string; tableCount: number; isReadOnlyUser?: boolean } | null>(null);
   const [error, setError] = useState('');
@@ -115,6 +116,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
     setPassword('');
     setDatabase('');
     setSslEnabled(false);
+    setAiExternalConsent(false);
     setTestInfo(null);
     setError('');
     setCreatedDataSource(null);
@@ -186,7 +188,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
 
   const connectAndScanMutation = useMutation({
     mutationFn: (signal: AbortSignal) => api.post<ScannedConnection>('/data-sources/connect', {
-      ...connection, name: name.trim() || undefined, domainHint, currencySymbol: currencySymbol || undefined
+      ...connection, name: name.trim() || undefined, domainHint, currencySymbol: currencySymbol || undefined, aiExternalConsent
     }, { signal, timeout: 120000 }),
     onSuccess: ({ data }, signal) => {
       if (signal.aborted) return;
@@ -540,6 +542,23 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
                     )}
                     Test Connection
                   </button>
+                </div>
+
+                <div className="sm:col-span-2 rounded-xl border border-card-border bg-surface-subtle p-3">
+                  <label className="flex items-start gap-2.5 text-xs font-semibold text-text-main cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={aiExternalConsent}
+                      onChange={(e) => setAiExternalConsent(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-card-border text-accent"
+                    />
+                    <span>
+                      Allow external AI schema sharing (Gemini / Groq)
+                      <span className="block font-normal text-text-muted mt-0.5">
+                        Optional: lets AI Builder send visible table/column names and status labels externally. Credentials and hidden sensitive columns are never sent.
+                      </span>
+                    </span>
+                  </label>
                 </div>
 
                 {testInfo && (

@@ -158,6 +158,7 @@ router.get('/:dashboardId', requireDashboardAccess('read'), async (req: Authenti
             sslEnabled: true,
             domainHint: true,
             currencySymbol: true,
+            aiExternalConsent: true,
             lastSyncedAt: true,
             models: {
               include: {
@@ -288,6 +289,38 @@ router.delete('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: A
   } catch (error) {
     console.error('Delete dashboard error:', error);
     return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// PUT /api/dashboards/:id/ai-consent - Update external AI schema-sharing consent (SUPER_ADMIN only)
+router.put('/:id/ai-consent', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const parsed = z.object({ aiExternalConsent: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'aiExternalConsent boolean is required' });
+  }
+  try {
+    const dashboard = await prisma.dashboard.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, name: true, dataSourceId: true }
+    });
+    if (!dashboard?.dataSourceId) {
+      return res.status(404).json({ error: 'Connect a data source before updating AI consent.' });
+    }
+    const updated = await prisma.dataSource.update({
+      where: { id: dashboard.dataSourceId },
+      data: { aiExternalConsent: parsed.data.aiExternalConsent },
+      select: { id: true, aiExternalConsent: true }
+    });
+    await createAuditLog(
+      req.user!.id,
+      'UPDATE_AI_CONSENT',
+      `Super admin set external AI schema sharing to ${updated.aiExternalConsent} for dashboard '${dashboard.name}'`,
+      req.ip
+    );
+    return res.json(updated);
+  } catch (error) {
+    console.error('Update AI consent error:', error);
+    return res.status(500).json({ error: 'Failed to update AI consent' });
   }
 });
 

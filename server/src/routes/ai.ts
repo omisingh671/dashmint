@@ -1,12 +1,33 @@
 import { Router, Response } from 'express';
 import { GlobalRole } from '@prisma/client';
 import { z } from 'zod';
+import prisma from '../lib/prisma.js';
 import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { runAiDashboardPrompt, getStarterPromptsForDashboard } from '../services/aiPrompt.js';
+import { resolveConfiguredLlmProvider } from '../services/llmClient.js';
 
 const router = Router();
 
 router.use(authenticateToken, requireGlobalRole([GlobalRole.SUPER_ADMIN]));
+
+// GET /api/ai/status/:dashboardId - Provider availability & external-sharing consent state
+router.get('/status/:dashboardId', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  try {
+    const dashboard = await prisma.dashboard.findUnique({
+      where: { id: req.params.dashboardId },
+      select: { dataSource: { select: { id: true, aiExternalConsent: true } } }
+    });
+    const configured = resolveConfiguredLlmProvider();
+    return res.json({
+      providerConfigured: configured?.provider ?? null,
+      isExternalProvider: configured?.isExternal ?? false,
+      aiExternalConsent: Boolean(dashboard?.dataSource?.aiExternalConsent)
+    });
+  } catch (error: any) {
+    console.error('AI status error:', error);
+    return res.status(500).json({ error: 'Failed to load AI status' });
+  }
+});
 
 // GET /api/ai/suggestions/:dashboardId - Dynamic starter prompts based on dashboard schema
 router.get('/suggestions/:dashboardId', async (req: AuthenticatedRequest, res: Response): Promise<any> => {

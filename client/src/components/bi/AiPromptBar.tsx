@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Sparkles,
   Send,
@@ -42,7 +42,15 @@ interface AiPromptResponse {
   proposal: AiWidgetProposal;
   result: WidgetQueryResult;
   providerUsed: string;
+  aiExternalConsent?: boolean;
+  llmCached?: boolean;
   fallbackReason?: string;
+}
+
+interface AiStatusResponse {
+  providerConfigured: string | null;
+  isExternalProvider: boolean;
+  aiExternalConsent: boolean;
 }
 
 interface AiPromptBarProps {
@@ -75,10 +83,27 @@ export default function AiPromptBar({
   runtimeCrossFilters,
   onPinned
 }: AiPromptBarProps) {
+  const queryClient = useQueryClient();
   const [prompt, setPrompt] = useState('');
   const [preview, setPreview] = useState<AiPromptResponse | null>(null);
   const [pinnedNotice, setPinnedNotice] = useState<string | null>(null);
   const [mobileExpanded, setMobileExpanded] = useState(false);
+
+  const { data: aiStatus } = useQuery<AiStatusResponse>({
+    queryKey: ['ai-status', dashboardId],
+    queryFn: () => api.get<AiStatusResponse>(`/ai/status/${dashboardId}`).then(r => r.data),
+    enabled: isSuperAdmin,
+    staleTime: 60 * 1000
+  });
+
+  const consentMutation = useMutation({
+    mutationFn: (aiExternalConsent: boolean) =>
+      api.put(`/dashboards/${dashboardId}/ai-consent`, { aiExternalConsent }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['ai-status', dashboardId] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard', dashboardId] });
+    }
+  });
 
   const { data: suggestionsData } = useQuery<{ prompts: string[] }>({
     queryKey: ['ai-suggestions', dashboardId],
@@ -256,6 +281,23 @@ export default function AiPromptBar({
           </div>
         )}
 
+        {/* External AI Consent Notice */}
+        {isSuperAdmin && aiStatus?.providerConfigured && aiStatus.isExternalProvider && !aiStatus.aiExternalConsent && (
+          <div className={`${mobileExpanded ? 'flex' : 'hidden sm:flex'} mt-2.5 flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface-subtle border border-card-border text-[11px] text-text-muted`}>
+            <span>
+              External AI ({PROVIDER_LABELS[aiStatus.providerConfigured] || aiStatus.providerConfigured}) is ready, but schema sharing is off for this data source. Only visible table/column names and status labels are sent (never credentials or hidden fields).
+            </span>
+            <button
+              type="button"
+              disabled={consentMutation.isPending}
+              onClick={() => consentMutation.mutate(true)}
+              className="px-2.5 py-1 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-bold text-[11px] cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              {consentMutation.isPending ? 'Enabling...' : 'Enable External AI'}
+            </button>
+          </div>
+        )}
+
         {/* Inline Error or Pin Confirmation */}
         {askError && (
           <div className="mt-2.5 flex items-center gap-2 px-3 py-2 rounded-xl bg-danger-soft border border-danger-line text-xs text-danger-ink">
@@ -295,6 +337,7 @@ export default function AiPromptBar({
               </span>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-card-bg border border-accent-line text-accent-ink">
                 {PROVIDER_LABELS[preview.providerUsed] || preview.providerUsed}
+                {preview.llmCached ? ' · cached' : ''}
               </span>
             </div>
 
@@ -326,11 +369,27 @@ export default function AiPromptBar({
           </div>
 
           {(preview.fallbackReason || preview.proposal.warning) && (
-            <div className="px-4 py-2 bg-warning-soft border-b border-warning-line text-xs text-warning-ink flex flex-col gap-1 font-medium">
+            <div className="px-4 py-2 bg-warning-soft border-b border-warning-line text-xs text-warning-ink flex flex-col gap-1.5 font-medium">
               {preview.fallbackReason && (
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="h-3.5 w-3.5 text-warning shrink-0" />
-                  <span>{preview.fallbackReason}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-3.5 w-3.5 text-warning shrink-0" />
+                    <span>{preview.fallbackReason}</span>
+                  </div>
+                  {isSuperAdmin && /consent|sharing is off/i.test(preview.fallbackReason) && (
+                    <button
+                      type="button"
+                      disabled={consentMutation.isPending || askMutation.isPending}
+                      onClick={async () => {
+                        await consentMutation.mutateAsync(true);
+                        const activePrompt = prompt.trim();
+                        if (activePrompt) askMutation.mutate(activePrompt);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-bold text-[11px] cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      {consentMutation.isPending ? 'Enabling...' : 'Enable Gemini & Retry'}
+                    </button>
+                  )}
                 </div>
               )}
               {preview.proposal.warning && (

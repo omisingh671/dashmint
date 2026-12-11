@@ -15,6 +15,36 @@ interface TableProfile {
   columns: Array<{ field: string; label: string; nulls: number; distinct: number; min?: string; max?: string; invalidDates?: number }>;
 }
 
+interface DataSourceQualitySummary {
+  database: string;
+  scannedAt: string;
+  cached: boolean;
+  tableCount: number;
+  profiledTableCount: number;
+  relationCheckCount: number;
+  findings: Array<{ severity: 'info' | 'warning'; table?: string; title: string; detail: string }>;
+  tables: Array<{
+    name: string;
+    displayName: string;
+    totalRows: number;
+    activeRows: number;
+    softDeletedRows: number;
+    softDeleteField: string | null;
+    freshnessAt: string | null;
+    highNullColumns: Array<{ field: string; label: string; nullPercent: number }>;
+    zeroDateColumns: Array<{ field: string; label: string; count: number }>;
+    statusBreakdown: Array<{ value: string; count: number }>;
+  }>;
+  orphanRelations: Array<{
+    fromTable: string;
+    fromColumn: string;
+    toTable: string;
+    toColumn: string;
+    orphanCount: number;
+    sampledCount: number;
+  }>;
+}
+
 const inputClass = 'mt-1 block w-full rounded-lg border border-card-border bg-card-bg px-3 py-2 text-sm';
 const actionClass = 'min-h-8 rounded-lg bg-accent px-3 py-1.5 text-sm font-bold text-on-accent disabled:opacity-50';
 
@@ -28,6 +58,10 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
   const table = model?.name ?? '';
   const fields = (model?.fields ?? []).filter(field => field.isVisible);
   const measures = useQuery({ queryKey: measureListKey(dashboardId), queryFn: ({ signal }) => loadMeasureRevisions(dashboardId, signal), retry: false });
+  const qualitySummary = useMutation({
+    mutationFn: (refresh: boolean) =>
+      api.get<DataSourceQualitySummary>(`/analytics-model/${dashboardId}/quality-summary`, { params: refresh ? { refresh: 'true' } : undefined }).then(res => res.data)
+  });
   const profile = useMutation({ mutationFn: (name: string) => api.get<TableProfile>(`/analytics-model/${dashboardId}/profile`, { params: { table: name } }).then(res => res.data) });
   const publish = useMutation({
     mutationFn: (payload: { name: string; definition: MeasureDefinition; expected: string | null; evidence: string }) =>
@@ -48,6 +82,72 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
 
   return (
     <div className="space-y-5">
+      <section className="space-y-3 rounded-2xl border border-card-border bg-card-bg p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-bold text-text-main">Database quality summary</h2>
+            <p className="text-sm text-text-muted">Bounded health check across visible tables and relationships: soft-deletes, sparse columns, zero dates, freshness, and orphan links.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={actionClass} disabled={!visibleModels.length || qualitySummary.isPending}
+              onClick={() => qualitySummary.mutate(Boolean(qualitySummary.data))}>
+              {qualitySummary.isPending ? 'Scanning...' : qualitySummary.data ? 'Refresh quality scan' : 'Run full quality scan'}
+            </button>
+          </div>
+        </div>
+        {qualitySummary.isError && <p role="alert" className="text-sm text-danger-ink">{getApiErrorMessage(qualitySummary.error, 'The database quality summary could not be loaded.')}</p>}
+        {qualitySummary.data && (
+          <div className="space-y-4">
+            <p role="status" className="text-xs text-text-muted">
+              Profiled {qualitySummary.data.profiledTableCount} of {qualitySummary.data.tableCount} visible tables and {qualitySummary.data.relationCheckCount} relationships on {qualitySummary.data.database}
+              {qualitySummary.data.cached ? ' (cached)' : ''}.
+            </p>
+            {qualitySummary.data.findings.length > 0 ? (
+              <ul className="space-y-2">
+                {qualitySummary.data.findings.map((finding, idx) => (
+                  <li key={idx} className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                    finding.severity === 'warning'
+                      ? 'border-warning-line bg-warning-soft text-warning-ink'
+                      : 'border-card-border bg-surface-subtle text-text-main'
+                  }`}>
+                    <p className="font-bold">{finding.title}</p>
+                    <p className="mt-0.5 opacity-90">{finding.detail}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-success-ink">No soft-delete discrepancies, zero dates, sparse dimensions, or orphan links detected in sampled tables.</p>
+            )}
+            {qualitySummary.data.tables.length > 0 && (
+              <div className="overflow-auto">
+                <table className="w-full text-left text-xs">
+                  <caption className="sr-only">Table health summary for {qualitySummary.data.database}</caption>
+                  <thead>
+                    <tr className="text-text-muted">
+                      {['Table', 'Active / Total', 'Soft-deleted', 'Latest record', 'Status breakdown', 'Warnings'].map(label => (
+                        <th key={label} scope="col" className="p-2 font-semibold">{label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {qualitySummary.data.tables.map(item => (
+                      <tr key={item.name} className="border-t border-card-border">
+                        <th scope="row" className="p-2 font-semibold text-text-main">{item.displayName}</th>
+                        <td className="p-2 tabular-nums">{item.activeRows.toLocaleString()} / {item.totalRows.toLocaleString()}</td>
+                        <td className="p-2 tabular-nums">{item.softDeletedRows > 0 ? `${item.softDeletedRows.toLocaleString()} (${item.softDeleteField})` : '—'}</td>
+                        <td className="p-2 font-mono">{item.freshnessAt ? item.freshnessAt.slice(0, 19) : '—'}</td>
+                        <td className="p-2">{item.statusBreakdown.length > 0 ? item.statusBreakdown.map(s => `${s.value}: ${s.count.toLocaleString()}`).join(', ') : '—'}</td>
+                        <td className="p-2">{item.highNullColumns.length + item.zeroDateColumns.length > 0 ? `${item.highNullColumns.length} sparse, ${item.zeroDateColumns.length} zero-date` : 'Healthy'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
       <section className="space-y-3 rounded-2xl border border-card-border bg-card-bg p-5">
         <h2 className="font-bold text-text-main">Profile source data</h2>
         <label className="block max-w-sm text-sm font-semibold text-text-main">

@@ -12,6 +12,7 @@ export interface DashboardConfigResponse {
     name: string;
     database: string;
     currencySymbol?: string;
+    aiExternalConsent?: boolean;
     relations?: TableRelationMeta[];
   } | null;
   connection?: { host: string; port: number; username: string; database: string; sslEnabled: boolean } | null;
