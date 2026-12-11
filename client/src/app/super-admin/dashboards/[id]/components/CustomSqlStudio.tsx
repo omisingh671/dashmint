@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -62,10 +62,16 @@ export default function CustomSqlStudio({
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState(initialDescription);
   const [sql, setSql] = useState(initialSql || defaultSql);
+  const latestSql = useRef(sql);
+  const editorId = useId();
   const [showSchemaRef, setShowSchemaRef] = useState(false);
   const [tableSearch, setTableSearch] = useState('');
-  const [previewResult, setPreviewResult] = useState<SqlPreviewResult | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const editSql = (value: string) => {
+    latestSql.current = value;
+    setSql(value);
+    setErrorMsg('');
+  };
 
   const isDirty =
     name !== (baselineName ?? initialName) ||
@@ -126,24 +132,21 @@ export default function CustomSqlStudio({
   }, [visibleModels, tableSearch]);
 
   const runPreviewMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (statement: string) =>
       api
-        .post<SqlPreviewResult>('/reports/sql-preview', { dashboardId, sql, limit: 20 })
-        .then(r => r.data),
-    onSuccess: (res) => {
-      setErrorMsg('');
-      setPreviewResult(res);
-    },
-    onError: (err: unknown) => {
-      setPreviewResult(null);
-      setErrorMsg(getApiErrorMessage(err, 'Query could not be executed'));
-    }
+        .post<SqlPreviewResult>('/reports/sql-preview', { dashboardId, sql: statement, limit: 20 })
+        .then(r => r.data)
   });
+  const previewResult = runPreviewMutation.variables === sql ? runPreviewMutation.data : undefined;
+  const previewError = runPreviewMutation.variables === sql && runPreviewMutation.isError
+    ? getApiErrorMessage(runPreviewMutation.error, 'Query could not be executed') : '';
 
   const saveReportMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const cleanName = name.trim() || 'Custom SQL Report';
-      const colsJson = (previewResult?.columns || []).map(c => ({
+      const result = previewResult ?? await runPreviewMutation.mutateAsync(sql);
+      if (latestSql.current !== sql) throw new Error('The SQL changed during preview. Save the updated draft again.');
+      const colsJson = result.columns.map(c => ({
         table: 'custom_sql',
         field: c.name,
         alias: c.displayName,
@@ -179,8 +182,9 @@ export default function CustomSqlStudio({
       // Ensure we run preview once first if user hasn't tested yet so column metadata is exact
       let result = previewResult;
       if (!result) {
-        result = await runPreviewMutation.mutateAsync();
+        result = await runPreviewMutation.mutateAsync(sql);
       }
+      if (latestSql.current !== sql) return;
       onRequestPin({
         kind: 'sql',
         title: name.trim() || 'Custom Metric',
@@ -255,9 +259,8 @@ export default function CustomSqlStudio({
                 key={snip.label}
                 type="button"
                 onClick={() => {
-                  setSql(snip.sql);
+                  editSql(snip.sql);
                   if (!name.trim()) setName(snip.suggestedName);
-                  setPreviewResult(null);
                   setErrorMsg('');
                 }}
                 className="px-2.5 py-1 rounded-lg bg-surface-hover hover:bg-accent-soft border border-card-border hover:border-accent-line text-[11px] font-semibold text-text-muted hover:text-accent-ink cursor-pointer transition-colors"
@@ -291,7 +294,7 @@ export default function CustomSqlStudio({
                 <div key={m.id} className="bg-card-bg border border-card-border rounded-lg p-2 space-y-1">
                   <button
                     type="button"
-                    onClick={() => setSql(prev => `${prev}${prev.endsWith(' ') || !prev ? '' : ' '}\`${m.name}\``)}
+                    onClick={() => editSql(`${sql}${sql.endsWith(' ') || !sql ? '' : ' '}\`${m.name}\``)}
                     className="font-mono text-[11px] font-bold text-accent-ink hover:underline cursor-pointer text-left block truncate w-full"
                     title={`Insert table ${m.name}`}
                   >
@@ -302,7 +305,7 @@ export default function CustomSqlStudio({
                       <button
                         key={f.id}
                         type="button"
-                        onClick={() => setSql(prev => `${prev}${prev.endsWith(' ') || !prev ? '' : ' '}\`${f.name}\``)}
+                        onClick={() => editSql(`${sql}${sql.endsWith(' ') || !sql ? '' : ' '}\`${f.name}\``)}
                         className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-hover hover:bg-accent-soft text-text-main cursor-pointer"
                       >
                         {f.name}
@@ -316,8 +319,11 @@ export default function CustomSqlStudio({
         )}
 
         <textarea
+          id={editorId}
+          aria-label="SQL statement"
+          aria-describedby={`${editorId}-status`}
           value={sql}
-          onChange={(e) => setSql(e.target.value)}
+          onChange={(e) => editSql(e.target.value)}
           rows={5}
           spellCheck={false}
           placeholder="SELECT COUNT(*) AS total_orders FROM orders WHERE status = 'DELIVERED'"
@@ -326,19 +332,22 @@ export default function CustomSqlStudio({
       </div>
 
       {/* Inline error */}
-      {errorMsg && (
-        <div className="p-3.5 rounded-xl bg-danger-soft border border-danger-line text-xs text-danger-ink flex items-start gap-2">
+      {(errorMsg || previewError) && (
+        <div role="alert" className="p-3.5 rounded-xl bg-danger-soft border border-danger-line text-xs text-danger-ink flex items-start gap-2">
           <AlertCircle className="h-4 w-4 text-danger shrink-0 mt-0.5" />
-          <span className="font-medium">{errorMsg}</span>
+          <span className="font-medium">{errorMsg || previewError}</span>
         </div>
       )}
+      <p id={`${editorId}-status`} role="status" className="text-xs text-text-muted">
+        {previewResult ? 'Query ran for this draft.' : 'Run a preview to check the current query and its output columns.'}
+      </p>
 
       {/* Action Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         <button
           type="button"
           disabled={runPreviewMutation.isPending || !sql.trim()}
-          onClick={() => runPreviewMutation.mutate()}
+          onClick={() => { setErrorMsg(''); runPreviewMutation.mutate(sql); }}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-inverse hover:bg-inverse-hover text-on-inverse text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
         >
           {runPreviewMutation.isPending ? (
@@ -365,7 +374,7 @@ export default function CustomSqlStudio({
 
           <button
             type="button"
-            disabled={saveReportMutation.isPending || !name.trim() || !sql.trim()}
+            disabled={saveReportMutation.isPending || runPreviewMutation.isPending || !name.trim() || !sql.trim()}
             onClick={() => saveReportMutation.mutate()}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-card-bg hover:bg-accent-soft border border-accent-line text-accent-ink text-xs font-bold cursor-pointer disabled:opacity-50"
           >

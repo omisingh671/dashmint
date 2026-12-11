@@ -10,7 +10,7 @@ const router = Router();
 router.use(authenticateToken);
 
 // Query records for a specific model table
-router.get('/:dashboardId/:tableName', requireDashboardAccess('read'), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+router.get('/:dashboardId/:tableName', requireDashboardAccess('detail'), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { dashboardId, tableName } = req.params;
   const { page, limit, search, sortBy, sortOrder } = req.query;
 
@@ -31,7 +31,7 @@ router.get('/:dashboardId/:tableName', requireDashboardAccess('read'), async (re
 });
 
 // Export records to CSV
-router.get('/:dashboardId/:tableName/export', requireDashboardAccess('export'), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+router.get('/:dashboardId/:tableName/export', requireDashboardAccess('export', 'detail'), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { dashboardId, tableName } = req.params;
   const { search, sortBy, sortOrder } = req.query;
 

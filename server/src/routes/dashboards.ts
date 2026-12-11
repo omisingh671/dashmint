@@ -179,6 +179,25 @@ router.get('/:dashboardId', requireDashboardAccess('read'), async (req: Authenti
       return res.status(404).json({ error: 'Dashboard not found' });
     }
 
+    const isSuper = req.user!.globalRole === GlobalRole.SUPER_ADMIN;
+    if (!isSuper) {
+      const source = dashboard.dataSource;
+      const assignment = dashboard.assignments[0];
+      const permissions = assignment && readDashboardPermissions(assignment.permissionsJson);
+      if (!permissions?.read) return res.status(403).json({ error: 'Forbidden: You do not have access to this dashboard' });
+      const models = permissions.detail ? (source?.models ?? []).filter(model => model.isVisible).map(model => ({
+        ...model, fields: model.fields.filter(field => field.isVisible)
+      })) : [];
+      return res.json({
+        ...dashboard,
+        dataSource: source ? { id: source.id, name: source.name, database: source.database, currencySymbol: source.currencySymbol, models, relations: [] } : null,
+        canManageDashboard: false,
+        canReadDetail: permissions.detail,
+        connection: null,
+        models
+      });
+    }
+
     // Provide backward-compatible connection & models properties alongside dataSource
     return res.json({
       ...dashboard,
@@ -557,13 +576,15 @@ router.put('/:id/schema-config', requireGlobalRole([GlobalRole.SUPER_ADMIN]), as
 // POST /api/dashboards/:id/auto-generate - Auto-generate multi-page Power BI dashboard (SUPER_ADMIN only)
 router.post('/:id/auto-generate', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
-  const { replaceExisting } = req.body || {};
+  const { replaceExisting, previewOnly, proposalId } = req.body || {};
 
   try {
     const result = await generateAutoDashboard(id, req.user!.id, {
-      replaceExisting: !!replaceExisting
+      replaceExisting: !!replaceExisting,
+      previewOnly: previewOnly === true,
+      proposalId: typeof proposalId === 'string' ? proposalId : undefined
     });
-    return res.status(201).json(result);
+    return res.status(previewOnly === true ? 200 : 201).json(result);
   } catch (error: any) {
     console.error('Auto-generate dashboard error:', error);
     return res.status(400).json({ error: error.message || 'Failed to auto-generate dashboard' });

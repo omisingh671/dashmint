@@ -2,8 +2,11 @@ import { once } from 'node:events';
 import type { Response } from 'express';
 import type { PoolConnection } from 'mysql2';
 import { dbPoolManager } from './query.js';
+import { EXPORT_TIMEOUT_MS, READ_TIMEOUT_MS } from '../lib/customerMysql.js';
 
 export interface CsvQuery {
+  prepared?: boolean;
+  snapshot?: { asOfDate: string; policy: string };
   dataSourceId: string;
   acquireConnection?: () => Promise<PoolConnection>;
   sql: string;
@@ -18,8 +21,13 @@ export interface CsvRows {
   rows: ReadonlyArray<Record<string, unknown>>;
 }
 
-function csvCell(value: unknown) {
-  const text = value instanceof Date ? value.toISOString() : String(value ?? '');
+function csvCell(value: unknown, spreadsheet: boolean) {
+  let text = value instanceof Date ? value.toISOString() : String(value ?? '');
+  if (spreadsheet) {
+    if (value === null || value === undefined) text = '\\N';
+    else if (text.startsWith('\\')) text = `\\${text}`;
+    else if (/^[\s\p{Cf}]*[=+\-@＝＋－＠]|^[\t\r\n]/u.test(text) && !/^-?\d+(?:\.\d+)?$/.test(text)) text = `'${text}`;
+  }
   return `"${text.replace(/"/g, '""')}"`;
 }
 
@@ -29,8 +37,9 @@ export async function sendCsv(
   filename: string,
   onComplete: (rowCount: number) => Promise<void>
 ) {
-  const header = query.columns.map(column => csvCell(column.displayName)).join(',');
-  const formatRow = (row: Record<string, unknown>) => query.columns.map(column => csvCell(row[column.name])).join(',');
+  const spreadsheet = res.req.query.csvFormat === 'spreadsheet';
+  const header = query.columns.map(column => csvCell(column.displayName, spreadsheet)).join(',');
+  const formatRow = (row: Record<string, unknown>) => query.columns.map(column => csvCell(row[column.name], spreadsheet)).join(',');
   if ('rows' in query) {
     if (res.destroyed) return;
     await onComplete(query.rows.length);
@@ -49,8 +58,20 @@ export async function sendCsv(
     return;
   }
 
+  const timeout = query.timeout ?? EXPORT_TIMEOUT_MS;
+  try {
+    await connection.promise().query('SET SESSION max_execution_time = ?', [timeout]);
+  } catch (error) {
+    connection.destroy();
+    throw error;
+  }
+  if (res.destroyed) {
+    connection.destroy();
+    return;
+  }
   const controller = new AbortController();
-  const rows = connection.query({ sql: query.sql, values: query.values, timeout: query.timeout }).stream();
+  const command = { sql: query.sql, values: query.values, timeout };
+  const rows = (query.prepared ? connection.execute(command) : connection.query(command)).stream();
   const onClose = () => {
     controller.abort();
     rows.destroy();
@@ -59,6 +80,7 @@ export async function sendCsv(
 
   const writeHeader = () => {
     res.attachment(filename).type('text/csv');
+    if (query.snapshot) res.set('X-DashMint-As-Of', query.snapshot.asOfDate).set('X-DashMint-Snapshot-Policy', query.snapshot.policy);
     return res.write(header);
   };
 
@@ -90,7 +112,12 @@ export async function sendCsv(
   } finally {
     res.off('close', onClose);
     if (queryFinished) {
-      connection.release();
+      try {
+        await connection.promise().query('SET SESSION max_execution_time = ?', [READ_TIMEOUT_MS]);
+        connection.release();
+      } catch {
+        connection.destroy();
+      }
     } else {
       // An interrupted MySQL query must not return its connection to the pool.
       connection.destroy();

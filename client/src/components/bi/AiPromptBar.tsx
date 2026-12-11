@@ -349,6 +349,7 @@ export default function AiPromptBar({
                 />
               ) : preview.proposal.type === 'table' ? (
                 <TableWidget
+                  key={syntheticWidget.queryConfigJson}
                   dashboardId={dashboardId}
                   widget={syntheticWidget}
                   result={preview.result}

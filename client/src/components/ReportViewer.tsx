@@ -95,6 +95,7 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
     
     // Construct download url with current search and sorting configurations
     const url = new URL(`${API_BASE_URL}/reports/${reportId}/export`);
+    url.searchParams.set('csvFormat', 'spreadsheet');
     if (debouncedSearch) url.searchParams.append('search', debouncedSearch);
     if (sortBy) {
       url.searchParams.append('sortBy', sortBy);

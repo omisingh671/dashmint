@@ -89,7 +89,7 @@ interface DashboardRevisionSummary {
 }
 
 type ViewerFilters = Pick<ReturnType<typeof useBiFilterStore.getState>,
-  'dateRange' | 'dropdownSelections' | 'crossFilter' | 'timeGrainOverrides'>;
+  'dateRange' | 'roleDateRanges' | 'dropdownSelections' | 'crossFilter' | 'timeGrainOverrides'>;
 
 export default function PowerBiCanvas({
   dashboardId,
@@ -156,6 +156,7 @@ export default function PowerBiCanvas({
   const activeDashboardId = useBiFilterStore((s) => s.activeDashboardId);
   const hydrateForDashboard = useBiFilterStore((s) => s.hydrateForDashboard);
   const dateRange = useBiFilterStore((s) => s.dateRange);
+  const roleDateRanges = useBiFilterStore((s) => s.roleDateRanges);
   const dropdownSelections = useBiFilterStore((s) => s.dropdownSelections);
   const crossFilter = useBiFilterStore((s) => s.crossFilter);
   const timeGrainOverrides = useBiFilterStore((s) => s.timeGrainOverrides);
@@ -186,7 +187,8 @@ export default function PowerBiCanvas({
 
   const pushViewerEntry = useCallback((page: DashboardPageModel, filters: ViewerFilters) => {
     if (!viewerScope) return;
-    const hasPrivateFilters = filters.crossFilter || Object.values(filters.dropdownSelections).some(values => values.length > 0);
+    const hasRoleDates = Object.values(filters.roleDateRanges).some(range => range.from || range.to);
+    const hasPrivateFilters = filters.crossFilter || hasRoleDates || Object.values(filters.dropdownSelections).some(values => values.length > 0);
     const key = hasPrivateFilters
       ? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
       : undefined;
@@ -200,7 +202,8 @@ export default function PowerBiCanvas({
       timeGrainOverrides: filters.timeGrainOverrides
     });
     const state = key ? buildDashboardHistoryState(viewerScope, key, {
-      dropdownSelections: filters.dropdownSelections, crossFilter: filters.crossFilter
+      dropdownSelections: filters.dropdownSelections, crossFilter: filters.crossFilter,
+      ...(hasRoleDates && { roleDateRanges: filters.roleDateRanges })
     }) : null;
     const href = nextQuery ? `${pathname}?${nextQuery}` : pathname;
     if (href !== `${window.location.pathname}${window.location.search}`) {
@@ -238,7 +241,7 @@ export default function PowerBiCanvas({
     return useBiFilterStore.subscribe((state, previous) => {
       if (window.location.pathname !== pathname || state.activeDashboardId !== viewerScope ||
           previous.activeDashboardId !== viewerScope) return;
-      if (state.dateRange === previous.dateRange && state.dropdownSelections === previous.dropdownSelections &&
+      if (state.dateRange === previous.dateRange && state.roleDateRanges === previous.roleDateRanges && state.dropdownSelections === previous.dropdownSelections &&
           state.crossFilter === previous.crossFilter && state.timeGrainOverrides === previous.timeGrainOverrides) return;
       const currentPageId = new URLSearchParams(window.location.search).get('page');
       const currentPage = pages.find(page => page.id === currentPageId) ?? pages[0];
@@ -248,14 +251,15 @@ export default function PowerBiCanvas({
 
   const runtimeSlicers = useMemo<WidgetFilter[]>(() => {
     const list: WidgetFilter[] = [];
-    const dateSlicer = slicers.find(s => s.type === 'dateRange');
-    if (dateSlicer && (dateRange.from || dateRange.to)) {
+    for (const [index, dateSlicer] of slicers.filter(s => s.type === 'dateRange').entries()) {
+      const range = index === 0 ? dateRange : roleDateRanges[dateSlicer.id];
+      if (!range || (!range.from && !range.to)) continue;
       list.push({
         table: dateSlicer.table,
         field: dateSlicer.field,
         operator: 'between',
-        value: dateRange.from || undefined,
-        valueTo: dateRange.to || undefined
+        value: range.from || undefined,
+        valueTo: range.to || undefined
       });
     }
 
@@ -273,7 +277,7 @@ export default function PowerBiCanvas({
     }
 
     return list;
-  }, [slicers, dateRange, dropdownSelections]);
+  }, [slicers, dateRange, roleDateRanges, dropdownSelections]);
 
   const runtimeCrossFilters = useMemo<WidgetFilter[]>(() => {
     if (!crossFilter) return [];
@@ -346,6 +350,7 @@ export default function PowerBiCanvas({
   const invalidateCanvas = () => {
     queryClient.invalidateQueries({ queryKey: ['dashboard-pages', dashboardId] });
     queryClient.invalidateQueries({ queryKey: ['page-widgets-batch', dashboardId] });
+    queryClient.invalidateQueries({ queryKey: ['widget-table-sort', dashboardId] });
     queryClient.invalidateQueries({ queryKey: ['dashboard-revisions', dashboardId] });
   };
 
@@ -390,7 +395,7 @@ export default function PowerBiCanvas({
   });
 
   const regenerateMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (proposalId: string) =>
       api.post<{
         pagesCreated: number;
         widgetsCreated: number;
@@ -398,7 +403,7 @@ export default function PowerBiCanvas({
         revisionId?: string | null;
       }>(
         `/dashboards/${dashboardId}/auto-generate`,
-        { replaceExisting: true }
+        { replaceExisting: true, proposalId }
       ),
     onSuccess: (res) => {
       setGenerationError('');
@@ -420,6 +425,22 @@ export default function PowerBiCanvas({
         getApiErrorMessage(err, 'Failed to regenerate dashboard. Your existing pages were preserved.')
       );
     }
+  });
+
+  const generationPreview = useMutation({
+    mutationFn: () => api.post<{ proposalId: string; pages: Array<{ name: string; candidates: Array<{ title: string; table: string }> }> }>(
+      `/dashboards/${dashboardId}/auto-generate`, { previewOnly: true }
+    ).then(response => response.data),
+    onSuccess: proposal => {
+      setGenerationError('');
+      setConfirmState({ isOpen: true, title: 'Review generated pages',
+        message: `${proposal.pages.map(page => `${page.name} (${page.candidates.length} widgets from ${page.candidates[0]?.table ?? 'the catalog'})`).join('. ')}. Review generated metric definitions before wider sharing. Publishing replaces the canvas and saves a recovery revision.`,
+        variant: 'danger', confirmLabel: 'Publish pages', onConfirm: () => {
+          setConfirmState(previous => ({ ...previous, isOpen: false }));
+          regenerateMutation.mutate(proposal.proposalId);
+        } });
+    },
+    onError: error => setGenerationError(getApiErrorMessage(error, 'Could not prepare a dashboard proposal.'))
   });
 
   const restoreRevisionMutation = useMutation({
@@ -475,7 +496,7 @@ export default function PowerBiCanvas({
 
   const resultsMap = batchRes?.results || {};
   const privateFilterNotice = urlState.privateFilterKey && activeDashboardId === viewerScope &&
-    !crossFilter && !Object.values(dropdownSelections).some(values => values.length)
+    !crossFilter && !Object.values(dropdownSelections).some(values => values.length) && !Object.values(roleDateRanges).some(range => range.from || range.to)
     ? 'The private filters for this link are unavailable in this tab.'
     : null;
   const missingPageNotice = urlState.pageId && activePage?.id !== urlState.pageId
@@ -566,7 +587,7 @@ export default function PowerBiCanvas({
         )}
 
         <div role="status">
-          {result?.unappliedFilters?.length ? (
+          {w.type !== 'table' && result?.unappliedFilters?.length ? (
             <p className="mb-1.5 rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning-ink">
               Filters not applied to {w.title}: {result.unappliedFilters.join(', ')}
             </p>
@@ -576,6 +597,7 @@ export default function PowerBiCanvas({
           <KpiCardWidget widget={w} result={result} isLoading={widgetLoading} currencySymbol={currencySymbol} />
         ) : w.type === 'table' ? (
           <TableWidget
+            key={JSON.stringify([viewerScope, w.queryConfigJson])}
             dashboardId={dashboardId}
             widget={w}
             result={result}
@@ -584,6 +606,7 @@ export default function PowerBiCanvas({
             currencySymbol={currencySymbol}
             runtimeSlicers={runtimeSlicers}
             runtimeCrossFilters={runtimeCrossFilters}
+            viewerScope={viewerScope}
           />
         ) : (
           <ChartWidget widget={w} result={result} isLoading={widgetLoading} height={chartHeight} currencySymbol={currencySymbol} />
@@ -625,7 +648,10 @@ export default function PowerBiCanvas({
           {headerActions}
           <button
             type="button"
-            onClick={() => refetch()}
+            onClick={() => {
+              void refetch();
+              void queryClient.invalidateQueries({ queryKey: ['widget-table-sort', dashboardId] });
+            }}
             title="Refresh dashboard data"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-card-bg hover:bg-surface-subtle border border-card-border text-xs font-bold text-text-main shadow-xs cursor-pointer"
           >
@@ -728,24 +754,12 @@ export default function PowerBiCanvas({
             </button>
             <button
               type="button"
-              disabled={regenerateMutation.isPending}
-              onClick={() =>
-                setConfirmState({
-                  isOpen: true,
-                  title: 'Re-Auto-Generate Dashboard',
-                  message: 'Replace current pages and widgets with freshly auto-generated Power BI visuals from your database schema? A backup snapshot will be saved.',
-                  variant: 'danger',
-                  confirmLabel: 'Confirm',
-                  onConfirm: () => {
-                    regenerateMutation.mutate();
-                    setConfirmState(prev => ({ ...prev, isOpen: false }));
-                  }
-                })
-              }
+              disabled={regenerateMutation.isPending || generationPreview.isPending}
+              onClick={() => generationPreview.mutate()}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-card-bg hover:bg-success-soft border border-success-line text-success-ink text-xs font-bold cursor-pointer disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              {regenerateMutation.isPending ? 'Generating...' : 'Re-Generate'}
+              {regenerateMutation.isPending ? 'Publishing…' : generationPreview.isPending ? 'Preparing…' : 'Review generation'}
             </button>
             {revisions && revisions.length > 0 && (
               <button
@@ -816,8 +830,8 @@ export default function PowerBiCanvas({
                 {isSuperAdmin && (
                   <button
                     type="button"
-                    disabled={regenerateMutation.isPending}
-                    onClick={() => regenerateMutation.mutate()}
+                    disabled={regenerateMutation.isPending || generationPreview.isPending}
+                    onClick={() => generationPreview.mutate()}
                     className="px-3 py-1 rounded-lg bg-card-bg border border-danger-line font-bold text-danger-ink hover:bg-danger-subtle cursor-pointer disabled:opacity-50"
                   >
                     Retry

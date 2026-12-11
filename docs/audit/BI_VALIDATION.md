@@ -109,6 +109,66 @@ The disposable MySQL test compared every fixture definition with the approved vi
 
 The live preflight matched the four audited definitions and stopped before source queries because the configured IFACET source had no approved SQL profile. The live comparison and cutover are pending. [Read-only preflight and rollout](BI05_SQL_ROLLOUT.md)
 
+## Phase 1 ambiguous filter path impact
+
+A read-only inventory inspected **2 dashboards, 4 pages, 34 widgets and 2 standalone SQL reports**. It traced saved dropdowns, date filters and eligible chart selections through visible relationship keys, each widget's declared joins and same-line bindings, and tables brought in by earlier runtime filters. Before BI-06, the planner took the first shortest outgoing path, up to three hops, or the first compatible reverse relationship when no outgoing path existed. The grain check can reject multiplying joins. The relationship binding establishes which business role to use. [Runtime resolver](../../server/src/services/filterPaths.ts#L29) · [Grain check](../../server/src/services/reportGrain.ts#L31)
+
+| Dashboard and page | Pre-change impact |
+| --- | --- |
+| **IFACET Production (Read Replica) Dashboard → Learning & Enrollment Overview** | Selecting a category on **Top Orders by Total Gst Amount** sends `orders.billing_name`. Six EMI-based widgets can receive it via `emi_payments.order_id → orders.id` or `emi_payments.payment_id → payments.id`, then `payments.order_id → orders.id`. Before BI-06, the shorter, direct path won. The six widgets are **Active Orders**, **Avg Total Gst Amount**, **Total Emi Payments**, **Total Gst Amount**, **Total Gst Amount by Current Status**, and **Total Gst Amount Over Time**. |
+| **IFACET Production (Read Replica) Dashboard → Payments and Product Payment Pricing** | No ambiguous path candidates under the saved controls. |
+| **PeopleOps HR & Payroll → Leave Requests** | No ambiguous path candidates under the saved controls. |
+
+The IFACET replica comparison used verified TLS and a read-only, aggregate-only query capped at 10,001 rows. The cap was not reached. All **2,174** EMI payment rows produced the same joined order and billing label through both paths, including the same missing-order status. Both target IDs are physical primary keys. The replica exposes the `payments.order_id` foreign key and no foreign-key constraints on the two EMI links. The equality is a data observation at this snapshot, so an explicit choice still matters if the paths diverge. The two SQL charts and two standalone SQL reports use separate paths.
+
+### Implemented behavior and MySQL regression
+
+The six IFACET widgets were updated in one local platform metadata transaction. A separate read-only check found all six bound to `emi_payments.order_id → orders.id` for `orders.billing_name`. The update touched only their widget query definitions and timestamps. The BI-05 cutover remains deferred.
+
+Use the editor's **Query definition** to save `filterPathBindings`. A binding identifies the filtered `table` and `field`, the `direction` (`forward` or `reverse`), and the ordered `relations` with their source and target columns. Forward paths can contain up to three relationships. Reverse paths use one correlated relationship and preserve the target widget's measure grain. Direct and explicitly joined fields and BI-01 same-line groups retain their existing behavior. A stale binding or unresolved active ambiguity produces a widget error and prevents a CSV attachment. Partial physical composite foreign keys are rejected.
+
+| Disposable MySQL case | Independent expected result |
+| --- | --- |
+| Direct order versus linked payment's order | Three synthetic EMI amounts of `100.00`, `40.00` and `25.00` point directly to orders `101`, `202`, `101` and indirectly to `202`, `101`, `101`. Selecting order `101` returns `125.00` directly or `65.00` via the payment. Unbound ambiguity is rejected. Preview, saved query, dashboard batch and CSV agree with each explicit binding. |
+| Two outgoing roles of equal length and filter order | Ship-to and bill-to select different order IDs. Reversing relation insertion order or applying another dropdown first leaves an explicit binding's IDs and totals consistent. |
+| Two reverse edges and several matching children | Two children from parent `101` to parents `102` and `103` select parent `101` once through the source role, or parents `102` and `103` through the destination role. Assert `EXISTS` preserves parent grain and BI-01's two matching modes retain their results. |
+| Compatibility and failure | Compare unambiguous, base-table and explicitly joined controls against their existing results. Check inactive filters, stale bindings, and a composite key with repeated IDs across tenants. Require all key parts if supported, or an explicit unsupported status. Unresolved widgets emit no CSV attachment. Dashboard read and export permissions still apply. |
+
+The disposable MySQL run passed **19 server checks, 41 quantitative probes, and 14 lifecycle probes**. It also tested both orders of activating a filter that introduces a second relationship. Client TypeScript, targeted ESLint, Tailwind and all 10 client tests passed. [BI-06 regression](../../server/test/report-workflows.test.mjs#L996)
+
+## Phase 1 exact decimal KPI comparisons
+
+The read-only inventory found **16 KPIs across 4 pages and 2 dashboards**. Six IFACET amount KPIs on **Learning & Enrollment Overview**, **Payments**, and **Product Payment Pricing**, and **Avg Days Count** on **PeopleOps HR & Payroll → Leave Requests** exercise exact-value aggregates. All four saved pages default to **All Time**. A bounded sample of two adjacent weekly windows per page found no precision-string failures. The sampled Product Payment Pricing window had a missing prior amount.
+
+BI-07 calculates the percentage from the original MySQL scalars at a common integer scale and rounds once to one decimal place, with ties away from zero. Absolute prior value remains the denominator. The comparison response preserves exact decimal strings when conversion would lose digits, including rounded percentages outside the safe numeric range. A missing amount or a zero denominator yields a NULL delta. A small valid change that rounds to zero yields `0`. The preceding calendar window still contains the same number of days as the selected window. CSV exports the current aggregate with the same precision as the KPI. [Decimal calculation](../../server/src/services/decimalComparison.ts#L16)
+
+The MySQL regression reconciles the prior and current amounts and the percentage in preview, saved widget queries and dashboard batches. It validates CSV against the same current amount. Cases cover a large exact increase of **25%**, a one-cent change beyond the safe integer range, positive and negative **0.05%** ties, a value just below the rounding tie, NULL and zero inputs, a negative baseline, and an exact large percentage. The fixture checks a leap-day close and applies the same currency, state and channel selection to both periods. [Workflow regression](../../server/test/report-workflows.test.mjs#L1131)
+
+All **20 server checks, 41 quantitative probes, 14 lifecycle probes, and 11 client tests** passed. In a browser connected to disposable MySQL with the selected March 1–2 date range, the saved cards displayed **+25%**, **+0.1%**, and **+9999999999999999900%**. The missing-baseline card displayed without a comparison badge.
+
+## Phase 1 table sort and CSV order
+
+The read-only pre-change inventory found four table widgets among 34 saved widgets on two dashboards. Each widget had a saved descending date order and a 20-row limit. The table below records the default unfiltered source comparisons.
+
+| Dashboard and table | Pre-change result |
+| --- | --- |
+| IFACET · Recent Emi Payments | All 20 highest Total Payable rows were outside the displayed rows. Text comparison misordered each of the four displayed decimal fields. |
+| IFACET · Recent Payments | The highest-sorting Status was outside the displayed rows. |
+| IFACET · Recent Product Payment Pricing | 19 of the highest 20 Amount rows were outside the displayed rows, including the maximum. Text comparison also misordered the displayed amounts. |
+| PeopleOps HR & Payroll · Recent Leave Requests | All five rows fit. The Days Count header changed the displayed order while CSV retained Request Date order. |
+
+BI-08 sends the selected output and direction through the widget query and CSV routes. MySQL orders the filtered set using the native type before applying the display limit. An interactive sort puts NULLs last in both directions. Structured tables use visible primary keys or group expressions to break ties, with projected values as a fallback for sources without a usable key. Authored SQL tables order the returned aliases and keep any inner `LIMIT`. The CSV button indicates that the export includes all matching rows within the query's scope. Sort selections are temporary and can be reset to the saved default. [Table widget](../../client/src/components/bi/TableWidget.tsx#L46) · [Structured planning](../../server/src/services/biQuery.ts#L822) · [SQL result order](../../server/src/services/customSql.ts#L135)
+
+The disposable MySQL workflow compares author preview, preview batch, saved widget query, saved dashboard batch and both CSV endpoints against independent SQL and explicit expected row IDs. It covers a default date tie, both decimal directions, a one-cent difference beyond JavaScript's safe integer range, negative and zero values, NULLs, ties across a page boundary, numeric-looking text, dates, grouped totals, an authored SQL limit, invalid sort fields and read versus export permissions. [BI-08 workflow regression](../../server/test/report-workflows.test.mjs#L1235)
+
+The report workflow passed all **16 checks** on disposable MySQL 8.4.7. The **41 quantitative probes**, **14 lifecycle probes**, and **11 client tests** also passed. In the saved dashboard browser fixture, the filtered default showed IDs `8, 9, 7`. Enter on the Amount header returned `5, 4, 1` descending and `6, 9, 3` ascending. Focus stayed on the header. Changing the filter immediately after sorting returned only the new filter's rows. The browser CSV button completed an export of all nine filtered records, as recorded in the disposable audit log. Reset sort restored the saved date order.
+
+## Reviewed measures and query controls
+
+The disposable MySQL report workflow passed **18 checks**. It compared a versioned distinct count, a ratio of sums, and a fixed-day amount to independent queries. The linked report and widget resolved the same reviewed distinct-count revision and produced identical CSV. The workflow also covered incompatible filters, declared SQL output filters, detail permissions, and full CSV delivery. [MySQL workflow](../../server/test/report-workflows.test.mjs#L490)
+
+A focused browser check on the disposable API and database opened two published measure versions, returned a profile of all 18 fixture orders within the sample budget, and created a report linked to the selected revision. The server build, client TypeScript, Tailwind conventions, and focused lint checks passed. The repository has a CI workflow definition. Hosted CI and production load, restore, and supported spreadsheet checks remain release evidence.
+
 ## Historical browser and performance evidence
 
 The prior audit on 8–9 December 2026 exercised saved canvas filters, report-only sharing, connection correction/reuse and raw-table keyboard sorting in Chrome. It reconciled the PAID KPI to `250.04`, distinguished a real zero from an unavailable NULL group after the fix and verified Back/Forward/reload of filtered pages. It also checked dashboard/raw-table layouts at 390, 720 and 1440 px. These targeted checks leave formal accessibility, spreadsheet and current browser certification open. [Historical handoff and closeout](TRACKER.md#session-handoff)

@@ -48,12 +48,28 @@ export interface WidgetFilter {
   sourceWidgetId?: string;
 }
 
+interface WidgetRelation {
+  fromTable: string;
+  fromColumn: string;
+  toTable: string;
+  toColumn: string;
+}
+
 export interface SameLineFilterGroup {
-  relation: { fromTable: string; fromColumn: string; toTable: string; toColumn: string };
+  relation: WidgetRelation;
   fields: string[];
 }
 
+interface FilterPathBinding {
+  table: string;
+  field: string;
+  direction: 'forward' | 'reverse';
+  relations: WidgetRelation[];
+}
+
 export interface WidgetQueryConfig {
+  measureRevisionId?: string;
+  sqlFilterBindings?: Array<{ table: string; field: string; output: string; kind: 'text' | 'date' }>;
   baseTable: string;
   currencyCode?: string;
   customSql?: string;
@@ -64,6 +80,7 @@ export interface WidgetQueryConfig {
   metrics?: WidgetMetric[];
   filters?: WidgetFilter[];
   sameLineFilterGroups?: SameLineFilterGroup[];
+  filterPathBindings?: FilterPathBinding[];
   sortBy?: string;
   sortOrder?: 'ASC' | 'DESC';
   limit?: number;
@@ -133,9 +150,9 @@ export interface WidgetQueryResult {
   error?: string;
   unappliedFilters?: string[];
   comparison?: {
-    previousValue: number | null;
-    currentValue: number | null;
-    deltaPercent: number | null;
+    previousValue: number | string | null;
+    currentValue: number | string | null;
+    deltaPercent: number | string | null;
   };
 }
 

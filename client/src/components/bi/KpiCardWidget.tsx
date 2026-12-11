@@ -27,6 +27,7 @@ export default function KpiCardWidget({ widget, result, isLoading, currencySymbo
     : rawValue == null ? 'Unavailable'
     : formatBiValue(rawValue, format, code ? `${code} ` : visual.currencySymbol || currencySymbol);
   const delta = result?.comparison?.deltaPercent ?? null;
+  const deltaText = delta === null ? null : String(delta);
 
   return (
     <div className="bg-card-bg border border-card-border rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow h-full flex flex-col justify-between">
@@ -57,19 +58,19 @@ export default function KpiCardWidget({ widget, result, isLoading, currencySymbo
             {formattedValue}
           </div>
 
-          {delta !== null ? (
+          {deltaText !== null ? (
             <div className="flex items-center gap-1.5 text-xs font-bold">
-              {delta > 0 ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-soft text-success-ink border border-success-line">
-                  <TrendingUp className="h-3 w-3" /> +{delta}%
-                </span>
-              ) : delta < 0 ? (
+              {deltaText.startsWith('-') ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-danger-soft text-danger-ink border border-danger-line">
-                  <TrendingDown className="h-3 w-3" /> {delta}%
+                  <TrendingDown className="h-3 w-3" /> {deltaText}%
                 </span>
-              ) : (
+              ) : deltaText === '0' ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-hover text-text-muted">
                   <Minus className="h-3 w-3" /> 0%
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-soft text-success-ink border border-success-line">
+                  <TrendingUp className="h-3 w-3" /> +{deltaText}%
                 </span>
               )}
               <span className="text-[11px] text-text-muted font-medium">vs prior period</span>

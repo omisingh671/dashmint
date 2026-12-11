@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
-import { widgetQueryConfigSchema, type SameLineFilterGroup } from '../lib/widgetConfig.js';
+import { widgetQueryConfigSchema, type WidgetRelation } from '../lib/widgetConfig.js';
 import { verifyCustomSqlSource } from './customSql.js';
+import { relationKey } from './filterPaths.js';
 
 type FieldRef = { table: string; field?: string };
 type SourceModel = { name: string; isVisible?: boolean; fields: { name: string; type?: string; isVisible?: boolean }[] };
@@ -10,7 +11,7 @@ type Asset = {
   title: string;
   refs: FieldRef[];
   sql?: string;
-  sameLineRelations?: SameLineFilterGroup['relation'][];
+  filterRelations?: WidgetRelation[];
 };
 type Conflict = Pick<Asset, 'kind' | 'id' | 'title'> & { missing?: string[]; reason?: string };
 
@@ -141,22 +142,28 @@ async function savedAssets(tx: Prisma.TransactionClient, where: Prisma.Dashboard
         if (!parsed.success) continue;
         const query = parsed.data;
         const aliases = [...(query.dimensions || []), ...(query.metrics || [])];
+        const pathBindings = query.filterPathBindings ?? [];
+        const filterRelations = [
+          ...(query.sameLineFilterGroups ?? []).map(group => group.relation),
+          ...pathBindings.flatMap(binding => binding.relations)
+        ];
         const refs = query.customSql?.trim() ? [] : [
           { table: query.baseTable },
           ...aliases,
           ...(query.filters || []),
           ...(query.joins || []).flatMap(join => joinRefs(query.baseTable, join)),
-          ...(query.sameLineFilterGroups || []).flatMap(({ relation, fields }) => [
+          ...filterRelations.flatMap(relation => [
             { table: relation.fromTable, field: relation.fromColumn },
-            { table: relation.toTable, field: relation.toColumn },
-            ...fields.map(field => ({ table: relation.fromTable, field }))
+            { table: relation.toTable, field: relation.toColumn }
           ]),
+          ...(query.sameLineFilterGroups ?? []).flatMap(({ relation, fields }) => fields.map(field => ({ table: relation.fromTable, field }))),
+          ...pathBindings.map(({ table, field }) => ({ table, field })),
           ...(query.dateField ? [query.dateField] : []),
           ...(!aliases.some(column => column.key === query.sortBy) ? sortRef(query.sortBy) : [])
         ];
         assets.push({
           kind: 'widget', id: widget.id, title: widget.title, refs, sql: query.customSql?.trim() || undefined,
-          sameLineRelations: query.sameLineFilterGroups?.map(group => group.relation)
+          filterRelations
         });
       }
     }
@@ -321,15 +328,13 @@ export async function checkSourceReplacement(tx: Prisma.TransactionClient, dashb
 
   const checked = new Map<string, boolean>();
   const affected: Conflict[] = [];
-  const sameLineAssets = assets.filter(asset => asset.sameLineRelations?.length);
-  if (sameLineAssets.length) {
-    const relationKey = ({ fromTable, fromColumn, toTable, toColumn }: SameLineFilterGroup['relation']) =>
-      JSON.stringify([fromTable, fromColumn, toTable, toColumn]);
+  const boundAssets = assets.filter(asset => asset.filterRelations?.length);
+  if (boundAssets.length) {
     const relations = await tx.tableRelation.findMany({ where: { dataSourceId } });
     const candidateRelations = new Set(relations.map(relationKey));
-    for (const { id, kind, title, sameLineRelations } of sameLineAssets) {
-      if (sameLineRelations?.some(relation => !candidateRelations.has(relationKey(relation)))) {
-        affected.push({ id, kind, title, reason: 'The selected source is missing a saved same-line filter relationship.' });
+    for (const { id, kind, title, filterRelations } of boundAssets) {
+      if (filterRelations?.some(relation => !candidateRelations.has(relationKey(relation)))) {
+        affected.push({ id, kind, title, reason: 'The selected source is missing a saved filter relationship.' });
       }
     }
   }

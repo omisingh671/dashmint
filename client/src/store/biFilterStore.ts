@@ -18,6 +18,7 @@ export interface DateRangeState {
 interface BiFilterStore {
   activeDashboardId: string | null;
   dateRange: DateRangeState;
+  roleDateRanges: Record<string, Pick<DateRangeState, 'from' | 'to'>>;
   dropdownSelections: Record<string, string[]>;
   crossFilter: CrossFilterState | null;
   timeGrainOverrides: Record<string, TimeGrain>;
@@ -27,6 +28,7 @@ interface BiFilterStore {
     dashboardId: string,
     initial: {
       dateRange?: DateRangeState;
+      roleDateRanges?: Record<string, Pick<DateRangeState, 'from' | 'to'>>;
       dropdownSelections?: Record<string, string[]>;
       crossFilter?: CrossFilterState | null;
       timeGrainOverrides?: Record<string, TimeGrain>;
@@ -35,6 +37,7 @@ interface BiFilterStore {
   ) => void;
   setDatePreset: (preset: DatePreset) => void;
   setCustomDateRange: (from: string, to: string) => void;
+  setRoleDateRange: (slicerId: string, from: string, to: string) => void;
   setDropdownValues: (slicerId: string, values: string[]) => void;
   toggleCrossFilter: (cf: CrossFilterState) => void;
   clearCrossFilter: () => void;
@@ -45,6 +48,7 @@ interface BiFilterStore {
 export const useBiFilterStore = create<BiFilterStore>((set, get) => ({
   activeDashboardId: null,
   dateRange: { preset: 'all', from: '', to: '' },
+  roleDateRanges: {},
   dropdownSelections: {},
   crossFilter: null,
   timeGrainOverrides: {},
@@ -55,6 +59,7 @@ export const useBiFilterStore = create<BiFilterStore>((set, get) => ({
     set({
       activeDashboardId: dashboardId,
       dateRange: { preset: defaultPreset, ...range },
+      roleDateRanges: {},
       dropdownSelections: {},
       crossFilter: null,
       timeGrainOverrides: {}
@@ -66,6 +71,7 @@ export const useBiFilterStore = create<BiFilterStore>((set, get) => ({
     set({
       activeDashboardId: dashboardId,
       dateRange: initial.dateRange ?? { preset: defaultPreset, ...range },
+      roleDateRanges: initial.roleDateRanges ?? {},
       dropdownSelections: initial.dropdownSelections ?? {},
       crossFilter: initial.crossFilter ?? null,
       timeGrainOverrides: initial.timeGrainOverrides ?? {}
@@ -87,6 +93,10 @@ export const useBiFilterStore = create<BiFilterStore>((set, get) => ({
     set({
       dateRange: { preset: 'custom', from, to }
     });
+  },
+
+  setRoleDateRange: (slicerId, from, to) => {
+    set(state => ({ roleDateRanges: { ...state.roleDateRanges, [slicerId]: { from, to } } }));
   },
 
   setDropdownValues: (slicerId, values) => {
@@ -128,6 +138,7 @@ export const useBiFilterStore = create<BiFilterStore>((set, get) => ({
     const range = computeDatePresetRange(defaultPreset);
     set({
       dateRange: { preset: defaultPreset, ...range },
+      roleDateRanges: {},
       dropdownSelections: {},
       crossFilter: null
     });

@@ -60,6 +60,8 @@ function scanSqlTokens(rawSql: string): {
   strippedSql: string;
   keywords: string[];
   hasInternalSemicolon: boolean;
+  namedSlots: Array<{ name: string; start: number; end: number }>;
+  hasPositionalSlot: boolean;
 } {
   let out = '';
   let quote: "'" | '"' | '`' | null = null;
@@ -131,6 +133,8 @@ function scanSqlTokens(rawSql: string): {
 
   // Re-scan trimmed SQL outside quotes to detect semicolons & extract bare keywords
   const keywords: string[] = [];
+  const namedSlots: Array<{ name: string; start: number; end: number }> = [];
+  let hasPositionalSlot = false;
   quote = null;
   let curWord = '';
 
@@ -172,6 +176,15 @@ function scanSqlTokens(rawSql: string): {
       continue;
     }
 
+    if (ch === '?') hasPositionalSlot = true;
+    if (ch === ':' && /[A-Za-z_]/.test(next)) {
+      const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(trimmed.slice(j + 1))![0];
+      flushWord();
+      namedSlots.push({ name, start: j, end: j + name.length + 1 });
+      j += name.length;
+      continue;
+    }
+
     if (/[A-Za-z0-9_$]/.test(ch)) {
       curWord += ch;
     } else {
@@ -180,14 +193,14 @@ function scanSqlTokens(rawSql: string): {
   }
   flushWord();
 
-  return { strippedSql: trimmed, keywords, hasInternalSemicolon };
+  return { strippedSql: trimmed, keywords, hasInternalSemicolon, namedSlots, hasPositionalSlot };
 }
 
 /**
  * Validates that rawSql is a single, read-only SELECT (or CTE WITH ... SELECT) query.
  * Throws a descriptive Error if any unsafe construct is present.
  */
-export function assertSafeReadOnlySelectSql(rawSql: string): string {
+export function analyseReadOnlySql(rawSql: string) {
   if (!rawSql || typeof rawSql !== 'string' || !rawSql.trim()) {
     throw new Error('SQL query cannot be empty.');
   }
@@ -196,7 +209,8 @@ export function assertSafeReadOnlySelectSql(rawSql: string): string {
     throw new Error('SQL query exceeds maximum allowed length (15,000 characters).');
   }
 
-  const { strippedSql, keywords, hasInternalSemicolon } = scanSqlTokens(rawSql);
+  const parsed = scanSqlTokens(rawSql);
+  const { strippedSql, keywords, hasInternalSemicolon } = parsed;
 
   if (!strippedSql || keywords.length === 0) {
     throw new Error('SQL query cannot be empty.');
@@ -229,5 +243,9 @@ export function assertSafeReadOnlySelectSql(rawSql: string): string {
     throw new Error('Row-locking clauses (FOR UPDATE / LOCK IN SHARE MODE) are blocked.');
   }
 
-  return strippedSql;
+  return parsed;
+}
+
+export function assertSafeReadOnlySelectSql(rawSql: string): string {
+  return analyseReadOnlySql(rawSql).strippedSql;
 }

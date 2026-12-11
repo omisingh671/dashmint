@@ -4,12 +4,15 @@ import type { Pool, RowDataPacket } from 'mysql2/promise';
 import { z } from 'zod';
 import prisma from '../lib/prisma.js';
 import { decrypt } from '../lib/crypto.js';
-import { createReadOnlyCustomerPool } from '../lib/customerMysql.js';
+import { createReadOnlyCustomerPool, pagination, readSnapshot } from '../lib/customerMysql.js';
 import { validateReportGrain } from './reportGrain.js';
+import { checkMeasureFields, getMeasureRevision, measureAggregation, measureFilters, ratioExpression, MeasureReviewRequired, type MeasureDefinition } from './semanticMeasures.js';
+import { planRollingSnapshot, snapshotQuantity } from './rollingSnapshot.js';
 import { exactCurrencyCondition, invalidCurrencyCheck, isCurrencyField, requireValidGroupedCurrencies, resolveMoneyScope } from './currencyScope.js';
 
 
 interface QueryParams {
+  asOf?: string;
   page?: number;
   limit?: number;
   search?: string;
@@ -83,6 +86,7 @@ interface RecordColumn {
 }
 
 interface PreparedRecords {
+  snapshot?: { asOfDate: string; policy: 'carryForward' | 'sameDay' };
   dataSourceId: string;
   sql: string;
   countSql?: string;
@@ -94,18 +98,22 @@ interface PreparedRecords {
 async function getPagedRecords(query: PreparedRecords | null, params: QueryParams) {
   if (!query) return { data: [], totalCount: 0, columns: [] };
 
-  const page = Math.max(1, Number(params.page || 1));
-  const limit = Math.max(1, Number(params.limit || 10));
-  const offset = (page - 1) * limit;
+  const { limit, offset } = pagination(params.page, params.limit, 10);
   const pool = await dbPoolManager.getPool(query.dataSourceId);
-
-  let totalCount = 1;
-  if (query.countSql) {
-    const [counts] = await pool.query<Array<RowDataPacket & { total: number }>>(query.countSql, query.values);
-    totalCount = Number(counts[0]?.total ?? 0);
+  const connection = await pool.getConnection();
+  try {
+    return await readSnapshot(connection, async () => {
+      let totalCount = 1;
+      if (query.countSql) {
+        const [counts] = await connection.query<Array<RowDataPacket & { total: number }>>(query.countSql, query.values);
+        totalCount = Number(counts[0]?.total ?? 0);
+      }
+      const [data] = await connection.query<RowDataPacket[]>(`${query.sql} LIMIT ? OFFSET ?`, [...query.values, limit, offset]);
+      return { data, totalCount, columns: query.columns };
+    });
+  } finally {
+    connection.release();
   }
-  const [data] = await pool.query<RowDataPacket[]>(`${query.sql} LIMIT ? OFFSET ?`, [...query.values, limit, offset]);
-  return { data, totalCount, columns: query.columns };
 }
 
 /**
@@ -138,9 +146,7 @@ export async function prepareTableRecords(
       isVisible: true
     },
     include: {
-      fields: {
-        where: { isVisible: true }
-      }
+      fields: true
     }
   });
 
@@ -148,19 +154,25 @@ export async function prepareTableRecords(
     throw new Error(`Table '${tableName}' is not visible or does not exist for this dashboard`);
   }
 
-  const allowedColumns = schemaModel.fields.map(f => f.name);
+  const fields = schemaModel.fields.filter(f => f.isVisible);
+  const allowedColumns = fields.map(f => f.name);
   if (allowedColumns.length === 0) {
     return null;
   }
 
   // 2. Validate sortBy parameter to prevent SQL Injection
-  let orderByClause = '';
+  const order: string[] = [];
   if (sortBy) {
     if (!allowedColumns.includes(sortBy)) {
       throw new Error(`Invalid sort column '${sortBy}'`);
     }
-    orderByClause = `ORDER BY \`${sortBy}\` ${sortOrder}`;
+    order.push(`${escapeId(sortBy, true)} ${sortOrder}`);
   }
+  const primaryKey = schemaModel.fields.filter(field => field.isPrimaryKey);
+  if (primaryKey.every(field => field.isVisible)) {
+    order.push(...primaryKey.map(field => field.name).sort().filter(name => name !== sortBy).map(name => `${escapeId(name, true)} ASC`));
+  }
+  const orderByClause = order.length ? `ORDER BY ${order.join(', ')}` : '';
 
   // 3. Construct search query safely using parameterized criteria
   let whereClause = '';
@@ -169,12 +181,12 @@ export async function prepareTableRecords(
   if (search) {
     // Search across all visible text/string fields in the model
     const searchConditions: string[] = [];
-    const searchableFields = schemaModel.fields.filter(f => 
+    const searchableFields = fields.filter(f =>
       ['varchar', 'text', 'char', 'string'].some(t => f.type.toLowerCase().includes(t))
     );
 
     // If no explicit text fields, search all fields
-    const fieldsToSearch = searchableFields.length > 0 ? searchableFields : schemaModel.fields;
+    const fieldsToSearch = searchableFields.length > 0 ? searchableFields : fields;
 
     for (const field of fieldsToSearch) {
       searchConditions.push(`\`${field.name}\` LIKE ?`);
@@ -203,7 +215,7 @@ export async function prepareTableRecords(
     sql: recordsSql,
     countSql,
     values: queryParams,
-    columns: schemaModel.fields.map(f => ({
+    columns: fields.map(f => ({
       name: f.name,
       displayName: f.displayName,
       type: f.type,
@@ -220,7 +232,8 @@ interface ReportColumn {
   table: string;
   field: string;
   alias: string;
-  function?: 'SUM' | 'COUNT' | 'AVG' | 'MIN' | 'MAX' | 'NONE';
+  function?: 'SUM' | 'COUNT' | 'COUNT_DISTINCT' | 'AVG' | 'MIN' | 'MAX' | 'NONE';
+  measureRevisionId?: string;
 }
 
 const reportJoinsSchema = z.array(z.object({
@@ -345,6 +358,26 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   const selectedColumns: ReportColumn[] = JSON.parse(report.columnsJson || '[]');
   const joins = readReportJoins(report.joinsJson);
   const filters = readReportFilters(report.filtersJson);
+  const linkedColumns = selectedColumns.filter(column => column.measureRevisionId);
+  const linkedColumn = linkedColumns[0];
+  let reviewedDefinition: MeasureDefinition | undefined;
+  if (linkedColumn?.measureRevisionId) {
+    const measure = await getMeasureRevision(dashboard.dataSourceId, linkedColumn.measureRevisionId);
+    const definition = measure.definition;
+    if (linkedColumns.length > 1 || selectedColumns.some(column => column !== linkedColumn && column.function && column.function !== 'NONE') ||
+        report.baseTable !== definition.table || linkedColumn.table !== definition.table || linkedColumn.field !== definition.field ||
+        selectedColumns.some(column => column !== linkedColumn && column.table === linkedColumn.table && column.field === linkedColumn.field)) {
+      throw new MeasureReviewRequired('Use one reviewed measure on its source field with distinct grouping fields.');
+    }
+    checkMeasureFields(definition, visibleFields.filter(field => field.schemaModel.name === definition.table));
+    if (definition.denominator && !definition.currencyCode && knownFields.some(field => field.schemaModel.name === definition.table && isCurrencyField(field.name))) {
+      throw new MeasureReviewRequired('Choose a fixed currency for ratios on a currency-scoped source table.');
+    }
+    linkedColumn.function = measureAggregation(definition);
+    linkedColumn.alias = `${measure.name} · v${measure.revision}`;
+    filters.push(...measureFilters(definition));
+    reviewedDefinition = definition;
+  }
 
   if (selectedColumns.length === 0) {
     return null;
@@ -357,7 +390,12 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   }
   const joinedTables = new Set([baseTable]);
   const joinWarnings: string[] = [];
-  let sqlFrom = `FROM ${escapeId(baseTable, true)}`;
+  if (params.asOf !== undefined && !reviewedDefinition?.rollingSnapshot) throw new MeasureReviewRequired('This report has no rolling inventory measure.');
+  const rolling = reviewedDefinition && planRollingSnapshot(reviewedDefinition, knownFields.filter(field => field.schemaModel.name === baseTable), params.asOf);
+  if (rolling && [...selectedColumns, ...filters].some(field => field.table === baseTable && field.field === reviewedDefinition?.dateField)) {
+    throw new MeasureReviewRequired('Use the report as-of date for a rolling snapshot. Group by inventory dimensions.');
+  }
+  let sqlFrom = rolling?.from ?? `FROM ${escapeId(baseTable, true)}`;
   const resolvedJoins = joins.map((join, index) => {
     const { relatedTable, fromColumn, toColumn } = join;
     const fromTable = join.fromTable ?? baseTable;
@@ -398,10 +436,14 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
 
     if (col.function && col.function !== 'NONE') {
       const func = col.function.toUpperCase();
-      if (!['SUM', 'COUNT', 'AVG', 'MIN', 'MAX'].includes(func)) {
+      if (!['SUM', 'COUNT', 'COUNT_DISTINCT', 'AVG', 'MIN', 'MAX'].includes(func)) {
         throw new Error(`Invalid aggregation function: ${func}`);
       }
-      selectParts.push(`${func}(\`${col.table}\`.\`${col.field}\`) AS \`${col.table}.${col.field}\``);
+      const field = `${escapeId(col.table, true)}.${escapeId(col.field, true)}`;
+      const ratio = col === linkedColumn && reviewedDefinition ? ratioExpression(reviewedDefinition) : undefined;
+      const expression = rolling && col === linkedColumn ? snapshotQuantity(field) :
+        ratio ?? (func === 'COUNT_DISTINCT' ? `COUNT(DISTINCT ${field})` : `${func}(${field})`);
+      selectParts.push(`${expression} AS ${escapeId(key, true)}`);
     } else {
       // Alias to prevent duplicate name clashes: `orders.id`
       selectParts.push(`\`${col.table}\`.\`${col.field}\` AS \`${col.table}.${col.field}\``);
@@ -413,7 +455,12 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
 
   // 4. Build WHERE conditions (Default filters + Search)
   const whereConditions: string[] = [];
-  const queryParams: unknown[] = [];
+  const queryParams: unknown[] = [...(rolling?.values ?? [])];
+  if (reviewedDefinition?.dateField && reviewedDefinition.snapshotDate) {
+    const field = `${escapeId(reviewedDefinition.table, true)}.${escapeId(reviewedDefinition.dateField, true)}`;
+    whereConditions.push(`${field} >= ? AND ${field} < DATE_ADD(?, INTERVAL 1 DAY)`);
+    queryParams.push(reviewedDefinition.snapshotDate, reviewedDefinition.snapshotDate);
+  }
 
   // Add default report filters
   for (const [index, filter] of filters.entries()) {
@@ -463,6 +510,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
       metric: col,
       aggregate: col.function,
       format: meta?.displayFormat,
+      declaredCode: col === linkedColumn ? reviewedDefinition?.currencyCode : undefined,
       rowCurrency: currencyFields.get(col.table),
       sourceCode: dashboard.dataSource?.currencySymbol,
       filters,
@@ -500,7 +548,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   }
 
   // 6. Build ORDER BY sorting safely (with default fallback)
-  let orderByClause = '';
+  const order: string[] = [];
   const activeSortBy = sortBy || report.defaultSortColumn;
   const activeSortOrder = sortBy ? sortOrder : (report.defaultSortOrder === 'DESC' ? 'DESC' : 'ASC');
 
@@ -511,12 +559,19 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     }
     const isProjected = selectedColumns.some(col => `${col.table}.${col.field}` === activeSortBy);
     if (isProjected) {
-      orderByClause = `ORDER BY \`${activeSortBy}\` ${activeSortOrder}`;
+      order.push(`${escapeId(activeSortBy, true)} ${activeSortOrder}`);
     } else {
       const [sTable, sField] = activeSortBy.split('.');
-      orderByClause = `ORDER BY \`${sTable}\`.\`${sField}\` ${activeSortOrder}`;
+      order.push(`${escapeId(sTable, true)}.${escapeId(sField, true)} ${activeSortOrder}`);
     }
   }
+  const tieBreakers = hasAggregation ? nonAggregateColumns.map(col => `${col.table}.${col.field}`) :
+    [...joinedTables].flatMap(table => {
+      const primary = knownFields.filter(field => field.schemaModel.name === table && field.isPrimaryKey);
+      return primary.every(field => field.isVisible) ? primary.map(field => `${table}.${field.name}`).sort() : [];
+    });
+  order.push(...[...new Set(tieBreakers)].filter(key => key !== activeSortBy).map(key => `${escapeId(key)} ASC`));
+  const orderByClause = order.length ? `ORDER BY ${order.join(', ')}` : '';
 
   const countSql = groupByClause
     ? `SELECT COUNT(*) as total FROM (SELECT 1 ${sqlFrom} ${whereClause} ${groupByClause}) AS subquery`
@@ -557,6 +612,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     countSql,
     values: queryParams,
     columns: uiColumns,
+    ...(rolling && { snapshot: rolling.context }),
     ...(joinWarnings.length ? { joinWarnings } : {})
   };
 }
@@ -564,7 +620,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
 export async function getReportRecords(report: StructuredReport, params: QueryParams) {
   const query = await prepareReportRecords(report, params);
   const result = await getPagedRecords(query, params);
-  return { ...result, ...(query?.joinWarnings ? { joinWarnings: query.joinWarnings } : {}) };
+  return { ...result, snapshot: query?.snapshot, ...(query?.joinWarnings ? { joinWarnings: query.joinWarnings } : {}) };
 }
 
 function formatDisplayName(name: string): string {

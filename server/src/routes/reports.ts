@@ -13,6 +13,7 @@ import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
 import { sendCsv } from '../services/csv.js';
 import { ReportGrainError } from '../services/reportGrain.js';
 import { CurrencyScopeError } from '../services/currencyScope.js';
+import { MeasureReviewRequired } from '../services/semanticMeasures.js';
 
 const router = Router();
 const unusableSourceResponse = {
@@ -21,6 +22,10 @@ const unusableSourceResponse = {
 };
 
 function sqlReviewResponse(error: unknown, status: number, isAuthor: boolean, res: Response) {
+  if (error instanceof MeasureReviewRequired) {
+    res.status(status).json({ code: 'MEASURE_REVIEW_REQUIRED', error: isAuthor ? error.message : 'A report measure requires author review.' });
+    return true;
+  }
   const issue = restrictedSqlError(error);
   if (!issue) return false;
   res.status(status).json({ code: issue.code, error: isAuthor ? issue.message : 'This SQL report requires source review by a super admin.' });

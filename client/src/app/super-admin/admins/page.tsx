@@ -19,6 +19,7 @@ export default function AdminsManagement() {
   // Assignment states
   const [dashboardId, setDashboardId] = useState('');
   const [canRead, setCanRead] = useState(true);
+  const [canReadDetail, setCanReadDetail] = useState(false);
   const [canExport, setCanExport] = useState(false);
 
   // Confirmation modal states
@@ -91,6 +92,7 @@ export default function AdminsManagement() {
       queryClient.invalidateQueries({ queryKey: ['admins'] });
       setDashboardId('');
       setCanRead(true);
+      setCanReadDetail(false);
       setCanExport(false);
     },
     onError: (err: any) => {
@@ -126,6 +128,7 @@ export default function AdminsManagement() {
     setSelectedAdmin(admin);
     setDashboardId('');
     setCanRead(true);
+    setCanReadDetail(false);
     setCanExport(false);
     setActiveModal('assign');
   };
@@ -154,7 +157,7 @@ export default function AdminsManagement() {
     assignMutation.mutate({
       userId: selectedAdmin.id,
       dashboardId,
-      permissions: { read: canRead, export: canExport }
+      permissions: { read: canRead, export: canRead && canExport, detail: canRead && canReadDetail }
     });
   };
 
@@ -452,12 +455,19 @@ export default function AdminsManagement() {
                         onChange={(e) => setCanRead(e.target.checked)}
                         className="h-4.5 w-4.5 rounded border-card-border bg-card-bg text-accent focus:ring-focus"
                       />
-                      Can View Table Data (Read)
+                      Can view dashboards
+                    </label>
+                    <label className="inline-flex items-center text-sm font-semibold text-text-muted gap-2.5">
+                      <input type="checkbox" checked={canRead && canReadDetail} disabled={!canRead}
+                        onChange={event => setCanReadDetail(event.target.checked)}
+                        className="h-4.5 w-4.5 rounded border-card-border bg-card-bg text-accent focus:ring-focus" />
+                      Can browse underlying table rows
                     </label>
                     <label className="inline-flex items-center text-sm font-semibold text-text-muted gap-2.5 cursor-pointer select-none">
                       <input
                         type="checkbox"
-                        checked={canExport}
+                        checked={canRead && canExport}
+                        disabled={!canRead}
                         onChange={(e) => setCanExport(e.target.checked)}
                         className="h-4.5 w-4.5 rounded border-card-border bg-card-bg text-accent focus:ring-focus"
                       />

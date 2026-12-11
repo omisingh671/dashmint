@@ -33,3 +33,20 @@ test('a decimal string beyond the safe numeric range is displayed without precis
   assert.equal(formatBiValue('9007199254740992.0300', 'currency'), '$9,007,199,254,740,992.03');
   assert.equal(formatBiValue('9007199254740995', 'number'), '9,007,199,254,740,995');
 });
+
+test('KPI comparison renders the rounded percentage without converting exact strings to numbers', () => {
+  function render(deltaPercent: number | string | null) {
+    const result: WidgetQueryResult = {
+      data: [{ amount: '9007199254740992.0300' }],
+      columns: [{ key: 'amount', name: 'orders.amount', displayName: 'Sales', type: 'decimal', function: 'SUM', role: 'metric' }],
+      totalCount: 1,
+      comparison: { previousValue: '9007199254740992.0100', currentValue: '9007199254740992.0300', deltaPercent }
+    };
+    return renderToStaticMarkup(<KpiCardWidget widget={widget} result={result} isLoading={false} />);
+  }
+  assert.match(render('9999999999999999900'), /\+9999999999999999900%/);
+  assert.match(render('-9999999999999999900'), /-9999999999999999900%/);
+  assert.match(render(0.1), /\+0\.1%/);
+  assert.match(render(0), /0%/);
+  assert.doesNotMatch(render(null), /vs prior period/);
+});

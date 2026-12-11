@@ -28,7 +28,7 @@ async function validateWidgetConfig(dashboardId: string, input: unknown, widgetT
     const { data } = parsed;
     if (data.customSql?.trim()) {
       data.customSql = assertSafeReadOnlySelectSql(data.customSql);
-    } else if (!data.dimensions?.length && !data.metrics?.length) {
+    } else if (!data.dimensions?.length && !data.metrics?.length && !data.measureRevisionId) {
       throw new WidgetConfigurationError('Select at least one field or measure for this widget.');
     }
     const visual: unknown = typeof visualInput === 'string' ? JSON.parse(visualInput) : visualInput;

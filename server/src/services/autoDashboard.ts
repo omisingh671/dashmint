@@ -1,4 +1,5 @@
 import prisma from '../lib/prisma.js';
+import { createHash } from 'node:crypto';
 import { createAuditLog } from './audit.js';
 import { WidgetQueryConfig, WidgetJoin } from './biQuery.js';
 
@@ -774,7 +775,7 @@ async function snapshotDashboardPages(
 export async function generateAutoDashboard(
   dashboardId: string,
   userId: string,
-  options: { replaceExisting?: boolean } = {}
+  options: { replaceExisting?: boolean; previewOnly?: boolean; proposalId?: string } = {}
 ) {
   const dashboard = await prisma.dashboard.findUnique({
     where: { id: dashboardId },
@@ -868,7 +869,18 @@ export async function generateAutoDashboard(
     });
   }
 
+  const proposalId = createHash('sha256').update(JSON.stringify({ dashboardId, source: dashboard.dataSourceId, pages: pageSpecs })).digest('hex');
+  if (options.previewOnly) {
+    return { proposalId, domain, pages: pageSpecs.map(page => ({ name: page.name,
+      candidates: page.widgets.map(widget => ({ title: widget.title, type: widget.type, table: widget.queryConfig.baseTable })) })) };
+  }
+  if (options.proposalId && options.proposalId !== proposalId) {
+    throw new Error('The generated proposal changed with the data model. Review a fresh proposal.');
+  }
+
   const { createdPages, revisionId } = await prisma.$transaction(async (tx) => {
+    const current = await tx.dashboard.findUnique({ where: { id: dashboardId }, select: { dataSourceId: true } });
+    if (current?.dataSourceId !== dashboard.dataSourceId) throw new Error('The dashboard source changed. Review a fresh proposal.');
     let savedRevisionId: string | null = null;
     if (options.replaceExisting) {
       savedRevisionId = await snapshotDashboardPages(tx, dashboardId, userId, 'before-regenerate');

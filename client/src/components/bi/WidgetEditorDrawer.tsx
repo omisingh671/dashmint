@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useId, useMemo, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { loadMeasureRevisions, measureListKey } from '@/lib/semanticMeasures';
 import {
   X,
   BarChart3,
@@ -167,6 +168,7 @@ export default function WidgetEditorDrawer({
   const [title, setTitle] = useState(initial.title);
   const [subtitle, setSubtitle] = useState(initial.subtitle);
   const [customSql, setCustomSql] = useState(initial.customSql);
+  const [sqlBindings, setSqlBindings] = useState(JSON.stringify(initial.rawQueryConfig?.sqlFilterBindings ?? [], null, 2));
   const isCustomSqlWidget = !!initial.customSql;
   const hasQueryPanels = !!editingWidget && !isCustomSqlWidget;
   const [queryPanel, setQueryPanel] = useState<QueryPanel>('visual');
@@ -174,6 +176,11 @@ export default function WidgetEditorDrawer({
   const [valueField, setValueField] = useState(initial.rawQueryConfig?.valueField || '');
   const [labelField, setLabelField] = useState(initial.rawQueryConfig?.labelField || '');
   const [currencyCode, setCurrencyCode] = useState(initial.rawQueryConfig?.currencyCode || '');
+  const [measureRevisionId, setMeasureRevisionId] = useState(initial.rawQueryConfig?.measureRevisionId || '');
+  const { data: measureRevisions } = useQuery({
+    queryKey: measureListKey(dashboardId), queryFn: ({ signal }) => loadMeasureRevisions(dashboardId, signal),
+    enabled: !isCustomSqlWidget, retry: false
+  });
   const [queryText, setQueryText] = useState<string | null>(null);
   const [baseTable, setBaseTable] = useState(initial.baseTable);
   const [metricFn, setMetricFn] = useState<AggFunction>(initial.metricFn);
@@ -293,7 +300,7 @@ export default function WidgetEditorDrawer({
     slicers: filterContext.slicers,
     crossFilters: filterContext.crossFilters.filter(filter => filter.sourceWidgetId !== editingWidget?.id)
   };
-  const previewHasFilters = !isCustomSqlWidget && !!(previewFilters?.slicers.length || previewFilters?.crossFilters.length);
+  const previewHasFilters = !!(previewFilters?.slicers.length || previewFilters?.crossFilters.length);
 
   const selectedDirectField: SchemaFieldMeta | undefined = useMemo(() => {
     if (!dimSpec.startsWith('direct:')) return undefined;
@@ -310,6 +317,7 @@ export default function WidgetEditorDrawer({
 
   const handleTableChange = (nextTable: string) => {
     setBaseTable(nextTable);
+    setMeasureRevisionId('');
     const m = models.find(mod => mod.name === nextTable);
     const mFields = m?.fields.filter(f => f.isVisible) || [];
     const bestMetric = mFields.find(f => f.semanticRole === 'metric') || mFields[0];
@@ -358,6 +366,14 @@ export default function WidgetEditorDrawer({
     const declaredCode = currencyCode.trim() || undefined;
     if (isCustomSqlWidget && saved) {
       if (!customSql.trim()) throw new Error('Enter a read-only SQL query.');
+      let sqlFilterBindings: WidgetQueryConfig['sqlFilterBindings'];
+      try {
+        const bindings: unknown = JSON.parse(sqlBindings);
+        if (!Array.isArray(bindings)) throw new Error();
+        sqlFilterBindings = type === 'kpi' ? undefined : bindings;
+      } catch {
+        throw new Error('Enter SQL filter bindings as a JSON array.');
+      }
       const value = valueField.trim() || undefined;
       if (type === 'kpi' && !value) throw new Error('Enter the SQL result alias for this KPI value.');
       const label = labelField.trim() || undefined;
@@ -368,6 +384,7 @@ export default function WidgetEditorDrawer({
         ...saved,
         currencyCode: declaredCode,
         customSql: customSql.trim(),
+        sqlFilterBindings,
         metrics: type === 'table' ? [] : [{ ...metric, field: value || metric.field }],
         dimensions: chart ? [{ ...dimension, field: label || dimension.field }] : [],
         valueField: type === 'table' ? undefined : value,
@@ -393,7 +410,7 @@ export default function WidgetEditorDrawer({
     if (saved && useSavedQueryShape) {
       return {
         ...saved, currencyCode: declaredCode, limit: limit === initial.limit ? saved.limit : limit,
-        sameLineFilterGroups: filterGroups
+        sameLineFilterGroups: filterGroups, measureRevisionId: measureRevisionId || undefined
       };
     }
 
@@ -478,7 +495,11 @@ export default function WidgetEditorDrawer({
       queryConfig.filters = saved.filters;
       queryConfig.dateField ??= saved.dateField;
     }
-    return { ...queryConfig, currencyCode: declaredCode, sameLineFilterGroups: filterGroups };
+    return {
+      ...queryConfig, currencyCode: declaredCode, sameLineFilterGroups: filterGroups,
+      measureRevisionId: type === 'table' ? undefined : measureRevisionId || undefined,
+      filterPathBindings: saved?.filterPathBindings
+    };
   };
 
   const preview = useMutation({
@@ -750,6 +771,14 @@ export default function WidgetEditorDrawer({
                   )}
                 </div>
               )}
+              {type !== 'kpi' && (
+                <label className="block text-xs font-semibold">
+                  SQL output filter bindings
+                  <textarea value={sqlBindings} onChange={event => setSqlBindings(event.target.value)}
+                    rows={3} spellCheck={false} className="mt-1 w-full rounded-lg border border-card-border bg-card-bg p-2 font-mono" />
+                  <span className="block font-normal text-text-muted">Each binding needs a slicer table and field, an output alias, and a kind of text or date. Filters apply to the rows returned by the SQL.</span>
+                </label>
+              )}
             </div>
           ) : (
           <>
@@ -804,9 +833,32 @@ export default function WidgetEditorDrawer({
               <label className="block text-xs font-bold text-text-muted uppercase tracking-wider">
                 3. What to Measure
               </label>
+              {(measureRevisionId || measureRevisions?.some(revision => revision.definition.table === baseTable)) && (
+                <label className="block text-xs font-semibold text-text-main">
+                  Reviewed measure
+                  <select className="mt-1 block w-full rounded-xl border border-card-border bg-card-bg px-3 py-2" value={measureRevisionId}
+                    onChange={event => {
+                      const id = event.target.value;
+                      setMeasureRevisionId(id);
+                      const measure = measureRevisions?.find(revision => revision.id === id);
+                      if (measure) {
+                        setMetricFn(measure.definition.function === 'SUM_RATIO' ? 'SUM' : measure.definition.function);
+                        setMetricField(measure.definition.field);
+                      }
+                    }}>
+                    <option value="">Configure this widget’s own measure</option>
+                    {measureRevisionId && !measureRevisions?.some(revision => revision.id === measureRevisionId) && <option value={measureRevisionId}>Saved measure revision</option>}
+                    {measureRevisions?.filter(revision => revision.definition.table === baseTable).map(revision => (
+                      <option key={revision.id} value={revision.id}>{revision.name} · v{revision.revision}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <select
                   value={metricFn}
+                  disabled={Boolean(measureRevisionId)}
+                  aria-label="Measure aggregation"
                   onChange={(e) => setMetricFn(e.target.value as AggFunction)}
                   className="rounded-xl border border-card-border bg-card-bg px-3 py-2.5 text-xs font-bold"
                 >
@@ -819,6 +871,8 @@ export default function WidgetEditorDrawer({
                 </select>
                 <select
                   value={metricField}
+                  disabled={Boolean(measureRevisionId)}
+                  aria-label="Measure source field"
                   onChange={(e) => setMetricField(e.target.value)}
                   className="rounded-xl border border-card-border bg-card-bg px-3 py-2.5 text-xs font-medium"
                 >
@@ -1005,7 +1059,7 @@ export default function WidgetEditorDrawer({
               joinedTables={joinedTables}
             />
           )}
-          {(type !== 'table' || format === 'currency') && (
+          {!measureRevisionId && (type !== 'table' || format === 'currency') && (
             <label className="block space-y-1 text-xs font-semibold text-text-main">
               Currency code (optional)
               <input value={currencyCode} onChange={event => setCurrencyCode(event.target.value.toUpperCase())}

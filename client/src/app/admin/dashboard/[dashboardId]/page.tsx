@@ -37,6 +37,7 @@ interface DashboardDetailResponse {
   } | null;
   models?: SchemaModelMeta[];
   assignments?: Array<{ permissionsJson: string }>;
+  canReadDetail?: boolean;
 }
 
 export default function DashboardPortalHome() {
@@ -88,6 +89,7 @@ export default function DashboardPortalHome() {
   });
 
   const isSuperAdmin = dashboard?.canManageDashboard === true;
+  const canReadDetail = isSuperAdmin || dashboard?.canReadDetail !== false;
   let hasExportPermission = isSuperAdmin;
   if (!isSuperAdmin && dashboard?.assignments?.[0]?.permissionsJson) {
     try {
@@ -101,7 +103,7 @@ export default function DashboardPortalHome() {
   const hasVisualPages = (pages?.length ?? 0) > 0;
   const dbName = dashboard?.dataSource?.database || dashboard?.connection?.database;
 
-  if (hasVisualPages && !showRawTables && pages) {
+  if (hasVisualPages && (!showRawTables || !canReadDetail) && pages) {
     return (
       <Suspense
         fallback={
@@ -122,14 +124,14 @@ export default function DashboardPortalHome() {
           isSuperAdmin={isSuperAdmin}
           headerActions={
             <>
-              <button
+              {canReadDetail && <button
                 type="button"
                 onClick={() => setShowRawTables(true)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-card-bg hover:bg-surface-subtle border border-card-border text-xs font-bold text-text-main shadow-xs cursor-pointer"
               >
                 <Table className="h-3.5 w-3.5 text-text-muted" />
                 Browse Tables ({visibleModels.length})
-              </button>
+              </button>}
               {isSuperAdmin && (
                 <Link
                   href={`/super-admin/dashboards/${dashboardId}`}

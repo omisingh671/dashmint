@@ -680,13 +680,15 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
       return;
     }
 
+    const savedColumns = safeParseJson<ReportColumnItem[]>(editingReport?.columnsJson ?? '[]', []);
     const cols: ReportColumnItem[] = activeDraft.reportSelectedColumns.map(colStr => {
       const [table, field] = colStr.split('.');
       return {
         table,
         field,
         alias: activeDraft.reportColumnAliases[colStr] || '',
-        function: activeDraft.reportColumnFunctions[colStr] || 'NONE'
+        function: activeDraft.reportColumnFunctions[colStr] || 'NONE',
+        measureRevisionId: savedColumns.find(column => `${column.table}.${column.field}` === colStr)?.measureRevisionId
       };
     });
 

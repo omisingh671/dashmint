@@ -129,9 +129,10 @@ try {
     (await widgetExport(sqlKpi, { slicers: [paid] })).status, numeric(await runMetric(sqlKpi))],
     [400, true, 400, numeric(expected.sales_all)]);
   const unrelated = { slicers: [filter('campaign_daily', 'channel', 'Search')] };
-  const unrelatedResult = ok(await widget(sales, unrelated));
-  compare('CAL-06', [unrelatedResult.unappliedFilters, (await widgetExport(sales, unrelated)).status],
-    [['campaign_daily.channel'], 400], 'An unrelated filter is disclosed and cannot be silently omitted from CSV');
+  const unrelatedResult = await widget(sales, unrelated);
+  compare('CAL-06', [unrelatedResult.status, /campaign_daily\.channel/.test(unrelatedResult.data.error ?? ''),
+    (await widgetExport(sales, unrelated)).status],
+    [400, true, 400], 'A disconnected filter blocks data in both preview and CSV');
   const nullCount = { baseTable: 'sales_orders', metrics: [aggregate('sales_orders', 'total_amount', 'COUNT')] };
   compare('CAL-07', numeric(await runMetric(nullCount)), numeric(expected.sales_known_amounts));
   compare('CAL-08', numeric(await runMetric(sales)), numeric(expected.sales_all), 'Raw source semantics retain duplicate external references');

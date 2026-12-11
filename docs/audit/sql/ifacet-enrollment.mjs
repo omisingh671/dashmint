@@ -7,7 +7,6 @@ export const monthlySql = `SELECT month, month_key, enrollment_count AS orders
 FROM dashmint_enrollment_v1 WHERE summary_kind = 'monthly' ORDER BY month_key`;
 
 const dashboardName = 'IFACET Production (Read Replica) Dashboard';
-const pageName = 'Learning & Enrollment Overview';
 const monthlyDigest = '12aa1726cfc7b959141f4e1914cb8eaaffabc4e6f9857a2e1276e6b6af91f2b4';
 const definitions = [
   { kind: 'report', title: 'Total Unique Enrollments', digest: '0faa32d77c8b72463b730ccf87baab2cc901ebb44537f2b43fde96681ef769d8', replacement: totalSql },
@@ -33,7 +32,7 @@ async function run() {
       select: {
         dataSourceId: true,
         reports: { select: { id: true, name: true, customSql: true } },
-        pages: { where: { name: pageName }, select: { widgets: { select: { id: true, title: true, queryConfigJson: true } } } }
+        pages: { select: { widgets: { select: { id: true, title: true, queryConfigJson: true } } } }
       }
     });
     if (dashboards.length !== 1 || !dashboards[0].dataSourceId) throw new Error('Expected one matching dashboard with a source.');

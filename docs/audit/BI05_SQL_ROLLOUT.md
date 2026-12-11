@@ -35,7 +35,7 @@ npm run build
 node ../docs/audit/sql/ifacet-enrollment.mjs
 ```
 
-The checker matches the named dashboard, reports and page widgets and verifies all four original SQL digests. For each distinct query it compares the original and replacement columns and rows in one read-only source snapshot and checks the result against the restricted identity. It prints a status for each asset and exits unsuccessfully on drift, mismatches or an unavailable approved connection. It leaves definitions and assignments intact.
+The checker matches the named dashboard, reports and widgets across its pages and verifies all four original SQL digests. The local sample keeps its two charts on **Enrollment SQL (source approval pending)**. For each distinct query the checker compares the original and replacement columns and rows in one read-only source snapshot and checks the result against the restricted identity. It prints a status for each asset and exits unsuccessfully on drift, mismatches or an unavailable approved connection. It leaves definitions and assignments intact.
 
 After all four statuses are `reconciled`, the approved cutover updates only the report `customSql` and the widget `queryConfigJson.customSql` values shown in [the replacement module](sql/ifacet-enrollment.mjs). Preserve report IDs, dashboard and page IDs, widget IDs, output aliases, formatting and assignment rows. Verify the two report queries and CSVs, the two chart results and their CSVs, and the applicable role grants immediately after cutover.
 

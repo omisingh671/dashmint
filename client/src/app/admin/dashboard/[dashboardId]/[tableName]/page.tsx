@@ -96,6 +96,7 @@ function DynamicTableContent({ dashboardId, tableName }: { dashboardId: string; 
   const handleExportCSV = () => {
     if (!canExport) return;
     const url = new URL(`${API_BASE_URL}/query/${dashboardId}/${tableName}/export`);
+    url.searchParams.set('csvFormat', 'spreadsheet');
     if (debouncedSearch) url.searchParams.append('search', debouncedSearch);
     if (sortBy) {
       url.searchParams.append('sortBy', sortBy);
