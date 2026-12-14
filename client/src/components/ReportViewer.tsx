@@ -261,7 +261,7 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
         <div
           tabIndex={0}
           aria-label={`${report?.name || 'Report'} records table`}
-          className="flex-1 overflow-auto min-h-0 w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="flex-1 overflow-x-auto min-h-0 w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           aria-busy={loading}
         >
           <table className="min-w-full divide-y divide-card-border">

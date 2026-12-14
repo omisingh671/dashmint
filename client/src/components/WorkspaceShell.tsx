@@ -151,9 +151,9 @@ export default function WorkspaceShell({ user, homeHref, title, action, navigati
   };
 
   return (
-    <div className="flex h-dvh w-full min-w-0 bg-bg-main text-text-main">
+    <div className="flex min-h-dvh w-full min-w-0 bg-bg-main text-text-main">
       <a href={`#${id}-main`} className="sr-only z-50 rounded-lg bg-card-bg px-4 py-2 focus:not-sr-only focus:absolute focus:top-2 focus:left-2">Skip to content</a>
-      <aside ref={desktop} className={`sidebar relative z-20 hidden min-h-0 shrink-0 flex-col gap-5 border-r border-sidebar-border bg-sidebar-bg text-rail-ink lg:flex ${collapsed ? 'w-16 p-2' : 'w-64 p-4'}`}>
+      <aside ref={desktop} className={`sidebar relative z-20 hidden shrink-0 flex-col gap-5 border-r border-sidebar-border bg-sidebar-bg text-rail-ink lg:sticky lg:top-0 lg:flex lg:h-dvh ${collapsed ? 'w-16 p-2' : 'w-64 p-4'}`}>
         <SidebarContent
           user={user}
           homeHref={homeHref}
@@ -195,7 +195,7 @@ export default function WorkspaceShell({ user, homeHref, title, action, navigati
         </div>
       </dialog>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-card-border bg-card-bg px-4 py-2.5 sm:px-6 lg:px-8">
+        <header className="sticky top-0 z-10 flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-card-border bg-card-bg px-4 py-2.5 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -212,7 +212,7 @@ export default function WorkspaceShell({ user, homeHref, title, action, navigati
           </div>
           {action}
         </header>
-        <main id={`${id}-main`} tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <main id={`${id}-main`} tabIndex={-1} className="min-w-0 flex-1">
           <div className={`flex min-h-full min-w-0 flex-col ${contentClassName}`}>
             {children}
           </div>

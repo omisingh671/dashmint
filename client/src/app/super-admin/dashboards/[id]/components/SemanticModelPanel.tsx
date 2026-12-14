@@ -262,7 +262,7 @@ export default function SemanticModelPanel({
               tabIndex={0}
               role="region"
               aria-labelledby={`${baseId}-table-roles-cap`}
-              className="max-h-72 overflow-auto rounded-lg border border-card-border bg-card-bg"
+              className="overflow-x-auto rounded-lg border border-card-border bg-card-bg"
             >
               <table className="w-full border-separate border-spacing-0 text-left text-xs">
                 <caption id={`${baseId}-table-roles-cap`} className="sr-only">

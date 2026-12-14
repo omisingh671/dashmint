@@ -253,6 +253,24 @@ export default function RecommendationsTab({ dashboardId }: { dashboardId: strin
           </p>
         )}
 
+        {recs.length > 0 &&
+          (wf?.acceptedCount ?? 0) === 0 &&
+          (wf?.pendingCount ?? 0) === 0 &&
+          !wf?.hasDraftPages && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent-line bg-accent-soft px-3.5 py-2.5 text-xs text-accent-ink">
+              <span>
+                All {recs.filter(r => r.status === 'applied').length || recs.length} recommendation(s) in this list are already applied ({wf?.publishedPageCount ?? 0} live page(s) published), so draft build actions are idle. Click <strong>Refresh Recommendations</strong> above to propose new visuals using your updated Rulesets, or open the dashboard directly.
+              </span>
+              <Link
+                href={`/admin/dashboard/${dashboardId}`}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-card-bg border border-accent-line px-3 py-1.5 text-xs font-bold text-accent-ink hover:bg-surface-subtle shrink-0"
+              >
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                Open Visual Dashboard
+              </Link>
+            </div>
+          )}
+
         <div className="flex flex-wrap items-center justify-between gap-3 border-y border-card-border py-3">
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter recommendations by status">
             {(['all', 'pending', 'accepted', 'applied', 'rejected'] as const).map(mode => (
