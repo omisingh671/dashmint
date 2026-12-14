@@ -2,9 +2,9 @@
 
 Import any of these 3 `.sql` files into MySQL (`127.0.0.1:3306`), or connect directly (already loaded in local MySQL):
 
-1. [01_saas_subscription_billing.sql](01_saas_subscription_billing.sql) -> Database: `sample_saas_billing` (13 tables)
-2. [02_hospital_clinical_ops.sql](02_hospital_clinical_ops.sql) -> Database: `sample_hospital_hms` (12 tables)
-3. [03_omnichannel_retail_erp.sql](03_omnichannel_retail_erp.sql) -> Database: `sample_omnichannel_retail` (16 tables)
+1. [02_saas_subscription_billing.sql](02_saas_subscription_billing.sql) -> Database: `sample_saas_billing` (13 tables)
+2. [03_hospital_clinical_ops.sql](03_hospital_clinical_ops.sql) -> Database: `sample_hospital_hms` (12 tables)
+3. [04_omnichannel_retail_erp.sql](04_omnichannel_retail_erp.sql) -> Database: `sample_omnichannel_retail` (16 tables)
 
 ---
 
