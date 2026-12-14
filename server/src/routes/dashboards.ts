@@ -9,6 +9,7 @@ import {
   introspectMySQLConnection,
   parsePrismaSchemaText,
   PrismaSchemaImportError,
+  saveDataSourceSchemaConfig,
   syncDataSourceSchema,
   syncMySQLRelations,
   testMySQLConnection
@@ -644,31 +645,7 @@ router.put('/:id/schema-config', requireGlobalRole([GlobalRole.SUPER_ADMIN]), as
 
     const dataSourceId = dashboard.dataSourceId;
 
-    await prisma.$transaction(async (tx) => {
-      for (const modelCfg of config.models) {
-        await tx.schemaModel.update({
-          where: { id: modelCfg.id, dataSourceId },
-          data: {
-            isVisible: modelCfg.isVisible,
-            displayName: modelCfg.displayName
-          }
-        });
-
-        if (Array.isArray(modelCfg.fields)) {
-          for (const fieldCfg of modelCfg.fields) {
-            await tx.schemaField.update({
-              where: { id: fieldCfg.id, schemaModelId: modelCfg.id },
-              data: {
-                isVisible: fieldCfg.isVisible,
-                displayName: fieldCfg.displayName,
-                ...(fieldCfg.semanticRole ? { semanticRole: fieldCfg.semanticRole } : {}),
-                ...(fieldCfg.displayFormat ? { displayFormat: fieldCfg.displayFormat } : {})
-              }
-            });
-          }
-        }
-      }
-    });
+    await saveDataSourceSchemaConfig(dataSourceId, config.models);
 
     await createAuditLog(
       req.user!.id,

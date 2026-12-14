@@ -164,10 +164,26 @@ export default function DataSourceDetailPage() {
 
   const saveSemanticsMutation = useMutation({
     mutationFn: (config: { models: SchemaModelMeta[] }) =>
-      api.put(`/data-sources/${dataSourceId}/schema-config`, { config }),
+      api.put(`/data-sources/${dataSourceId}/schema-config`, {
+        config: {
+          models: config.models.map(m => ({
+            id: m.id,
+            isVisible: m.isVisible,
+            displayName: m.displayName,
+            fields: (m.fields || []).map(f => ({
+              id: f.id,
+              isVisible: f.isVisible,
+              displayName: f.displayName,
+              semanticRole: f.semanticRole,
+              displayFormat: f.displayFormat
+            }))
+          }))
+        }
+      }),
     onSuccess: () => {
       setDraftModels(null);
       refetch();
+      queryClient.invalidateQueries({ queryKey: ['dashboards'] });
       setBannerMsg('Column roles, formats, and visibility saved.');
       setBannerErr('');
     },

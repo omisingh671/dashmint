@@ -14,6 +14,7 @@ import {
   parsePrismaSchemaText,
   PrismaSchemaImportError,
   readMySQLForeignKeys,
+  saveDataSourceSchemaConfig,
   syncDataSourceSchema,
   syncMySQLRelations,
   writeDataSourceSchema
@@ -643,31 +644,7 @@ router.put('/:id/schema-config', async (req: AuthenticatedRequest, res: Response
       return res.status(404).json({ error: 'Data source not found' });
     }
 
-    await prisma.$transaction(async (tx) => {
-      for (const modelCfg of config.models) {
-        await tx.schemaModel.update({
-          where: { id: modelCfg.id, dataSourceId: id },
-          data: {
-            isVisible: modelCfg.isVisible,
-            displayName: modelCfg.displayName
-          }
-        });
-
-        if (Array.isArray(modelCfg.fields)) {
-          for (const fieldCfg of modelCfg.fields) {
-            await tx.schemaField.update({
-              where: { id: fieldCfg.id, schemaModelId: modelCfg.id },
-              data: {
-                isVisible: fieldCfg.isVisible,
-                displayName: fieldCfg.displayName,
-                ...(fieldCfg.semanticRole ? { semanticRole: fieldCfg.semanticRole } : {}),
-                ...(fieldCfg.displayFormat ? { displayFormat: fieldCfg.displayFormat } : {})
-              }
-            });
-          }
-        }
-      }
-    });
+    await saveDataSourceSchemaConfig(id, config.models);
 
     await createAuditLog(
       req.user!.id,

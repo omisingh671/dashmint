@@ -4,6 +4,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { decrypt } from '../lib/crypto.js';
 import { createReadOnlyCustomerConnection } from '../lib/customerMysql.js';
 import { checkSourceRefresh, type SourceRefreshOptions } from './sourceCompatibility.js';
+import { authorizedQueryCache } from './queryCache.js';
 
 export type SemanticRole = 'id' | 'date' | 'metric' | 'dimension' | 'text';
 export type DisplayFormat = 'default' | 'number' | 'currency' | 'percent' | 'date';
@@ -854,4 +855,118 @@ export async function detectDataSourceSchemaDrift(dataSourceId: string): Promise
     missingColumns,
     affectedWidgets
   };
+}
+
+export interface SchemaConfigUpdateModel {
+  id: string;
+  isVisible: boolean;
+  displayName: string;
+  fields?: Array<{
+    id: string;
+    isVisible: boolean;
+    displayName: string;
+    semanticRole?: string | null;
+    displayFormat?: string | null;
+  }>;
+}
+
+export async function saveDataSourceSchemaConfig(
+  dataSourceId: string,
+  models: SchemaConfigUpdateModel[]
+): Promise<{ updatedModels: number; updatedFields: number }> {
+  const existingModels = await prisma.schemaModel.findMany({
+    where: { dataSourceId },
+    include: { fields: true }
+  });
+
+  const existingModelMap = new Map(existingModels.map(m => [m.id, m]));
+  const modelUpdates: Array<{ id: string; isVisible: boolean; displayName: string }> = [];
+  const fieldUpdates: Array<{
+    id: string;
+    schemaModelId: string;
+    isVisible: boolean;
+    displayName: string;
+    semanticRole?: string;
+    displayFormat?: string;
+  }> = [];
+
+  for (const modelCfg of models) {
+    const existingModel = existingModelMap.get(modelCfg.id);
+    if (!existingModel) continue;
+
+    if (
+      Boolean(modelCfg.isVisible) !== Boolean(existingModel.isVisible) ||
+      String(modelCfg.displayName) !== String(existingModel.displayName)
+    ) {
+      modelUpdates.push({
+        id: modelCfg.id,
+        isVisible: Boolean(modelCfg.isVisible),
+        displayName: String(modelCfg.displayName)
+      });
+    }
+
+    if (Array.isArray(modelCfg.fields)) {
+      const existingFieldMap = new Map(existingModel.fields.map(f => [f.id, f]));
+      for (const fieldCfg of modelCfg.fields) {
+        const existingField = existingFieldMap.get(fieldCfg.id);
+        if (!existingField) continue;
+
+        const nextRole = fieldCfg.semanticRole || undefined;
+        const nextFormat = fieldCfg.displayFormat || undefined;
+        const changed =
+          Boolean(fieldCfg.isVisible) !== Boolean(existingField.isVisible) ||
+          String(fieldCfg.displayName) !== String(existingField.displayName) ||
+          (nextRole !== undefined && nextRole !== existingField.semanticRole) ||
+          (nextFormat !== undefined && nextFormat !== existingField.displayFormat);
+
+        if (changed) {
+          fieldUpdates.push({
+            id: fieldCfg.id,
+            schemaModelId: modelCfg.id,
+            isVisible: Boolean(fieldCfg.isVisible),
+            displayName: String(fieldCfg.displayName),
+            ...(nextRole ? { semanticRole: nextRole } : {}),
+            ...(nextFormat ? { displayFormat: nextFormat } : {})
+          });
+        }
+      }
+    }
+  }
+
+  if (modelUpdates.length > 0 || fieldUpdates.length > 0) {
+    const CHUNK = 25;
+    await prisma.$transaction(
+      async (tx) => {
+        for (let i = 0; i < modelUpdates.length; i += CHUNK) {
+          await Promise.all(
+            modelUpdates.slice(i, i + CHUNK).map(m =>
+              tx.schemaModel.update({
+                where: { id: m.id, dataSourceId },
+                data: { isVisible: m.isVisible, displayName: m.displayName }
+              })
+            )
+          );
+        }
+        for (let i = 0; i < fieldUpdates.length; i += CHUNK) {
+          await Promise.all(
+            fieldUpdates.slice(i, i + CHUNK).map(f =>
+              tx.schemaField.update({
+                where: { id: f.id, schemaModelId: f.schemaModelId },
+                data: {
+                  isVisible: f.isVisible,
+                  displayName: f.displayName,
+                  ...(f.semanticRole ? { semanticRole: f.semanticRole } : {}),
+                  ...(f.displayFormat ? { displayFormat: f.displayFormat } : {})
+                }
+              })
+            )
+          );
+        }
+      },
+      { maxWait: 10_000, timeout: 60_000 }
+    );
+  }
+
+  authorizedQueryCache.invalidateDataSource(dataSourceId);
+  return { updatedModels: modelUpdates.length, updatedFields: fieldUpdates.length };
 }
