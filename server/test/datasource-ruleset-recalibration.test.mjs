@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import mysql from 'mysql2/promise';
 import prisma from '../dist/lib/prisma.js';
+import { encrypt } from '../dist/lib/crypto.js';
 import { isSensitiveField } from '../dist/services/introspect.js';
-import { previewWidgetSql } from '../dist/services/biQuery.js';
-import { parseRulesetFromText, resolveRulesetForQuery } from '../dist/services/dataSourceRuleset.js';
+import { executeWidgetQuery, previewWidgetSql } from '../dist/services/biQuery.js';
+import { dbPoolManager } from '../dist/services/query.js';
+import { parseRulesetFromText, resolveRulesetForQuery, RulesetGrainError } from '../dist/services/dataSourceRuleset.js';
 import {
   recalibrateDashboard,
   recalibrateDataSourceDashboards,
@@ -275,11 +278,12 @@ test('Ruleset save, SQL compilation, and multi-dashboard recalibration work end-
           slicersJson: '[]',
           widgets: {
             create: {
-              title: 'Catalog Pricing',
-              type: 'kpi',
-              layoutJson: JSON.stringify({ colSpan: 4, height: 'sm', order: 0 }),
+              title: 'Catalog Pricing by Audience',
+              type: 'bar',
+              layoutJson: JSON.stringify({ colSpan: 6, height: 'md', order: 0 }),
               queryConfigJson: JSON.stringify({
                 baseTable: 'product_variations_pricing',
+                dimensions: [{ key: 'audience', table: 'product_variations_pricing', field: 'user_type' }],
                 metrics: [{ key: 'metric_val', table: 'product_variations_pricing', field: 'price', function: 'AVG', format: 'currency' }]
               }),
               visualConfigJson: JSON.stringify({ format: 'currency', currencySymbol: '₹' })
@@ -533,4 +537,311 @@ test('Gemini Measures Assistant proposes validated rules/drafts, strips hallucin
   assert.equal(applied.hiddenFieldsUpdated, 1);
   assert.equal(applied.draftsSaved, 1);
   assert.equal(applied.dimensionsSaved, 1);
+});
+
+test('Runtime guards enforce requiredGroupBy, EXISTS availability, arithmetic expressions, and 1:N pre-aggregation against live MySQL', async (t) => {
+  const suffix = randomUUID().slice(0, 8);
+  const dbName = `dashmint_guard_test_${suffix}`;
+  const dbUrl = new URL(process.env.DATABASE_URL);
+  const adminConn = await mysql.createConnection({
+    host: dbUrl.hostname,
+    port: dbUrl.port ? Number(dbUrl.port) : 3306,
+    user: dbUrl.username,
+    password: decodeURIComponent(dbUrl.password)
+  });
+
+  let dataSourceId;
+  let dashboardId;
+
+  t.after(async () => {
+    try {
+      await dbPoolManager.clearAll().catch(() => {});
+      if (dashboardId) await prisma.dashboard.delete({ where: { id: dashboardId } }).catch(() => {});
+      if (dataSourceId) await prisma.dataSource.delete({ where: { id: dataSourceId } }).catch(() => {});
+      await adminConn.query(`DROP DATABASE IF EXISTS \`${dbName}\``).catch(() => {});
+    } finally {
+      await adminConn.end();
+      await prisma.$disconnect();
+    }
+  });
+
+  await adminConn.query(`CREATE DATABASE \`${dbName}\``);
+  await adminConn.query(`USE \`${dbName}\``);
+  await adminConn.query(`
+    CREATE TABLE frontend_products (
+      id INT PRIMARY KEY,
+      name VARCHAR(100) NOT NULL,
+      is_disabled TINYINT NOT NULL DEFAULT 0
+    );
+  `);
+  await adminConn.query(`
+    CREATE TABLE product_variations (
+      id INT PRIMARY KEY,
+      product_id INT NOT NULL,
+      mode VARCHAR(40) NOT NULL,
+      status ENUM('ACTIVE','INACTIVE') NOT NULL,
+      is_deleted TINYINT NOT NULL DEFAULT 0
+    );
+  `);
+  await adminConn.query(`
+    CREATE TABLE product_variations_pricing (
+      id INT PRIMARY KEY,
+      variation_id INT NOT NULL,
+      final_price DECIMAL(10,2) NOT NULL,
+      user_type VARCHAR(40) NOT NULL
+    );
+  `);
+  await adminConn.query(`
+    CREATE TABLE orders (
+      id INT PRIMARY KEY,
+      status VARCHAR(30) NOT NULL
+    );
+  `);
+  await adminConn.query(`
+    CREATE TABLE order_items (
+      id INT PRIMARY KEY,
+      order_id INT NOT NULL,
+      product_id INT NOT NULL
+    );
+  `);
+  await adminConn.query(`
+    CREATE TABLE payments (
+      id INT PRIMARY KEY,
+      order_id INT NOT NULL,
+      final_amount DECIMAL(10,2) NOT NULL,
+      refund_amount DECIMAL(10,2) NOT NULL DEFAULT 0
+    );
+  `);
+
+  // Course 1: available (is_disabled=0, ACTIVE non-deleted variation)
+  // Course 2: unavailable (is_disabled=0, ONLY INACTIVE variation)
+  // Course 3: disabled (is_disabled=1, ordered historically in order_items)
+  await adminConn.query(`
+    INSERT INTO frontend_products VALUES
+      (1, 'Robotics Live', 0),
+      (2, 'Ghost Course', 0),
+      (3, 'Legacy Course', 1);
+  `);
+  await adminConn.query(`
+    INSERT INTO product_variations VALUES
+      (10, 1, 'Online', 'ACTIVE', 0),
+      (20, 2, 'Online', 'INACTIVE', 0),
+      (30, 3, 'Online', 'ACTIVE', 0);
+  `);
+  await adminConn.query(`
+    INSERT INTO product_variations_pricing VALUES
+      (100, 10, 500.00, 'Faculty'),
+      (101, 10, 2500.00, 'Student');
+  `);
+  await adminConn.query(`
+    INSERT INTO orders VALUES (1, 'completed'), (2, 'completed');
+  `);
+  await adminConn.query(`
+    INSERT INTO order_items VALUES (1, 1, 1), (2, 2, 3);
+  `);
+  // Order 1 has 3 EMI payments (1000 + 1000 + 500 - 200 refund = 2300 net)
+  // Order 2 has 1 full payment (1500 - 0 refund = 1500 net)
+  // Total net revenue = 3800 across 2 distinct orders
+  await adminConn.query(`
+    INSERT INTO payments VALUES
+      (1, 1, 1000.00, 0.00),
+      (2, 1, 1000.00, 200.00),
+      (3, 1, 500.00, 0.00),
+      (4, 2, 1500.00, 0.00);
+  `);
+
+  const ds = await prisma.dataSource.create({
+    data: {
+      name: `Live Guard ${suffix}`,
+      host: dbUrl.hostname,
+      port: dbUrl.port ? Number(dbUrl.port) : 3306,
+      username: dbUrl.username,
+      password: encrypt(decodeURIComponent(dbUrl.password)),
+      database: dbName,
+      currencySymbol: 'INR',
+      rulesetJson: {
+        activeFilters: [
+          { table: 'frontend_products', field: 'is_disabled', operator: 'equals', value: 0, exemptWhenJoinedFrom: ['order_items', 'orders'] },
+          { table: 'product_variations', field: 'status', operator: 'equals', value: 'ACTIVE' },
+          { table: 'product_variations', field: 'is_deleted', operator: 'equals', value: 0 }
+        ],
+        canonicalColumns: [],
+        hiddenColumns: [],
+        requiredGroupBy: [
+          { table: 'product_variations_pricing', field: 'user_type', whenMetricField: 'final_price', note: 'Never blend prices across audiences' }
+        ],
+        enumMappings: [],
+        existsRules: [
+          {
+            table: 'frontend_products',
+            targetTable: 'product_variations',
+            fromColumn: 'id',
+            toColumn: 'product_id',
+            conditions: [
+              { field: 'status', operator: 'equals', value: 'ACTIVE' },
+              { field: 'is_deleted', operator: 'equals', value: 0 }
+            ],
+            exemptWhenJoinedFrom: ['order_items', 'orders'],
+            note: 'Must have >= 1 active variation'
+          }
+        ]
+      },
+      models: {
+        create: [
+          {
+            name: 'frontend_products',
+            displayName: 'Frontend Products',
+            isVisible: true,
+            fields: {
+              create: [
+                { name: 'id', displayName: 'Id', type: 'int', isPrimaryKey: true, isNullable: false, isUnique: true, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+                { name: 'name', displayName: 'Name', type: 'varchar', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' },
+                { name: 'is_disabled', displayName: 'Is Disabled', type: 'tinyint', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' }
+              ]
+            }
+          },
+          {
+            name: 'product_variations',
+            displayName: 'Product Variations',
+            isVisible: true,
+            fields: {
+              create: [
+                { name: 'id', displayName: 'Id', type: 'int', isPrimaryKey: true, isNullable: false, isUnique: true, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+                { name: 'product_id', displayName: 'Product Id', type: 'int', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+                { name: 'mode', displayName: 'Mode', type: 'varchar', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' },
+                { name: 'status', displayName: 'Status', type: 'enum', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' },
+                { name: 'is_deleted', displayName: 'Is Deleted', type: 'tinyint', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' }
+              ]
+            }
+          },
+          {
+            name: 'product_variations_pricing',
+            displayName: 'Product Variations Pricing',
+            isVisible: true,
+            fields: {
+              create: [
+                { name: 'id', displayName: 'Id', type: 'int', isPrimaryKey: true, isNullable: false, isUnique: true, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+                { name: 'variation_id', displayName: 'Variation Id', type: 'int', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+                { name: 'final_price', displayName: 'Final Price', type: 'decimal', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
+                { name: 'user_type', displayName: 'User Type', type: 'varchar', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' }
+              ]
+            }
+          },
+          {
+            name: 'orders',
+            displayName: 'Orders',
+            isVisible: true,
+            fields: {
+              create: [
+                { name: 'id', displayName: 'Id', type: 'int', isPrimaryKey: true, isNullable: false, isUnique: true, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+                { name: 'status', displayName: 'Status', type: 'varchar', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' }
+              ]
+            }
+          },
+          {
+            name: 'order_items',
+            displayName: 'Order Items',
+            isVisible: true,
+            fields: {
+              create: [
+                { name: 'id', displayName: 'Id', type: 'int', isPrimaryKey: true, isNullable: false, isUnique: true, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+                { name: 'order_id', displayName: 'Order Id', type: 'int', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+                { name: 'product_id', displayName: 'Product Id', type: 'int', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'id', displayFormat: 'default' }
+              ]
+            }
+          },
+          {
+            name: 'payments',
+            displayName: 'Payments',
+            isVisible: true,
+            fields: {
+              create: [
+                { name: 'id', displayName: 'Id', type: 'int', isPrimaryKey: true, isNullable: false, isUnique: true, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+                { name: 'order_id', displayName: 'Order Id', type: 'int', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
+                { name: 'final_amount', displayName: 'Final Amount', type: 'decimal', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
+                { name: 'refund_amount', displayName: 'Refund Amount', type: 'decimal', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  });
+  dataSourceId = ds.id;
+
+  const dash = await prisma.dashboard.create({
+    data: { name: `Live Guard Dash ${suffix}`, dataSourceId }
+  });
+  dashboardId = dash.id;
+
+  // 1. EXISTS availability excludes 'Ghost Course' (is_disabled=0 but only INACTIVE variation)
+  const availRes = await executeWidgetQuery(dashboardId, {
+    baseTable: 'frontend_products',
+    dimensions: [{ key: 'name', table: 'frontend_products', field: 'name' }]
+  });
+  assert.deepEqual(availRes.data.map(r => r.name), ['Robotics Live']);
+
+  // 2. Historical order lookup skips both is_disabled=0 and EXISTS availability
+  const histRes = await executeWidgetQuery(dashboardId, {
+    baseTable: 'order_items',
+    joins: [{
+      type: 'LEFT',
+      fromTable: 'order_items',
+      fromColumn: 'product_id',
+      relatedTable: 'frontend_products',
+      toColumn: 'id'
+    }],
+    dimensions: [{ key: 'name', table: 'frontend_products', field: 'name' }],
+    sortBy: 'name',
+    sortOrder: 'ASC'
+  });
+  assert.deepEqual(histRes.data.map(r => r.name), ['Legacy Course', 'Robotics Live']);
+
+  // 3. requiredGroupBy blocks blended AVG(final_price) without user_type, passes with user_type
+  await assert.rejects(
+    () => executeWidgetQuery(dashboardId, {
+      baseTable: 'product_variations_pricing',
+      metrics: [{ key: 'avg_price', table: 'product_variations_pricing', field: 'final_price', function: 'AVG', format: 'currency' }]
+    }),
+    RulesetGrainError
+  );
+  const pricedRes = await executeWidgetQuery(dashboardId, {
+    baseTable: 'product_variations_pricing',
+    dimensions: [{ key: 'audience', table: 'product_variations_pricing', field: 'user_type' }],
+    metrics: [{ key: 'price', table: 'product_variations_pricing', field: 'final_price', function: 'AVG', format: 'currency' }],
+    sortBy: 'price',
+    sortOrder: 'ASC'
+  });
+  assert.equal(pricedRes.data.length, 2);
+  assert.equal(pricedRes.data[0].audience, 'Faculty');
+  assert.equal(Number(pricedRes.data[0].price), 500);
+  assert.equal(pricedRes.data[1].audience, 'Student');
+  assert.equal(Number(pricedRes.data[1].price), 2500);
+
+  // 4. Computed expression (final_amount - refund_amount) + preAggregate 1:N join on orders -> payments
+  const netRevRes = await executeWidgetQuery(dashboardId, {
+    baseTable: 'orders',
+    joins: [{
+      type: 'LEFT',
+      fromTable: 'orders',
+      fromColumn: 'id',
+      relatedTable: 'payments',
+      toColumn: 'order_id',
+      preAggregate: true
+    }],
+    metrics: [
+      { key: 'order_count', table: 'orders', field: 'id', function: 'COUNT_DISTINCT', format: 'number' },
+      {
+        key: 'net_revenue',
+        table: 'payments',
+        field: 'final_amount',
+        function: 'SUM',
+        format: 'currency',
+        expression: { op: 'sub', rightField: 'refund_amount' }
+      }
+    ]
+  });
+  assert.equal(netRevRes.data.length, 1);
+  assert.equal(Number(netRevRes.data[0].order_count), 2);
+  assert.equal(Number(netRevRes.data[0].net_revenue), 3800);
 });

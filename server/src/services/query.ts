@@ -6,11 +6,11 @@ import prisma from '../lib/prisma.js';
 import { decrypt } from '../lib/crypto.js';
 import { createReadOnlyCustomerPool, pagination, readSnapshot } from '../lib/customerMysql.js';
 import { validateReportGrain } from './reportGrain.js';
-import { checkMeasureFields, getMeasureRevision, measureAggregation, measureBusinessDate, measureFilters, ratioExpression, verifyMeasureGrain, MeasureReviewRequired, type MeasureDefinition } from './semanticMeasures.js';
+import { checkMeasureFields, getMeasureRevision, measureAggregation, measureBusinessDate, measureFilters, measureValueSql, ratioExpression, verifyMeasureGrain, MeasureReviewRequired, type MeasureDefinition } from './semanticMeasures.js';
 import { completeSnapshotCalendar, planRollingSnapshot, snapshotQuantity, type SnapshotContext } from './rollingSnapshot.js';
 import { exactCurrencyCondition, invalidCurrencyCheck, isCurrencyField, requireValidGroupedCurrencies, resolveMoneyScope } from './currencyScope.js';
 import { relationKey } from './filterPaths.js';
-import { buildRuleSqlCondition, parseDataSourceRuleset, resolveRulesetForQuery, type ActiveFilterRule } from './dataSourceRuleset.js';
+import { buildRuleSqlCondition, parseDataSourceRuleset, resolveExistsRulesForQuery, resolveRulesetForQuery, validateRequiredGroupBy, type ActiveFilterRule } from './dataSourceRuleset.js';
 
 
 interface QueryParams {
@@ -439,6 +439,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     relatedTable: j.relatedTable
   }));
   const rulesetPlan = resolveRulesetForQuery(dataSourceRuleset, baseTable, rulesetJoinList, validFieldKeys, filters);
+  const existsPlan = resolveExistsRulesForQuery(dataSourceRuleset, baseTable, rulesetJoinList, validFieldKeys);
   const rulesetJoinParams: unknown[] = [];
   const resolvedJoins = joins.map((join, index) => {
     const { relatedTable, fromColumn, toColumn } = join;
@@ -470,6 +471,10 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
         if (!built) continue;
         onExtra += ` AND ${built.sql}`;
         rulesetJoinParams.push(...built.params);
+      }
+      for (const ex of existsPlan.leftJoinExists.get(relatedTable) ?? []) {
+        onExtra += ` AND ${ex.sql}`;
+        rulesetJoinParams.push(...ex.params);
       }
     }
     sqlFrom += ` ${joinType} ${escapeId(relatedTable, true)} ON ${escapeId(fromTable, true)}.${escapeId(fromColumn, true)} = ${escapeId(relatedTable, true)}.${escapeId(toColumn, true)}${onExtra}`;
@@ -504,8 +509,11 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
       }
       const field = `${escapeId(col.table, true)}.${escapeId(col.field, true)}`;
       const ratio = col === linkedColumn && reviewedDefinition ? ratioExpression(reviewedDefinition) : undefined;
+      const valExpr = col === linkedColumn && reviewedDefinition?.expression
+        ? measureValueSql(col.table, col.field, reviewedDefinition.expression)
+        : field;
       const expression = rolling && col === linkedColumn ? snapshotQuantity(field) :
-        ratio ?? (func === 'COUNT_DISTINCT' ? `COUNT(DISTINCT ${field})` : `${func}(${field})`);
+        ratio ?? (func === 'COUNT_DISTINCT' ? `COUNT(DISTINCT ${field})` : `${func}(${valExpr})`);
       selectParts.push(`${expression} AS ${escapeId(key, true)}`);
     } else {
       // Alias to prevent duplicate name clashes: `orders.id`
@@ -514,6 +522,15 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   }
 
   await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), baseTable, selectedColumns, resolvedJoins);
+  validateRequiredGroupBy(
+    dataSourceRuleset,
+    selectedColumns.filter(col => !col.function || col.function === 'NONE'),
+    selectedColumns.filter(col => col.function && col.function !== 'NONE').map(col => ({
+      ...col,
+      ...(col === linkedColumn && reviewedDefinition?.expression ? { expression: reviewedDefinition.expression } : {})
+    })),
+    filters
+  );
 
   // 4. Build WHERE conditions (Default filters + Ruleset active filters + Search)
   const whereConditions: string[] = [];
@@ -549,6 +566,10 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     if (!built) continue;
     whereConditions.push(built.sql);
     queryParams.push(...built.params);
+  }
+  for (const ex of existsPlan.whereExists) {
+    whereConditions.push(ex.sql);
+    queryParams.push(...ex.params);
   }
 
   // Add search filters

@@ -114,6 +114,10 @@ function mergeRulesetPatch(base: DataSourceRuleset, patch: DataSourceRuleset): D
     enumMappings: dedupe(
       [...base.enumMappings, ...patch.enumMappings],
       e => `${e.table}.${e.field}:${e.exactValue}:${e.alias}`
+    ),
+    existsRules: dedupe(
+      [...(base.existsRules ?? []), ...(patch.existsRules ?? [])],
+      ex => `${ex.table}->${ex.targetTable}`
     )
   };
 }
@@ -152,6 +156,12 @@ function validateAndCleanPlan(
   });
   const requiredGroupBy = raw.rulesetPatch.requiredGroupBy.filter(g => hasVisibleField(g.table, g.field));
   const enumMappings = raw.rulesetPatch.enumMappings.filter(e => hasVisibleField(e.table, e.field));
+  const existsRules = (raw.rulesetPatch.existsRules ?? []).filter(
+    ex =>
+      hasVisibleField(ex.table, ex.fromColumn) &&
+      hasVisibleField(ex.targetTable, ex.toColumn) &&
+      ex.conditions.every(c => hasVisibleField(ex.targetTable, c.field))
+  );
 
   const measureDrafts: MeasuresAssistantPlan['measureDrafts'] = [];
   for (const m of raw.measureDrafts) {
@@ -213,7 +223,7 @@ function validateAndCleanPlan(
     plan: {
       summary: raw.summary,
       nextSteps: raw.nextSteps,
-      rulesetPatch: { activeFilters, canonicalColumns, hiddenColumns, requiredGroupBy, enumMappings },
+      rulesetPatch: { activeFilters, canonicalColumns, hiddenColumns, requiredGroupBy, enumMappings, existsRules },
       ...(raw.domainContextNote ? { domainContextNote: raw.domainContextNote } : {}),
       measureDrafts,
       dimensions,

@@ -18,6 +18,7 @@ import { createAuditLog } from '../services/audit.js';
 import { sendCsv } from '../services/csv.js';
 import { widgetPresentationSchema, widgetQueryConfigSchema } from '../lib/widgetConfig.js';
 import { CurrencyScopeError } from '../services/currencyScope.js';
+import { RulesetGrainError } from '../services/dataSourceRuleset.js';
 import { SqlKpiReviewRequired, WidgetSortError, SqlWidgetFilterError } from '../services/customSql.js';
 import { restrictedSqlError } from '../services/restrictedSql.js';
 import { MeasureReviewRequired } from '../services/semanticMeasures.js';
@@ -44,7 +45,7 @@ function widgetError(req: AuthenticatedRequest, error: unknown, fallback: string
   if (sourceError) return req.user?.globalRole === GlobalRole.SUPER_ADMIN
     ? sourceError.message : 'This SQL widget requires source review by a super admin.';
   if (error instanceof SavedWidgetError || error instanceof WidgetFilterApplicabilityError ||
-      error instanceof CurrencyScopeError || error instanceof SqlKpiReviewRequired || error instanceof WidgetSortError ||
+      error instanceof CurrencyScopeError || error instanceof RulesetGrainError || error instanceof SqlKpiReviewRequired || error instanceof WidgetSortError ||
       error instanceof MeasureReviewRequired || error instanceof SqlWidgetFilterError || error instanceof SqlParameterError) return error.message;
   if (req.user?.globalRole === GlobalRole.SUPER_ADMIN && error instanceof Error) return error.message;
   return fallback;
@@ -55,6 +56,7 @@ function widgetErrorCode(error: unknown, sourceCode?: string): string | undefine
   if (error instanceof QueryCancelledError) return 'QUERY_CANCELLED';
   if (isQueryTimeoutError(error)) return 'QUERY_TIMEOUT';
   if (error instanceof CurrencyScopeError) return 'CURRENCY_SCOPE';
+  if (error instanceof RulesetGrainError) return 'GRAIN_REQUIRED';
   if (error instanceof WidgetFilterApplicabilityError || error instanceof SqlWidgetFilterError) return 'FILTER_INVALID';
   if (error instanceof WidgetSortError) return 'SORT_INVALID';
   if (error instanceof MeasureReviewRequired || error instanceof SqlKpiReviewRequired) return 'CALCULATION_INVALID';

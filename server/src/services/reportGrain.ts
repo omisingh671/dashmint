@@ -32,7 +32,8 @@ export async function validateReportGrain(
   getPool: () => Promise<Pool>,
   baseTable: string,
   columns: AggregateColumn[],
-  joins: ReportJoin[]
+  joins: ReportJoin[],
+  preAggregatedTables?: Set<string>
 ) {
   const sensitiveMeasures = columns.filter(column =>
     ['SUM', 'COUNT', 'AVG'].includes(column.function?.toUpperCase() ?? '')
@@ -76,7 +77,10 @@ export async function validateReportGrain(
         const to = keys.get(`${join.relatedTable}.${join.toColumn}`);
         // Implicit conversions can make distinct key values compare as equal.
         const comparable = from && to && from.dataType === to.dataType && from.collationName === to.collationName;
-        if (!comparable || !(forward ? to : from)?.uniqueColumn) {
+        const targetIsUnique = forward
+          ? Boolean(to?.uniqueColumn) || Boolean(preAggregatedTables?.has(join.relatedTable))
+          : Boolean(from?.uniqueColumn);
+        if (!comparable || !targetIsUnique) {
           throw new ReportGrainError(measure, join.relatedTable);
         }
         seen.add(other);

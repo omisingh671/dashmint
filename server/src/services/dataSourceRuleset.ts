@@ -46,12 +46,29 @@ export const enumMappingRuleSchema = z.object({
   note: z.string().trim().max(240).optional()
 });
 
+export const existsConditionSchema = z.object({
+  field: identifier,
+  operator: z.enum(['equals', 'notEquals', 'isNull', 'isNotNull', 'in']),
+  value: z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number()]))]).optional()
+});
+
+export const existsRuleSchema = z.object({
+  table: identifier,
+  targetTable: identifier,
+  fromColumn: identifier,
+  toColumn: identifier,
+  conditions: z.array(existsConditionSchema).min(1).max(6),
+  exemptWhenJoinedFrom: z.array(identifier).max(16).optional(),
+  note: z.string().trim().max(240).optional()
+});
+
 export const dataSourceRulesetSchema = z.object({
   activeFilters: z.array(activeFilterRuleSchema).max(100).default([]),
   canonicalColumns: z.array(canonicalColumnRuleSchema).max(60).default([]),
   hiddenColumns: z.array(hiddenColumnRuleSchema).max(200).default([]),
   requiredGroupBy: z.array(requiredGroupByRuleSchema).max(40).default([]),
-  enumMappings: z.array(enumMappingRuleSchema).max(80).default([])
+  enumMappings: z.array(enumMappingRuleSchema).max(80).default([]),
+  existsRules: z.array(existsRuleSchema).max(40).default([])
 });
 
 export type ActiveFilterRule = z.infer<typeof activeFilterRuleSchema>;
@@ -59,7 +76,10 @@ export type CanonicalColumnRule = z.infer<typeof canonicalColumnRuleSchema>;
 export type HiddenColumnRule = z.infer<typeof hiddenColumnRuleSchema>;
 export type RequiredGroupByRule = z.infer<typeof requiredGroupByRuleSchema>;
 export type EnumMappingRule = z.infer<typeof enumMappingRuleSchema>;
+export type ExistsRule = z.infer<typeof existsRuleSchema>;
 export type DataSourceRuleset = z.infer<typeof dataSourceRulesetSchema>;
+
+export class RulesetGrainError extends Error {}
 
 export interface RulesetModelInput {
   name: string;
@@ -80,7 +100,8 @@ export function emptyRuleset(): DataSourceRuleset {
     canonicalColumns: [],
     hiddenColumns: [],
     requiredGroupBy: [],
-    enumMappings: []
+    enumMappings: [],
+    existsRules: []
   };
 }
 
@@ -368,12 +389,40 @@ export function parseRulesetFromText(
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
+  const dedupedActive = dedupeActiveFilters(activeFilters);
+  const existsRules: ExistsRule[] = [];
+  if (
+    hasField('frontend_products', 'id') &&
+    hasField('product_variations', 'product_id') &&
+    /available\s+ONLY\s+if|at least one variation/i.test(rawText)
+  ) {
+    const conds: ExistsRule['conditions'] = [];
+    if (hasField('product_variations', 'status')) {
+      conds.push({ field: canonicalFieldName('product_variations', 'status'), operator: 'equals', value: 'ACTIVE' });
+    }
+    if (hasField('product_variations', 'is_deleted')) {
+      conds.push({ field: canonicalFieldName('product_variations', 'is_deleted'), operator: 'equals', value: 0 });
+    }
+    if (conds.length) {
+      existsRules.push({
+        table: canonicalTableName('frontend_products'),
+        targetTable: canonicalTableName('product_variations'),
+        fromColumn: canonicalFieldName('frontend_products', 'id'),
+        toColumn: canonicalFieldName('product_variations', 'product_id'),
+        conditions: conds,
+        ...(hasField('order_items', 'product_id') ? { exemptWhenJoinedFrom: ['order_items', 'orders'] } : {}),
+        note: 'Course is available only if it has >=1 active, non-deleted variation'
+      });
+    }
+  }
+
   const dedupedRuleset: DataSourceRuleset = {
-    activeFilters: dedupeActiveFilters(activeFilters),
+    activeFilters: dedupedActive,
     canonicalColumns: dedupeByKey(canonicalColumns, c => `${c.table}.${c.field}:${c.preferredOver ?? ''}`),
     hiddenColumns: dedupeByKey(hiddenColumns, h => `${h.table}.${h.field}`),
     requiredGroupBy: dedupeByKey(requiredGroupBy, g => `${g.table}.${g.field}:${g.whenMetricField ?? ''}`),
-    enumMappings: dedupeByKey(enumMappings, e => `${e.table}.${e.field}:${e.exactValue}:${e.alias}`)
+    enumMappings: dedupeByKey(enumMappings, e => `${e.table}.${e.field}:${e.exactValue}:${e.alias}`),
+    existsRules: dedupeByKey(existsRules, ex => `${ex.table}->${ex.targetTable}`)
   };
 
   if (dedupedRuleset.activeFilters.length) summary.push(`${dedupedRuleset.activeFilters.length} active-record filter(s)`);
@@ -381,6 +430,7 @@ export function parseRulesetFromText(
   if (dedupedRuleset.hiddenColumns.length) summary.push(`${dedupedRuleset.hiddenColumns.length} hidden/deprecated column(s)`);
   if (dedupedRuleset.requiredGroupBy.length) summary.push(`${dedupedRuleset.requiredGroupBy.length} required grain slice(s)`);
   if (dedupedRuleset.enumMappings.length) summary.push(`${dedupedRuleset.enumMappings.length} enum/tag mapping(s)`);
+  if (dedupedRuleset.existsRules.length) summary.push(`${dedupedRuleset.existsRules.length} availability EXISTS rule(s)`);
 
   return {
     domainContext: cleanedContext,
@@ -573,8 +623,39 @@ export async function suggestRulesetFromSchema(dataSourceId: string): Promise<{
     canonicalColumns: dedupeByKey(canonicalColumns, c => `${c.table}.${c.field}:${c.preferredOver ?? ''}`),
     hiddenColumns: dedupeByKey(hiddenColumns, h => `${h.table}.${h.field}`),
     requiredGroupBy: dedupeByKey(requiredGroupBy, g => `${g.table}.${g.field}:${g.whenMetricField ?? ''}`),
-    enumMappings
+    enumMappings,
+    existsRules: []
   };
+
+  // Suggest cross-table EXISTS availability rule if frontend_products <-> product_variations relation exists
+  const fpVarRel = relations.find(
+    r => r.fromTable === 'product_variations' && r.toTable === 'frontend_products'
+  );
+  if (fpVarRel) {
+    const pvModel = models.find(m => m.name === 'product_variations');
+    const pvConds: ExistsRule['conditions'] = [];
+    const pvStatus = pvModel?.fields.find(f => f.name === 'status');
+    const pvDeleted = pvModel?.fields.find(f => f.name === 'is_deleted');
+    const enumVals = pvStatus ? (enumValuesByKey.get(`product_variations.${pvStatus.name}`) ?? []) : [];
+    if (pvStatus && enumVals.includes('ACTIVE')) {
+      pvConds.push({ field: pvStatus.name, operator: 'equals', value: 'ACTIVE' });
+    }
+    if (pvDeleted) {
+      pvConds.push({ field: pvDeleted.name, operator: 'equals', value: 0 });
+    }
+    if (pvConds.length > 0) {
+      const exempt = historicalReferrersByTable.get('frontend_products');
+      ruleset.existsRules.push({
+        table: fpVarRel.toTable,
+        targetTable: fpVarRel.fromTable,
+        fromColumn: fpVarRel.toColumn,
+        toColumn: fpVarRel.fromColumn,
+        conditions: pvConds,
+        ...(exempt?.length ? { exemptWhenJoinedFrom: Array.from(new Set(exempt)) } : {}),
+        note: 'Require >=1 active, non-deleted variation'
+      });
+    }
+  }
 
   const contextLines: string[] = [];
   if (ruleset.activeFilters.length) {
@@ -696,6 +777,126 @@ export function buildRuleSqlCondition(rule: ActiveFilterRule): { sql: string; pa
   }
 }
 
+export interface ResolvedExistsClause {
+  rule: ExistsRule;
+  sql: string;
+  params: unknown[];
+}
+
+/**
+ * Builds parameterized cross-table EXISTS availability clauses for a query,
+ * respecting exemptWhenJoinedFrom and avoiding redundant checks when targetTable is already INNER JOINed.
+ */
+export function resolveExistsRulesForQuery(
+  ruleset: DataSourceRuleset | null | undefined,
+  baseTable: string,
+  joins: Array<{ type?: string; fromTable?: string; relatedTable: string }>,
+  validFieldKeys: Set<string>
+): {
+  whereExists: ResolvedExistsClause[];
+  leftJoinExists: Map<string, ResolvedExistsClause[]>;
+} {
+  const whereExists: ResolvedExistsClause[] = [];
+  const leftJoinExists = new Map<string, ResolvedExistsClause[]>();
+  if (!ruleset?.existsRules?.length) return { whereExists, leftJoinExists };
+
+  const joinTypeByTable = new Map<string, 'LEFT' | 'INNER'>();
+  const involvedTables = new Set<string>([baseTable]);
+  for (const j of joins) {
+    involvedTables.add(j.relatedTable);
+    joinTypeByTable.set(j.relatedTable, j.type === 'INNER' ? 'INNER' : 'LEFT');
+  }
+
+  for (const rule of ruleset.existsRules) {
+    if (!involvedTables.has(rule.table)) continue;
+    // Skip if targetTable is already INNER JOINed (activeFilters on targetTable will already apply)
+    if (joinTypeByTable.get(rule.targetTable) === 'INNER') continue;
+    if (
+      !validFieldKeys.has(`${rule.table}.${rule.fromColumn}`) ||
+      !validFieldKeys.has(`${rule.targetTable}.${rule.toColumn}`)
+    ) {
+      continue;
+    }
+
+    if (rule.exemptWhenJoinedFrom?.length) {
+      const exemptSet = new Set(rule.exemptWhenJoinedFrom);
+      const isExempt = rule.table !== baseTable && (
+        exemptSet.has(baseTable) ||
+        joins.some(j => j.relatedTable === rule.table && exemptSet.has(j.fromTable || baseTable))
+      );
+      if (isExempt) continue;
+    }
+
+    const condParts: string[] = [
+      `\`${rule.targetTable}\`.\`${rule.toColumn}\` = \`${rule.table}\`.\`${rule.fromColumn}\``
+    ];
+    const condParams: unknown[] = [];
+    let valid = true;
+    for (const c of rule.conditions) {
+      if (!validFieldKeys.has(`${rule.targetTable}.${c.field}`)) {
+        valid = false;
+        break;
+      }
+      const built = buildRuleSqlCondition({ table: rule.targetTable, field: c.field, operator: c.operator, value: c.value });
+      if (!built) {
+        valid = false;
+        break;
+      }
+      condParts.push(built.sql);
+      condParams.push(...built.params);
+    }
+    if (!valid || condParts.length < 2) continue;
+
+    const sql = `EXISTS (SELECT 1 FROM \`${rule.targetTable}\` WHERE ${condParts.join(' AND ')})`;
+    const item: ResolvedExistsClause = { rule, sql, params: condParams };
+    if (rule.table === baseTable || joinTypeByTable.get(rule.table) === 'INNER') {
+      whereExists.push(item);
+    } else {
+      const list = leftJoinExists.get(rule.table) ?? [];
+      list.push(item);
+      leftJoinExists.set(rule.table, list);
+    }
+  }
+
+  return { whereExists, leftJoinExists };
+}
+
+/**
+ * Enforces requiredGroupBy grain rules at runtime when aggregating metrics on constrained tables.
+ */
+export function validateRequiredGroupBy(
+  ruleset: DataSourceRuleset | null | undefined,
+  dimensions: Array<{ table: string; field: string; timeGrain?: string }>,
+  metrics: Array<{ table: string; field: string; function?: string; expression?: { rightField: string } }>,
+  filters: Array<{ table: string; field: string; operator: string; value?: unknown }>
+) {
+  if (!ruleset?.requiredGroupBy?.length) return;
+  const aggMetrics = metrics.filter(m => m.function && m.function.toUpperCase() !== 'NONE');
+  if (!aggMetrics.length) return;
+
+  for (const rule of ruleset.requiredGroupBy) {
+    const triggered = aggMetrics.some(m => {
+      if (m.table !== rule.table) return false;
+      if (!rule.whenMetricField) return true;
+      return m.field === rule.whenMetricField || m.expression?.rightField === rule.whenMetricField;
+    });
+    if (!triggered) continue;
+
+    const isGrouped = dimensions.some(
+      d => d.table === rule.table && d.field === rule.field && (!d.timeGrain || d.timeGrain === 'none')
+    );
+    const isPinned = filters.some(
+      f => f.table === rule.table && f.field === rule.field && f.operator === 'equals' && f.value !== null && f.value !== undefined && String(f.value) !== ''
+    );
+
+    if (!isGrouped && !isPinned) {
+      throw new RulesetGrainError(
+        `Include '${rule.table}.${rule.field}' as a dimension or equals filter when aggregating ${rule.whenMetricField ? `'${rule.whenMetricField}'` : `metrics on '${rule.table}'`}${rule.note ? ` (${rule.note})` : ''}.`
+      );
+    }
+  }
+}
+
 /**
  * Formats domainContext + structured ruleset into sanitized prompt text for LLMs.
  */
@@ -715,6 +916,15 @@ export function formatRulesetForPrompt(
             const ex = r.exemptWhenJoinedFrom?.length ? ` [skip when joined from ${r.exemptWhenJoinedFrom.join('/')}]` : '';
             return `${r.table}.${r.field} ${cond}${ex}`;
           })
+          .join('; ')
+      );
+    }
+    if (ruleset.existsRules?.length) {
+      sections.push(
+        'AVAILABILITY EXISTS RULES: ' +
+        ruleset.existsRules
+          .slice(0, 10)
+          .map(ex => `${ex.table} requires ${ex.targetTable} (${ex.conditions.map(c => `${c.field} ${c.operator} ${c.value ?? ''}`).join(' AND ')})`)
           .join('; ')
       );
     }

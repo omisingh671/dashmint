@@ -329,12 +329,27 @@ export interface EnumMappingRule {
   note?: string;
 }
 
+export interface ExistsRule {
+  table: string;
+  targetTable: string;
+  fromColumn: string;
+  toColumn: string;
+  conditions: Array<{
+    field: string;
+    operator: 'equals' | 'notEquals' | 'isNull' | 'isNotNull' | 'in';
+    value?: string | number | boolean | Array<string | number>;
+  }>;
+  exemptWhenJoinedFrom?: string[];
+  note?: string;
+}
+
 export interface DataSourceRuleset {
   activeFilters: ActiveFilterRule[];
   canonicalColumns: CanonicalColumnRule[];
   hiddenColumns: HiddenColumnRule[];
   requiredGroupBy: RequiredGroupByRule[];
   enumMappings: EnumMappingRule[];
+  existsRules?: ExistsRule[];
 }
 
 export interface DataSourceRulesetPayload {

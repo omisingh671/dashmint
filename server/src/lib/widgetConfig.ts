@@ -76,7 +76,8 @@ export const widgetQueryConfigSchema = z.object({
         fromTable: z.string().optional(),
         fromColumn: z.string().min(1),
         relatedTable: z.string().min(1),
-        toColumn: z.string().min(1)
+        toColumn: z.string().min(1),
+        preAggregate: z.boolean().optional()
       })
     )
     .optional(),
@@ -100,7 +101,11 @@ export const widgetQueryConfigSchema = z.object({
         field: z.string().min(1),
         label: z.string().optional(),
         function: z.enum(['SUM', 'COUNT', 'COUNT_DISTINCT', 'AVG', 'MIN', 'MAX', 'NONE']),
-        format: z.string().optional()
+        format: z.string().optional(),
+        expression: z.object({
+          op: z.enum(['sub', 'add']),
+          rightField: z.string().min(1).max(64)
+        }).strict().optional()
       })
     )
     .optional(),

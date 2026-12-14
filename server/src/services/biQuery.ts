@@ -8,13 +8,13 @@ import type { CsvQuery, CsvRows } from './csv.js';
 import type { FilterPathBinding, SameLineFilterGroup, SqlFilterBinding, WidgetRelation } from '../lib/widgetConfig.js';
 import { findRelatedFilterPaths, isFilterPathConnected, relationKey, usesCompositeFilterKey } from './filterPaths.js';
 import { exactDeltaPercent } from './decimalComparison.js';
-import { checkMeasureFields, getMeasureRevision, measureAggregation, measureBusinessDate, measureFilters, ratioExpression, verifyMeasureGrain, MeasureReviewRequired, type MeasureDefinition } from './semanticMeasures.js';
+import { checkMeasureFields, getMeasureRevision, measureAggregation, measureBusinessDate, measureFilters, measureValueSql, numericMeasureType, ratioExpression, verifyMeasureGrain, MeasureReviewRequired, type MeasureDefinition, type MetricExpression } from './semanticMeasures.js';
 import { completeSnapshotCalendar, planRollingSnapshot, snapshotQuantity, type SnapshotContext } from './rollingSnapshot.js';
 import { bindWidgetSqlParameters, type SqlParameters } from '../lib/sqlParameters.js';
 import { validateReportGrain } from './reportGrain.js';
 import { CurrencyScopeError, currencyCode, exactCurrencyCondition, invalidCurrencyCheck, isCurrencyField, requireValidGroupedCurrencies, resolveMoneyScope } from './currencyScope.js';
 import { traceValues, type WidgetFilterContext, type WidgetFilterTrace } from './widgetFilterContext.js';
-import { buildRuleSqlCondition, parseDataSourceRuleset, resolveRulesetForQuery, type ActiveFilterRule } from './dataSourceRuleset.js';
+import { buildRuleSqlCondition, parseDataSourceRuleset, resolveExistsRulesForQuery, resolveRulesetForQuery, RulesetGrainError, validateRequiredGroupBy, type ActiveFilterRule } from './dataSourceRuleset.js';
 
 export type TimeGrain = 'none' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 export type AggFunction = 'SUM' | 'COUNT' | 'COUNT_DISTINCT' | 'AVG' | 'MIN' | 'MAX' | 'NONE';
@@ -35,6 +35,7 @@ export interface WidgetJoin {
   fromColumn: string;
   relatedTable: string;
   toColumn: string;
+  preAggregate?: boolean;
 }
 
 export interface WidgetDimension {
@@ -53,6 +54,7 @@ export interface WidgetMetric {
   label?: string;
   function: AggFunction;
   format?: string;
+  expression?: MetricExpression;
 }
 
 export interface WidgetFilter {
@@ -435,6 +437,7 @@ async function runWidgetQuery(
       filterPathBindings: [...(definition.filterPaths ?? []), ...(config.filterPathBindings ?? [])],
       metrics: [{ key: config.metrics?.[0]?.key ?? 'metric_val', table: definition.table, field: definition.field,
         function: measureAggregation(definition), label: measure ? `${measure.name} · v${measure.revision}` : undefined,
+        ...(definition.expression ? { expression: definition.expression } : {}),
         format: definition.currencyCode && !definition.denominator ? 'currency' : 'number' }]
     };
   }
@@ -729,12 +732,32 @@ async function runWidgetQuery(
   }
   let sqlFrom = rolling?.from ?? `FROM \`${config.baseTable}\``;
   const joinParams: unknown[] = [];
+  const preAggregatedTables = new Set((config.joins || []).filter(j => j.preAggregate).map(j => j.relatedTable));
+  const preAggMetricAliases = new Map<WidgetMetric, string>();
+  const preAggSubqueryFiltersConsumed = new Set<WidgetFilter>();
+  const preAggSubqueryCurrencyTables = new Set<string>();
+
+  if (preAggregatedTables.size > 0 && rolling) {
+    throw new RulesetGrainError('Pre-aggregated 1:N joins cannot be combined with rolling inventory snapshots.');
+  }
+  for (const dim of dimensions) {
+    if (preAggregatedTables.has(dim.table)) {
+      throw new RulesetGrainError(`Cannot group by '${dim.table}.${dim.field}' on a pre-aggregated 1:N join. Group by the parent table instead.`);
+    }
+  }
+
   const rulesetExplicitPlan = resolveRulesetForQuery(
     dataSourceRuleset,
     config.baseTable,
     config.joins || [],
     validFieldKeys,
     [...(config.filters || []), ...runtimeFilters]
+  );
+  const existsExplicitPlan = resolveExistsRulesForQuery(
+    dataSourceRuleset,
+    config.baseTable,
+    config.joins || [],
+    validFieldKeys
   );
   const appendJoinOnRules = (relatedTable: string, rules: ActiveFilterRule[]) => {
     let clause = '';
@@ -750,6 +773,19 @@ async function runWidgetQuery(
           field: `${rule.table}.${rule.field}`,
           operator: rule.operator,
           ...traceValues(rule.value, undefined, false)
+        });
+      }
+    }
+    for (const ex of existsExplicitPlan.leftJoinExists.get(relatedTable) ?? []) {
+      clause += ` AND ${ex.sql}`;
+      joinParams.push(...ex.params);
+      if (!csv) {
+        filterContext.entries.push({
+          source: 'system',
+          stage: 'rows',
+          field: `${ex.rule.table} -> ${ex.rule.targetTable}`,
+          operator: 'isNotNull',
+          value: ex.rule.note || 'availability check'
         });
       }
     }
@@ -775,10 +811,84 @@ async function runWidgetQuery(
     }
 
     const joinType = join.type === 'INNER' ? 'INNER JOIN' : 'LEFT JOIN';
-    const onExtra = joinType === 'LEFT JOIN'
-      ? appendJoinOnRules(join.relatedTable, rulesetExplicitPlan.leftJoinOnFilters.get(join.relatedTable) ?? [])
-      : '';
-    sqlFrom += ` ${joinType} \`${join.relatedTable}\` ON \`${sourceTable}\`.\`${join.fromColumn}\` = \`${join.relatedTable}\`.\`${join.toColumn}\`${onExtra}`;
+    if (join.preAggregate) {
+      const childMetrics = metrics.filter(m => m.table === join.relatedTable);
+      if (!childMetrics.length) {
+        throw new RulesetGrainError(`Pre-aggregated join to '${join.relatedTable}' requires at least one metric on '${join.relatedTable}'.`);
+      }
+      const subSelects: string[] = [`\`${join.toColumn}\` AS \`__dm_join_key\``];
+      childMetrics.forEach((m, idx) => {
+        const fn = (m.function || 'NONE').toUpperCase();
+        if (!['SUM', 'COUNT', 'MIN', 'MAX'].includes(fn)) {
+          throw new RulesetGrainError(`Pre-aggregated 1:N join to '${join.relatedTable}' only supports SUM, COUNT, MIN, or MAX metrics.`);
+        }
+        if (!validFieldKeys.has(`${m.table}.${m.field}`)) {
+          throw new Error(`Unauthorized or invalid metric column: ${m.table}.${m.field}`);
+        }
+        if (m.expression) {
+          if (fn === 'COUNT' || !validFieldKeys.has(`${m.table}.${m.expression.rightField}`)) {
+            throw new Error(`Invalid metric expression on ${m.table}.${m.field}`);
+          }
+        }
+        const alias = `__dm_pa_${idx}`;
+        preAggMetricAliases.set(m, alias);
+        const valExpr = measureValueSql(m.table, m.field, m.expression, false);
+        subSelects.push(`${fn}(${valExpr}) AS \`${alias}\``);
+      });
+
+      const subFilters = (config.filters || []).filter(f => f.table === join.relatedTable);
+      for (const sf of subFilters) preAggSubqueryFiltersConsumed.add(sf);
+      const { conditions: subConds, params: subParams } = buildWhereParts(subFilters, validFieldKeys, fieldTypeMap);
+      const allSubConds = [...subConds];
+      const allSubParams = [...subParams];
+
+      for (const rule of dataSourceRuleset.activeFilters) {
+        if (rule.table !== join.relatedTable) continue;
+        if (!validFieldKeys.has(`${rule.table}.${rule.field}`)) continue;
+        if (subFilters.some(sf => sf.field === rule.field)) continue;
+        const built = buildRuleSqlCondition(rule);
+        if (!built) continue;
+        allSubConds.push(built.sql);
+        allSubParams.push(...built.params);
+      }
+
+      // Apply currency scope filter inside pre-aggregated subquery when child table has a currency column
+      const rowCurr = currencyFields.get(join.relatedTable);
+      if (rowCurr) {
+        const firstM = childMetrics[0];
+        const fMeta = fieldMetaMap.get(`${firstM.table}.${firstM.field}`);
+        const mFormat = [firstM.format, fMeta?.displayFormat, runtime.format].includes('currency') ? 'currency' : firstM.format || fMeta?.displayFormat;
+        const scope = resolveMoneyScope({
+          metric: firstM,
+          aggregate: (firstM.function || 'SUM').toUpperCase(),
+          format: mFormat,
+          rowCurrency: rowCurr,
+          declaredCode: config.currencyCode,
+          sourceCode: dashboard.dataSource?.currencySymbol,
+          filters: subFilters,
+          groups: []
+        });
+        if (scope?.filter) {
+          if (!validFieldKeys.has(`${scope.filter.table}.${scope.filter.field}`)) {
+            throw new CurrencyScopeError('Make the currency code field visible so the query can apply a currency filter.');
+          }
+          const cond = exactCurrencyCondition(scope.filter);
+          allSubConds.push(cond.sql);
+          allSubParams.push(cond.code);
+          preAggSubqueryCurrencyTables.add(join.relatedTable);
+        }
+      }
+
+      const subWhere = allSubConds.length ? ` WHERE ${allSubConds.join(' AND ')}` : '';
+      const subSql = `(SELECT ${subSelects.join(', ')} FROM \`${join.relatedTable}\`${subWhere} GROUP BY \`${join.toColumn}\`)`;
+      sqlFrom += ` ${joinType} ${subSql} AS \`${join.relatedTable}\` ON \`${sourceTable}\`.\`${join.fromColumn}\` = \`${join.relatedTable}\`.\`__dm_join_key\``;
+      joinParams.push(...allSubParams);
+    } else {
+      const onExtra = joinType === 'LEFT JOIN'
+        ? appendJoinOnRules(join.relatedTable, rulesetExplicitPlan.leftJoinOnFilters.get(join.relatedTable) ?? [])
+        : '';
+      sqlFrom += ` ${joinType} \`${join.relatedTable}\` ON \`${sourceTable}\`.\`${join.fromColumn}\` = \`${join.relatedTable}\`.\`${join.toColumn}\`${onExtra}`;
+    }
     appliedJoins.push({ ...join, fromTable: sourceTable });
     joinedTables.add(join.relatedTable);
   }
@@ -844,12 +954,26 @@ async function runWidgetQuery(
     usedKeys.add(safeKey);
 
     const fn = (metric.function || 'NONE').toUpperCase() as AggFunction;
-    let expr = `\`${metric.table}\`.\`${metric.field}\``;
+    if (metric.expression) {
+      if (fn === 'COUNT' || fn === 'COUNT_DISTINCT' || fn === 'NONE') {
+        throw new Error('Computed arithmetic expressions require SUM, AVG, MIN, or MAX.');
+      }
+      const rightKey = `${metric.table}.${metric.expression.rightField}`;
+      const rightMeta = fieldMetaMap.get(rightKey);
+      if (!validFieldKeys.has(rightKey) || !rightMeta || !numericMeasureType.test(rightMeta.type)) {
+        throw new Error(`Invalid computed expression column: ${rightKey}`);
+      }
+    }
+    let expr = measureValueSql(metric.table, metric.field, metric.expression);
 
-    if (fn === 'COUNT_DISTINCT') {
+    const preAggAlias = preAggMetricAliases.get(metric);
+    if (preAggAlias) {
+      const outerFn = fn === 'COUNT' ? 'SUM' : fn;
+      expr = `${outerFn}(\`${metric.table}\`.\`${preAggAlias}\`)`;
+    } else if (fn === 'COUNT_DISTINCT') {
       expr = `COUNT(DISTINCT \`${metric.table}\`.\`${metric.field}\`)`;
     } else if (['SUM', 'COUNT', 'AVG', 'MIN', 'MAX'].includes(fn)) {
-      expr = `${fn}(\`${metric.table}\`.\`${metric.field}\`)`;
+      expr = `${fn}(${expr})`;
     } else if (fn !== 'NONE') {
       throw new Error(`Invalid aggregation function: ${fn}`);
     } else if (hasAggregation) {
@@ -882,7 +1006,11 @@ async function runWidgetQuery(
       if (!validFieldKeys.has(`${table}.${field}`)) {
         throw new CurrencyScopeError('Make the currency code field visible so the query can apply a currency filter.');
       }
-      currencyFilters.set(`${table}.${field}`, exactCurrencyCondition(scope.filter));
+      if (!preAggSubqueryCurrencyTables.has(table)) {
+        currencyFilters.set(`${table}.${field}`, exactCurrencyCondition(scope.filter));
+      } else if (!csv) {
+        filterContext.entries.push({ source: 'system', stage: 'rows', field: `${table}.${field}`, operator: 'equals', value: scope.filter.code });
+      }
     }
     if (scope?.group) {
       if (runtime.widgetType && runtime.widgetType !== 'table' &&
@@ -906,7 +1034,7 @@ async function runWidgetQuery(
 
   // 3. Build WHERE clause (static filters + relation-propagated runtime slicers + cross-filters + search)
   const filterAnchors = new Set(joinedTables);
-  const directFilters: WidgetFilter[] = [...(config.filters || [])];
+  const directFilters: WidgetFilter[] = (config.filters || []).filter(f => !preAggSubqueryFiltersConsumed.has(f));
   for (const filter of directFilters) {
     if (!joinedTables.has(filter.table)) {
       throw new Error(`Filter table '${filter.table}' is not in this widget's query`);
@@ -1067,16 +1195,19 @@ async function runWidgetQuery(
   if (await usesCompositeFilterKey(() => dbPoolManager.getPool(dataSourceId), activePathRelations)) {
     throw new WidgetFilterApplicabilityError('A selected filter path uses a composite foreign key. Choose a relationship with a single-column key.');
   }
-  await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), config.baseTable, metrics, appliedJoins);
+  await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), config.baseTable, metrics, appliedJoins, preAggregatedTables);
+
+  validateRequiredGroupBy(dataSourceRuleset, dimensions, metrics, [...directFilters, ...runtimeFilters]);
 
   const rulesetWherePlan = resolveRulesetForQuery(
     dataSourceRuleset,
     config.baseTable,
     appliedJoins,
     validFieldKeys,
-    directFilters
+    [...directFilters, ...Array.from(preAggSubqueryFiltersConsumed)]
   );
   for (const rule of rulesetWherePlan.whereFilters) {
+    if (preAggregatedTables.has(rule.table)) continue;
     const wf: WidgetFilter = {
       table: rule.table,
       field: rule.field,
@@ -1085,6 +1216,20 @@ async function runWidgetQuery(
     };
     systemRulesetFilters.add(wf);
     directFilters.push(wf);
+  }
+
+  for (const ex of existsExplicitPlan.whereExists) {
+    existsConditions.push(ex.sql);
+    existsParams.push(...ex.params);
+    if (!csv) {
+      filterContext.entries.push({
+        source: 'system',
+        stage: rolling ? 'snapshotRows' : 'rows',
+        field: `${ex.rule.table} -> ${ex.rule.targetTable}`,
+        operator: 'isNotNull',
+        value: ex.rule.note || 'availability check'
+      });
+    }
   }
 
   const { conditions: builtConditions, params: builtParams, applied: appliedDirectFilters } = buildWhereParts(directFilters, validFieldKeys, fieldTypeMap);

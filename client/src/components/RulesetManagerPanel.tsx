@@ -30,6 +30,7 @@ import {
   type CanonicalColumnRule,
   type DataSourceRuleset,
   type EnumMappingRule,
+  type ExistsRule,
   type HiddenColumnRule,
   type RecalibrateDashboardResult,
   type RequiredGroupByRule
@@ -40,7 +41,8 @@ const EMPTY_RULESET: DataSourceRuleset = {
   canonicalColumns: [],
   hiddenColumns: [],
   requiredGroupBy: [],
-  enumMappings: []
+  enumMappings: [],
+  existsRules: []
 };
 
 const inputClass =
@@ -78,6 +80,10 @@ function mergeRulesets(base: DataSourceRuleset, incoming: DataSourceRuleset): Da
     enumMappings: dedupe(
       [...base.enumMappings, ...incoming.enumMappings],
       e => `${e.table}.${e.field}:${e.exactValue}:${e.alias}`
+    ),
+    existsRules: dedupe(
+      [...(base.existsRules ?? []), ...(incoming.existsRules ?? [])],
+      ex => `${ex.table}->${ex.targetTable}`
     )
   };
 }
@@ -580,6 +586,37 @@ export default function RulesetManagerPanel({
             <button type="button" className={secondaryBtnClass} onClick={addActiveFilter}>
               <Plus className="h-3.5 w-3.5" /> Add Filter
             </button>
+          </div>
+        )}
+
+        {(ruleset.existsRules?.length ?? 0) > 0 && (
+          <div className="space-y-1.5 pt-2 border-t border-card-border">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-text-muted">
+              Cross-Table Availability EXISTS Rules ({ruleset.existsRules?.length ?? 0})
+            </div>
+            <ul className="space-y-1 text-xs">
+              {(ruleset.existsRules ?? []).map((ex: ExistsRule, idx: number) => (
+                <li key={`${ex.table}-${ex.targetTable}-${idx}`} className="flex items-center justify-between gap-2 rounded-lg border border-card-border bg-card-bg px-2.5 py-1.5">
+                  <span className="font-mono text-text-main">
+                    <strong>{ex.table}</strong> requires <strong>{ex.targetTable}</strong> ({ex.conditions.map(c => `${c.field} ${c.operator} ${c.value ?? ''}`).join(' AND ')})
+                    {ex.exemptWhenJoinedFrom?.length ? <span className="font-sans text-text-muted"> · skip from {ex.exemptWhenJoinedFrom.join(', ')}</span> : null}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remove EXISTS rule ${ex.table} -> ${ex.targetTable}`}
+                    className="text-text-muted hover:text-danger-ink cursor-pointer"
+                    onClick={() =>
+                      updateRuleset(cur => ({
+                        ...cur,
+                        existsRules: (cur.existsRules ?? []).filter((_, i) => i !== idx)
+                      }))
+                    }
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </div>
