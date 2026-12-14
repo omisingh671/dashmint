@@ -1,13 +1,15 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { EChartsOption, ECElementEvent } from 'echarts';
-import { AlertCircle, Filter } from 'lucide-react';
+import { AlertCircle, ChevronRight, Filter, Layers, Table2 } from 'lucide-react';
 import EChartBox from './EChartBox';
+import DrillThroughDialog from './DrillThroughDialog';
 import WidgetFilterInspector from './WidgetFilterInspector';
 import {
   DashboardWidgetModel,
   TimeGrain,
+  WidgetFilter,
   WidgetQueryConfig,
   WidgetQueryResult,
   WidgetVisualConfig,
@@ -42,10 +44,25 @@ interface ChartWidgetProps {
   height?: number;
   currencySymbol?: string;
   interactive?: boolean;
+  dashboardId?: string;
+  pageId?: string;
+  canReadDetail?: boolean;
+  runtimeSlicers?: WidgetFilter[];
+  runtimeCrossFilters?: WidgetFilter[];
 }
 
 export default function ChartWidget({
-  widget, result, isLoading, height = 280, currencySymbol: defaultCurrency = '$', interactive = true
+  widget,
+  result,
+  isLoading,
+  height = 280,
+  currencySymbol: defaultCurrency = '$',
+  interactive = true,
+  dashboardId,
+  pageId,
+  canReadDetail = false,
+  runtimeSlicers = [],
+  runtimeCrossFilters = []
 }: ChartWidgetProps) {
   const queryConfig = safeParseJson<WidgetQueryConfig>(widget.queryConfigJson, { baseTable: '' });
   const visual = safeParseJson<WidgetVisualConfig>(widget.visualConfigJson, {});
@@ -53,6 +70,31 @@ export default function ChartWidget({
   const toggleCrossFilter = useBiFilterStore((s) => s.toggleCrossFilter);
   const timeGrainOverrides = useBiFilterStore((s) => s.timeGrainOverrides);
   const setWidgetTimeGrain = useBiFilterStore((s) => s.setWidgetTimeGrain);
+  const drillPaths = useBiFilterStore((s) => s.drillPaths);
+  const pushDrillStep = useBiFilterStore((s) => s.pushDrillStep);
+  const popDrillToLevel = useBiFilterStore((s) => s.popDrillToLevel);
+  const clearDrillPath = useBiFilterStore((s) => s.clearDrillPath);
+
+  const widgetDrillPath = drillPaths[widget.id] ?? [];
+  const hierarchyLevels = queryConfig.drillHierarchy ?? [];
+  const hasHierarchyDrill = interactive && !queryConfig.customSql && hierarchyLevels.length > 1;
+  const startGrain = queryConfig.dimensions?.[0]?.timeGrain;
+  const hasTimeDrill = interactive && !queryConfig.customSql && Boolean(startGrain && ['year', 'quarter', 'month', 'week'].includes(startGrain));
+  const canDrillFurther =
+    (hasHierarchyDrill && widgetDrillPath.length < hierarchyLevels.length - 1) ||
+    (hasTimeDrill && widgetDrillPath.length < (startGrain === 'week' ? 1 : startGrain === 'year' ? 3 : startGrain === 'quarter' ? 2 : 1));
+
+  const [clickMode, setClickMode] = useState<'auto' | 'crossFilter' | 'drill' | 'detail'>('auto');
+  const [detailTarget, setDetailTarget] = useState<{ open: boolean; value?: string }>({ open: false });
+
+  const resolvedMode: 'crossFilter' | 'drill' | 'detail' =
+    clickMode !== 'auto'
+      ? clickMode
+      : hasHierarchyDrill
+        ? 'drill'
+        : startGrain && startGrain !== 'none'
+          ? 'drill'
+          : 'crossFilter';
 
   const dimCol = result?.columns.find(c => c.role === 'dimension') || queryConfig.dimensions?.[0];
   const metricCols = useMemo(
@@ -60,7 +102,7 @@ export default function ChartWidget({
     [result?.columns]
   );
   const primaryDimConfig = queryConfig.dimensions?.[0];
-  const canGroupTime = interactive && !queryConfig.customSql && !result?.snapshot?.fromDate &&
+  const canGroupTime = interactive && !queryConfig.customSql && !result?.snapshot?.fromDate && !widgetDrillPath.length &&
     primaryDimConfig?.timeGrain && primaryDimConfig.timeGrain !== 'none';
 
   const activeTimeGrain: TimeGrain =
@@ -266,10 +308,25 @@ export default function ChartWidget({
 
   const handlePointClick = (params: ECElementEvent) => {
     if (!interactive || queryConfig.customSql || !primaryDimConfig) return;
-    // Time-bucket formatted labels (e.g. "2026-06" or "2026-Q2") aren't direct column equals; cross-filter raw categorical dims
-    if (primaryDimConfig.timeGrain && primaryDimConfig.timeGrain !== 'none') return;
     const clickedVal = params.name;
     if (!clickedVal || clickedVal === 'Unknown') return;
+
+    if (resolvedMode === 'detail' && canReadDetail && dashboardId && pageId) {
+      setDetailTarget({ open: true, value: clickedVal });
+      return;
+    }
+
+    if (resolvedMode === 'drill' && canDrillFurther) {
+      pushDrillStep(widget.id, {
+        value: clickedVal,
+        label: (dimCol && 'displayName' in dimCol ? dimCol.displayName : dimCol?.label) || primaryDimConfig.label || widget.title
+      });
+      return;
+    }
+
+    // Time-bucket formatted labels (e.g. "2026-06" or "2026-Q2") aren't direct column equals; cross-filter raw categorical dims
+    if (primaryDimConfig.timeGrain && primaryDimConfig.timeGrain !== 'none') return;
+    if (widgetDrillPath.length > 0) return;
 
     toggleCrossFilter({
       table: primaryDimConfig.table,
@@ -280,15 +337,22 @@ export default function ChartWidget({
     });
   };
 
+  const showDetailButton = interactive && !queryConfig.customSql && canReadDetail && Boolean(dashboardId && pageId);
+
   return (
     <div className="bg-card-bg border border-card-border rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow h-full flex flex-col">
       <div className="flex items-start justify-between gap-3 mb-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <h3 className="text-sm font-black text-text-main tracking-tight truncate">{widget.title}</h3>
             {isSourceOfCrossFilter && (
               <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-accent-soft text-accent-ink border border-accent-line px-2 py-0.5 rounded-full shrink-0">
                 <Filter className="h-2.5 w-2.5" /> Filtering
+              </span>
+            )}
+            {(hasHierarchyDrill || hasTimeDrill) && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-surface-subtle text-text-muted border border-card-border px-2 py-0.5 rounded-full shrink-0">
+                <Layers className="h-2.5 w-2.5" aria-hidden="true" /> Drillable
               </span>
             )}
           </div>
@@ -297,25 +361,96 @@ export default function ChartWidget({
           )}
         </div>
 
-        {canGroupTime && visual.allowTimeGrainToggle !== false && (
-          <div className="flex items-center gap-1 bg-surface-hover p-0.5 rounded-lg border border-card-border shrink-0">
-            {(['day', 'week', 'month'] as TimeGrain[]).map((g) => (
-              <button
-                key={g}
-                type="button"
-                onClick={() => setWidgetTimeGrain(widget.id, g)}
-                className={`px-2 py-0.5 rounded-md text-[10px] font-bold capitalize cursor-pointer transition-all ${
-                  activeTimeGrain === g
-                    ? 'bg-card-bg text-accent shadow-xs'
-                    : 'text-text-muted hover:text-text-main'
-                }`}
-              >
-                {g}
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+          {(hasHierarchyDrill || hasTimeDrill || showDetailButton) && (
+            <div role="group" aria-label={`Click interaction mode for ${widget.title}`} className="flex items-center gap-0.5 bg-surface-hover p-0.5 rounded-lg border border-card-border">
+              {(hasHierarchyDrill || hasTimeDrill) && (
+                <button
+                  type="button"
+                  aria-pressed={resolvedMode === 'drill'}
+                  onClick={() => setClickMode('drill')}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-all ${
+                    resolvedMode === 'drill' ? 'bg-card-bg text-accent shadow-xs' : 'text-text-muted hover:text-text-main'
+                  }`}
+                >
+                  Drill
+                </button>
+              )}
+              {(!primaryDimConfig?.timeGrain || primaryDimConfig.timeGrain === 'none') && widgetDrillPath.length === 0 && (
+                <button
+                  type="button"
+                  aria-pressed={resolvedMode === 'crossFilter'}
+                  onClick={() => setClickMode('crossFilter')}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-all ${
+                    resolvedMode === 'crossFilter' ? 'bg-card-bg text-accent shadow-xs' : 'text-text-muted hover:text-text-main'
+                  }`}
+                >
+                  Filter
+                </button>
+              )}
+              {showDetailButton && (
+                <button
+                  type="button"
+                  onClick={() => setDetailTarget({ open: true })}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold text-text-muted hover:text-text-main cursor-pointer"
+                >
+                  <Table2 className="h-3 w-3" aria-hidden="true" /> Rows<span className="sr-only"> for {widget.title}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {canGroupTime && visual.allowTimeGrainToggle !== false && (
+            <div className="flex items-center gap-1 bg-surface-hover p-0.5 rounded-lg border border-card-border shrink-0">
+              {(['day', 'week', 'month'] as TimeGrain[]).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => setWidgetTimeGrain(widget.id, g)}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold capitalize cursor-pointer transition-all ${
+                    activeTimeGrain === g
+                      ? 'bg-card-bg text-accent shadow-xs'
+                      : 'text-text-muted hover:text-text-main'
+                  }`}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
+
+      {widgetDrillPath.length > 0 && (
+        <nav aria-label={`Drill-down breadcrumb for ${widget.title}`} className="mb-2 flex flex-wrap items-center gap-1 rounded-lg border border-card-border bg-surface-subtle px-2.5 py-1 text-[11px]">
+          <button
+            type="button"
+            onClick={() => clearDrillPath(widget.id)}
+            className="font-bold text-accent hover:underline cursor-pointer"
+          >
+            All
+          </button>
+          {widgetDrillPath.map((step, idx) => (
+            <React.Fragment key={`${step.value}-${idx}`}>
+              <ChevronRight className="h-3 w-3 text-text-muted" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => popDrillToLevel(widget.id, idx + 1)}
+                className="font-semibold text-text-main hover:underline cursor-pointer"
+              >
+                {step.value}
+              </button>
+            </React.Fragment>
+          ))}
+          <button
+            type="button"
+            onClick={() => clearDrillPath(widget.id)}
+            className="ml-auto font-semibold text-text-muted hover:text-text-main cursor-pointer"
+          >
+            Reset
+          </button>
+        </nav>
+      )}
 
       <div className="flex-1 min-h-0 flex items-center justify-center">
         {isLoading ? (
@@ -344,6 +479,21 @@ export default function ChartWidget({
       )}
       {!isLoading && !result?.error && result?.filterContext && (
         <div className="mt-3"><WidgetFilterInspector title={widget.title} context={result.filterContext} /></div>
+      )}
+      {showDetailButton && dashboardId && pageId && (
+        <DrillThroughDialog
+          isOpen={detailTarget.open}
+          onClose={() => setDetailTarget({ open: false })}
+          dashboardId={dashboardId}
+          pageId={pageId}
+          widgetId={widget.id}
+          widgetTitle={widget.title}
+          currencySymbol={currencySymbol}
+          clickedValue={detailTarget.value ?? (isSourceOfCrossFilter ? crossFilter?.value : undefined)}
+          drillPath={widgetDrillPath}
+          runtimeSlicers={runtimeSlicers}
+          runtimeCrossFilters={runtimeCrossFilters}
+        />
       )}
     </div>
   );

@@ -43,6 +43,19 @@ export type WidgetRelation = z.infer<typeof widgetRelationSchema>;
 export type SameLineFilterGroup = z.infer<typeof sameLineFilterGroupSchema>;
 export type FilterPathBinding = z.infer<typeof filterPathBindingSchema>;
 
+const drillLevelSchema = z.object({
+  table: z.string().min(1),
+  field: z.string().min(1),
+  label: z.string().optional(),
+  join: z.object({
+    type: z.enum(['LEFT', 'INNER']).default('LEFT'),
+    fromTable: z.string().optional(),
+    fromColumn: z.string().min(1),
+    relatedTable: z.string().min(1),
+    toColumn: z.string().min(1)
+  }).optional()
+}).strict();
+
 export const widgetQueryConfigSchema = z.object({
   baseTable: z.string().min(1),
   measureRevisionId: z.string().uuid().optional(),
@@ -55,6 +68,7 @@ export const widgetQueryConfigSchema = z.object({
   }).strict()).max(16).optional(),
   valueField: z.string().optional(),
   labelField: z.string().optional(),
+  drillHierarchy: z.array(drillLevelSchema).max(5).optional(),
   joins: z
     .array(
       z.object({

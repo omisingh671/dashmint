@@ -22,7 +22,7 @@ export interface CsvRows {
   rows: ReadonlyArray<Record<string, unknown>>;
 }
 
-function csvCell(value: unknown, spreadsheet: boolean) {
+export function csvCell(value: unknown, spreadsheet: boolean) {
   let text = value instanceof Date ? value.toISOString() : String(value ?? '');
   if (spreadsheet) {
     if (value === null || value === undefined) text = '\\N';

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import prisma from '../lib/prisma.js';
 import { authenticateToken, requireGlobalRole, type AuthenticatedRequest } from '../middleware/auth.js';
 import { executeWidgetQuery } from '../services/biQuery.js';
+import { authorizedQueryCache } from '../services/queryCache.js';
 import { decimalEvidence, measureDefinitionSchema } from '../services/semanticMeasures.js';
 import { readReportSqlInputs } from '../lib/sqlParameters.js';
 import { assertSafeReadOnlySelectSql } from '../lib/sqlSafety.js';
@@ -32,6 +33,18 @@ import {
 
 const router = Router();
 router.use(authenticateToken, requireGlobalRole([GlobalRole.SUPER_ADMIN]));
+
+router.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.on('finish', () => {
+      const dashId = req.path.split('/').filter(Boolean)[0];
+      if (res.statusCode < 400 && dashId) {
+        authorizedQueryCache.invalidateDashboard(dashId);
+      }
+    });
+  }
+  next();
+});
 
 const publishSchema = z.object({
   name: z.string().trim().min(1).max(120),

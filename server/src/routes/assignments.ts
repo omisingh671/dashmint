@@ -3,6 +3,7 @@ import prisma from '../lib/prisma.js';
 import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
 import { GlobalRole } from '@prisma/client';
+import { authorizedQueryCache } from '../services/queryCache.js';
 
 const router = Router();
 
@@ -88,6 +89,7 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> 
       `Super admin assigned dashboard ${assignment.dashboard.name} to ${assignment.user.email} with permissions: ${permissionsJson}`,
       req.ip
     );
+    authorizedQueryCache.invalidateDashboard(dashboardId);
 
     return res.json(assignment);
   } catch (error) {
@@ -116,6 +118,7 @@ router.delete('/:id', async (req: AuthenticatedRequest, res: Response): Promise<
     await prisma.dashboardAssignment.delete({
       where: { id }
     });
+    authorizedQueryCache.invalidateDashboard(assignment.dashboardId);
 
     await createAuditLog(
       req.user!.id,

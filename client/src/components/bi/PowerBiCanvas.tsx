@@ -78,6 +78,7 @@ interface PowerBiCanvasProps {
   models: SchemaModelMeta[];
   relations: TableRelationMeta[];
   canExport: boolean;
+  canReadDetail?: boolean;
   isSuperAdmin: boolean;
   headerActions?: React.ReactNode;
 }
@@ -109,6 +110,7 @@ export default function PowerBiCanvas({
   models,
   relations,
   canExport,
+  canReadDetail = true,
   isSuperAdmin,
   headerActions
 }: PowerBiCanvasProps) {
@@ -178,6 +180,7 @@ export default function PowerBiCanvas({
   const dropdownSelections = useBiFilterStore((s) => s.dropdownSelections);
   const crossFilter = useBiFilterStore((s) => s.crossFilter);
   const timeGrainOverrides = useBiFilterStore((s) => s.timeGrainOverrides);
+  const drillPaths = useBiFilterStore((s) => s.drillPaths);
 
   const pageRailRef = useRef<HTMLDivElement>(null);
   const pageTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -322,13 +325,15 @@ export default function PowerBiCanvas({
       pageId: activePage?.id,
       widgets: widgets.map(w => {
         const override = timeGrainOverrides[w.id];
+        const drillPath = drillPaths[w.id];
         const config = override ? safeParseJson<WidgetQueryConfig | null>(w.queryConfigJson, null) : null;
         const grain = config?.dimensions?.[0]?.timeGrain;
         return {
           id: w.id,
           runtime: {
             includeComparison: w.type === 'kpi',
-            timeGrain: grain && grain !== 'none' && !config?.customSql ? override : undefined
+            timeGrain: grain && grain !== 'none' && !config?.customSql && !drillPath?.length ? override : undefined,
+            ...(drillPath?.length ? { drillPath } : {})
           }
         };
       }),
@@ -337,7 +342,7 @@ export default function PowerBiCanvas({
         crossFilters: runtimeCrossFilters
       }
     };
-  }, [dashboardId, activePage?.id, widgets, runtimeSlicers, runtimeCrossFilters, timeGrainOverrides]);
+  }, [dashboardId, activePage?.id, widgets, runtimeSlicers, runtimeCrossFilters, timeGrainOverrides, drillPaths]);
 
   const { data: batchRes, isLoading, isFetching, isPlaceholderData, isError, refetch } = useQuery<{
     results: Record<string, WidgetQueryResult>;
@@ -349,7 +354,8 @@ export default function PowerBiCanvas({
       widgets.map(w => w.id),
       runtimeSlicers,
       runtimeCrossFilters,
-      timeGrainOverrides
+      timeGrainOverrides,
+      drillPaths
     ],
     queryFn: () =>
       api
@@ -664,7 +670,18 @@ export default function PowerBiCanvas({
             viewerScope={viewerScope}
           />
         ) : (
-          <ChartWidget widget={w} result={result} isLoading={widgetLoading} height={chartHeight} currencySymbol={currencySymbol} />
+          <ChartWidget
+            widget={w}
+            result={result}
+            isLoading={widgetLoading}
+            height={chartHeight}
+            currencySymbol={currencySymbol}
+            dashboardId={dashboardId}
+            pageId={activePage?.id}
+            canReadDetail={canReadDetail}
+            runtimeSlicers={runtimeSlicers}
+            runtimeCrossFilters={runtimeCrossFilters}
+          />
         )}
       </div>
     );

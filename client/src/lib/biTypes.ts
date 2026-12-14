@@ -76,6 +76,18 @@ export interface SqlParameter {
   binding?: { table: string; field: string; part: 'value' | 'from' | 'to' };
 }
 
+export interface DrillHierarchyLevel {
+  table: string;
+  field: string;
+  label?: string;
+  join?: WidgetJoin;
+}
+
+export interface DrillStep {
+  value: string;
+  label?: string;
+}
+
 export interface WidgetQueryConfig {
   measureRevisionId?: string;
   sqlParameters?: SqlParameter[];
@@ -86,6 +98,7 @@ export interface WidgetQueryConfig {
   customSql?: string;
   valueField?: string;
   labelField?: string;
+  drillHierarchy?: DrillHierarchyLevel[];
   joins?: WidgetJoin[];
   dimensions?: WidgetDimension[];
   metrics?: WidgetMetric[];

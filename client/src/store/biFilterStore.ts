@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { DatePreset, TimeGrain, computeDatePresetRange } from '@/lib/biTypes';
+import { DatePreset, DrillStep, TimeGrain, computeDatePresetRange } from '@/lib/biTypes';
 
 export interface CrossFilterState {
   table: string;
@@ -22,6 +22,7 @@ interface BiFilterStore {
   dropdownSelections: Record<string, string[]>;
   crossFilter: CrossFilterState | null;
   timeGrainOverrides: Record<string, TimeGrain>;
+  drillPaths: Record<string, DrillStep[]>;
 
   initForDashboard: (dashboardId: string, defaultPreset?: DatePreset) => void;
   hydrateForDashboard: (
@@ -42,6 +43,9 @@ interface BiFilterStore {
   toggleCrossFilter: (cf: CrossFilterState) => void;
   clearCrossFilter: () => void;
   setWidgetTimeGrain: (widgetId: string, grain: TimeGrain) => void;
+  pushDrillStep: (widgetId: string, step: DrillStep) => void;
+  popDrillToLevel: (widgetId: string, levelCount: number) => void;
+  clearDrillPath: (widgetId: string) => void;
   resetAllFilters: (defaultPreset?: DatePreset) => void;
 }
 
@@ -52,6 +56,7 @@ export const useBiFilterStore = create<BiFilterStore>((set, get) => ({
   dropdownSelections: {},
   crossFilter: null,
   timeGrainOverrides: {},
+  drillPaths: {},
 
   initForDashboard: (dashboardId, defaultPreset = 'all') => {
     if (get().activeDashboardId === dashboardId) return;
@@ -62,7 +67,8 @@ export const useBiFilterStore = create<BiFilterStore>((set, get) => ({
       roleDateRanges: {},
       dropdownSelections: {},
       crossFilter: null,
-      timeGrainOverrides: {}
+      timeGrainOverrides: {},
+      drillPaths: {}
     });
   },
 
@@ -74,7 +80,8 @@ export const useBiFilterStore = create<BiFilterStore>((set, get) => ({
       roleDateRanges: initial.roleDateRanges ?? {},
       dropdownSelections: initial.dropdownSelections ?? {},
       crossFilter: initial.crossFilter ?? null,
-      timeGrainOverrides: initial.timeGrainOverrides ?? {}
+      timeGrainOverrides: initial.timeGrainOverrides ?? {},
+      drillPaths: {}
     });
   },
 
@@ -134,13 +141,41 @@ export const useBiFilterStore = create<BiFilterStore>((set, get) => ({
     }));
   },
 
+  pushDrillStep: (widgetId, step) => {
+    set((state) => ({
+      drillPaths: {
+        ...state.drillPaths,
+        [widgetId]: [...(state.drillPaths[widgetId] ?? []), step]
+      }
+    }));
+  },
+
+  popDrillToLevel: (widgetId, levelCount) => {
+    set((state) => {
+      const next = (state.drillPaths[widgetId] ?? []).slice(0, Math.max(0, levelCount));
+      const updated = { ...state.drillPaths };
+      if (next.length === 0) delete updated[widgetId];
+      else updated[widgetId] = next;
+      return { drillPaths: updated };
+    });
+  },
+
+  clearDrillPath: (widgetId) => {
+    set((state) => {
+      const updated = { ...state.drillPaths };
+      delete updated[widgetId];
+      return { drillPaths: updated };
+    });
+  },
+
   resetAllFilters: (defaultPreset = 'all') => {
     const range = computeDatePresetRange(defaultPreset);
     set({
       dateRange: { preset: defaultPreset, ...range },
       roleDateRanges: {},
       dropdownSelections: {},
-      crossFilter: null
+      crossFilter: null,
+      drillPaths: {}
     });
   }
 }));

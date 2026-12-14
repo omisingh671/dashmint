@@ -24,34 +24,52 @@ interface QueryParams {
 
 class ConnectionPoolManager {
   private pools = new Map<string, { raw: RawPool; promise: Pool }>();
+  private pending = new Map<string, Promise<{ raw: RawPool; promise: Pool }>>();
 
   private async getConnectionPools(dataSourceId: string) {
     const existing = this.pools.get(dataSourceId);
     if (existing) return existing;
 
-    const connInfo = await prisma.dataSource.findUnique({
-      where: { id: dataSourceId }
-    });
+    const inflight = this.pending.get(dataSourceId);
+    if (inflight) return inflight;
 
-    if (!connInfo) {
-      throw new Error(`No data source configured for ID ${dataSourceId}`);
+    const initPromise = (async () => {
+      const connInfo = await prisma.dataSource.findUnique({
+        where: { id: dataSourceId }
+      });
+
+      if (!connInfo) {
+        throw new Error(`No data source configured for ID ${dataSourceId}`);
+      }
+
+      const raw = createReadOnlyCustomerPool({
+        host: connInfo.host,
+        port: connInfo.port,
+        user: connInfo.username,
+        password: decrypt(connInfo.password),
+        database: connInfo.database,
+        sslEnabled: connInfo.sslEnabled
+      });
+
+      const pools = { raw, promise: raw.promise() };
+      this.pools.set(dataSourceId, pools);
+      return pools;
+    })();
+
+    this.pending.set(dataSourceId, initPromise);
+    try {
+      return await initPromise;
+    } finally {
+      this.pending.delete(dataSourceId);
     }
+  }
 
-    const initialized = this.pools.get(dataSourceId);
-    if (initialized) return initialized;
-
-    const raw = createReadOnlyCustomerPool({
-      host: connInfo.host,
-      port: connInfo.port,
-      user: connInfo.username,
-      password: decrypt(connInfo.password),
-      database: connInfo.database,
-      sslEnabled: connInfo.sslEnabled
-    });
-
-    const pools = { raw, promise: raw.promise() };
-    this.pools.set(dataSourceId, pools);
-    return pools;
+  getStats() {
+    return {
+      activePoolCount: this.pools.size,
+      inFlightInits: this.pending.size,
+      dataSourceIds: [...this.pools.keys()]
+    };
   }
 
   async getPool(dataSourceId: string) {

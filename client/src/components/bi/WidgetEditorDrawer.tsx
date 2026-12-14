@@ -515,7 +515,8 @@ export default function WidgetEditorDrawer({
     return {
       ...queryConfig, currencyCode: declaredCode, sameLineFilterGroups: filterGroups,
       measureRevisionId: type === 'table' ? undefined : measureRevisionId || undefined,
-      filterPathBindings: saved?.filterPathBindings
+      filterPathBindings: saved?.filterPathBindings,
+      drillHierarchy: saved?.drillHierarchy
     };
   };
 

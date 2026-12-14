@@ -261,15 +261,20 @@ export function buildDeterministicRecommendations(params: {
   }
 
   const nonNoise = models.filter(m => !isAuditOrNoise(m.name));
+  const scoreCandidate = (m: VisibleModel) => {
+    const rows = rowCounts.get(m.name) ?? 0;
+    return (
+      (rows > 5_000_000 ? -20 : 0) +
+      (m.fields.some(f => f.displayFormat === 'currency') ? 5 : 0) +
+      (m.fields.some(f => f.semanticRole === 'metric') ? 3 : 0) +
+      (m.fields.some(f => isDateField(f)) ? 2 : 0) +
+      (relations.some(r => r.fromTable === m.name && r.toTable !== m.name) ? 4 : 0) +
+      (rows > 0 ? 3 : 0)
+    );
+  };
   const candidates = (nonNoise.length > 0 ? nonNoise : models)
     .slice()
-    .sort((a, b) => {
-      const aRows = rowCounts.get(a.name) ?? 0;
-      const bRows = rowCounts.get(b.name) ?? 0;
-      const aScore = (aRows > 5_000_000 ? -20 : 0) + (a.fields.some(f => f.displayFormat === 'currency') ? 5 : 0) + (aRows > 0 ? 3 : 0);
-      const bScore = (bRows > 5_000_000 ? -20 : 0) + (b.fields.some(f => f.displayFormat === 'currency') ? 5 : 0) + (bRows > 0 ? 3 : 0);
-      return bScore - aScore;
-    });
+    .sort((a, b) => scoreCandidate(b) - scoreCandidate(a));
 
   const items: CandidateRecommendationInput[] = [];
   const overviewPage = isExplorationMode ? 'Schema Exploration' : 'Executive Overview';
@@ -589,8 +594,8 @@ export function buildDeterministicRecommendations(params: {
       });
     }
 
-    // Joined parent ranking on primary fact table (e.g., Top Partners / Organizations / Courses)
-    if (idx === 0 && pk) {
+    // Joined parent ranking on primary fact tables (e.g., Top Partners / Organizations / Warehouses)
+    if (pk) {
       const rel = relations.find(r => r.fromTable === model.name && r.toTable !== model.name);
       const parent = rel ? models.find(m => m.name === rel.toTable) : undefined;
       const parentLabel = parent ? pickLabelField(parent) : undefined;
@@ -604,12 +609,19 @@ export function buildDeterministicRecommendations(params: {
           relatedTable: rel.toTable,
           toColumn: rel.toColumn
         };
+        const childDrillField = catField || pickLabelField(model);
+        const drillHierarchy = childDrillField
+          ? [
+              { table: parent.name, field: parentLabel.name, label: parent.displayName, join: joinStep },
+              { table: model.name, field: childDrillField.name, label: childDrillField.displayName }
+            ]
+          : undefined;
         items.push({
           kind: 'chart',
           pageName,
           title: `Top 10 ${parent.displayName} by ${isMoney ? moneyField!.displayName : model.displayName}`,
           purpose: `Ranks ${parent.displayName} entities by ${isMoney ? moneyField!.displayName : `${model.displayName} count`} via safe 1-hop LEFT JOIN.`,
-          calculation: `${isMoney ? 'SUM' : 'COUNT_DISTINCT'}(${model.name}.${metricTarget.name}) grouped by ${parent.name}.${parentLabel.name}`,
+          calculation: `${isMoney ? 'SUM' : 'COUNT_DISTINCT'}(${model.name}.${metricTarget.name}) grouped by ${parent.name}.${parentLabel.name}${drillHierarchy ? ` (drill-down: ${parent.displayName} → ${childDrillField!.displayName})` : ''}`,
           assumptions: `Uses LEFT JOIN from ${model.name} to ${parent.name} to avoid dropping orphan records.`,
           confidence: 0.83,
           source: sourceTag,
@@ -637,6 +649,7 @@ export function buildDeterministicRecommendations(params: {
                 format: isMoney ? 'currency' : 'number'
               }],
               filters: baseFilters,
+              ...(drillHierarchy ? { drillHierarchy } : {}),
               sortBy: 'metric_val',
               sortOrder: 'DESC',
               limit: 10

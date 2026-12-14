@@ -121,6 +121,7 @@ export default function DashboardPortalHome() {
           models={visibleModels}
           relations={relations}
           canExport={hasExportPermission}
+          canReadDetail={canReadDetail}
           isSuperAdmin={isSuperAdmin}
           headerActions={
             <>

@@ -1,7 +1,7 @@
 import prisma from '../lib/prisma.js';
 import { escapeId } from 'mysql2/promise';
 import type { RowDataPacket } from 'mysql2';
-import { pagination, readSnapshot } from '../lib/customerMysql.js';
+import { pagination, QueryCancelledError, readSnapshot } from '../lib/customerMysql.js';
 import { dbPoolManager } from './query.js';
 import { executeCustomSqlReport, prepareCustomSqlReport, readCustomSqlKpi, SqlKpiReviewRequired, WidgetSortError, type SqlOutputFilter } from './customSql.js';
 import type { CsvQuery, CsvRows } from './csv.js';
@@ -72,6 +72,7 @@ export interface WidgetQueryConfig {
   customSql?: string;
   valueField?: string;
   labelField?: string;
+  drillHierarchy?: Array<{ table: string; field: string; label?: string; join?: WidgetJoin }>;
   joins?: WidgetJoin[];
   dimensions?: WidgetDimension[];
   metrics?: WidgetMetric[];
@@ -82,6 +83,48 @@ export interface WidgetQueryConfig {
   sortOrder?: 'ASC' | 'DESC';
   limit?: number;
   dateField?: { table: string; field: string };
+}
+
+export interface PrefetchedWidgetMetadata {
+  dataSourceId: string;
+  currencySymbol: string;
+  lastSyncedAt: string | null;
+  knownFields: Awaited<ReturnType<typeof prisma.schemaField.findMany<{ include: { schemaModel: true } }>>>;
+  relations: Awaited<ReturnType<typeof prisma.tableRelation.findMany>>;
+}
+
+export async function loadDashboardWidgetMetadata(dashboardId: string): Promise<PrefetchedWidgetMetadata> {
+  const dashboard = await prisma.dashboard.findUnique({
+    where: { id: dashboardId },
+    select: {
+      dataSourceId: true,
+      dataSource: { select: { currencySymbol: true, lastSyncedAt: true } }
+    }
+  });
+  if (!dashboard?.dataSourceId) {
+    throw new Error(`No data source linked to dashboard '${dashboardId}'`);
+  }
+  const [knownFields, relations] = await Promise.all([
+    prisma.schemaField.findMany({
+      where: {
+        schemaModel: {
+          dataSourceId: dashboard.dataSourceId,
+          isVisible: true
+        }
+      },
+      include: { schemaModel: true }
+    }),
+    prisma.tableRelation.findMany({
+      where: { dataSourceId: dashboard.dataSourceId }
+    })
+  ]);
+  return {
+    dataSourceId: dashboard.dataSourceId,
+    currencySymbol: dashboard.dataSource?.currencySymbol || '$',
+    lastSyncedAt: dashboard.dataSource?.lastSyncedAt ? dashboard.dataSource.lastSyncedAt.toISOString() : null,
+    knownFields,
+    relations
+  };
 }
 
 export interface WidgetRuntimeParams {
@@ -98,6 +141,8 @@ export interface WidgetRuntimeParams {
   includeComparison?: boolean;
   widgetType?: string;
   format?: string;
+  signal?: AbortSignal;
+  metadata?: PrefetchedWidgetMetadata;
 }
 
 export interface WidgetColumnMeta {
@@ -350,11 +395,19 @@ async function runWidgetQuery(
   runtime: WidgetRuntimeParams,
   mode: 'rows' | 'csv' | 'sql'
 ): Promise<WidgetQueryResult | CsvQuery | CsvRows | WidgetSqlPreview> {
+  if (runtime.signal?.aborted) {
+    throw new QueryCancelledError();
+  }
   const csv = mode === 'csv';
-  const dashboard = await prisma.dashboard.findUnique({
-    where: { id: dashboardId },
-    select: { dataSourceId: true, dataSource: { select: { currencySymbol: true } } }
-  });
+  const dashboard = runtime.metadata
+    ? {
+        dataSourceId: runtime.metadata.dataSourceId,
+        dataSource: { currencySymbol: runtime.metadata.currencySymbol }
+      }
+    : await prisma.dashboard.findUnique({
+        where: { id: dashboardId },
+        select: { dataSourceId: true, dataSource: { select: { currencySymbol: true } } }
+      });
 
   if (!dashboard?.dataSourceId) {
     throw new Error(`No data source linked to dashboard '${dashboardId}'`);
@@ -585,22 +638,24 @@ async function runWidgetQuery(
 
   }
 
-  const [knownFields, relations] = await Promise.all([
-    prisma.schemaField.findMany({
-      where: {
-        schemaModel: {
-          dataSourceId: dashboard.dataSourceId,
-          isVisible: true
-        }
-      },
-      include: {
-        schemaModel: true
-      }
-    }),
-    prisma.tableRelation.findMany({
-      where: { dataSourceId: dashboard.dataSourceId }
-    })
-  ]);
+  const [knownFields, relations] = runtime.metadata
+    ? [runtime.metadata.knownFields, runtime.metadata.relations]
+    : await Promise.all([
+        prisma.schemaField.findMany({
+          where: {
+            schemaModel: {
+              dataSourceId: dashboard.dataSourceId,
+              isVisible: true
+            }
+          },
+          include: {
+            schemaModel: true
+          }
+        }),
+        prisma.tableRelation.findMany({
+          where: { dataSourceId: dashboard.dataSourceId }
+        })
+      ]);
   const visibleFields = knownFields.filter(field => field.isVisible);
   if (definition) {
     checkMeasureFields(definition, visibleFields.filter(field => field.schemaModel.name === definition.table));
@@ -1136,7 +1191,12 @@ async function runWidgetQuery(
   }
 
   const pool = await dbPoolManager.getPool(dashboard.dataSourceId);
+  if (runtime.signal?.aborted) {
+    throw new QueryCancelledError();
+  }
   const connection = await pool.getConnection();
+  let aborted = false;
+  let abortListener: (() => void) | undefined;
   try {
     const read = async () => {
       const isSingleAggregate = hasAggregation && groupByParts.length === 0;
@@ -1216,10 +1276,42 @@ async function runWidgetQuery(
     };
     const needsComparison = !definition?.snapshotDate && !rolling && runtime.includeComparison && dimensions.length === 0 && metrics.length === 1 &&
       runtime.slicers?.some(filter => filter.operator === 'between' && filter.value && filter.valueTo);
-    return await (needsComparison || (runtime.includeTotal && (!hasAggregation || groupByParts.length > 0))
-      ? readSnapshot(connection, read) : read());
+    const execPromise = needsComparison || (runtime.includeTotal && (!hasAggregation || groupByParts.length > 0))
+      ? readSnapshot(connection, read)
+      : read();
+    if (!runtime.signal) {
+      return await execPromise;
+    }
+    return await new Promise<WidgetQueryResult>((resolve, reject) => {
+      abortListener = () => {
+        aborted = true;
+        try {
+          connection.destroy();
+        } catch {
+          // ignore destroy errors
+        }
+        reject(new QueryCancelledError());
+      };
+      if (runtime.signal!.aborted) {
+        abortListener();
+        return;
+      }
+      runtime.signal!.addEventListener('abort', abortListener, { once: true });
+      execPromise.then(resolve, reject);
+    });
   } finally {
-    connection.release();
+    if (abortListener && runtime.signal) {
+      runtime.signal.removeEventListener('abort', abortListener);
+    }
+    if (aborted) {
+      try {
+        connection.destroy();
+      } catch {
+        // already destroyed
+      }
+    } else {
+      connection.release();
+    }
   }
 }
 

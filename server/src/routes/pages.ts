@@ -14,6 +14,7 @@ import { widgetQueryConfigSchema } from '../lib/widgetConfig.js';
 import { prepareWidgetCsv, type WidgetRuntimeParams } from '../services/biQuery.js';
 import { readSavedWidgetConfig } from '../services/savedWidgets.js';
 import { RestrictedSqlError } from '../services/restrictedSql.js';
+import { authorizedQueryCache } from '../services/queryCache.js';
 
 class WidgetConfigurationError extends Error {}
 
@@ -50,6 +51,19 @@ async function validateWidgetConfig(dashboardId: string, input: unknown, widgetT
 const router = Router();
 
 router.use(authenticateToken);
+
+router.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.on('finish', () => {
+      if (res.statusCode < 400) {
+        const dashId = typeof req.body?.dashboardId === 'string' ? req.body.dashboardId : undefined;
+        if (dashId) authorizedQueryCache.invalidateDashboard(dashId);
+        else authorizedQueryCache.clear();
+      }
+    });
+  }
+  next();
+});
 
 const WIDGET_TYPES = ['kpi', 'bar', 'line', 'area', 'donut', 'table'] as const;
 

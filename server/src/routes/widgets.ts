@@ -2,11 +2,15 @@ import { Router, Response } from 'express';
 import { GlobalRole } from '@prisma/client';
 import { z } from 'zod';
 import { authenticateToken, requireDashboardAccess, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
+import prisma from '../lib/prisma.js';
 import {
-  executeWidgetQuery, getSlicerDistinctValues, prepareWidgetCsv, previewWidgetSql, WidgetFilterApplicabilityError,
-  type WidgetQueryConfig, type WidgetRuntimeParams, type WidgetQueryResult
+  executeWidgetQuery, getSlicerDistinctValues, loadDashboardWidgetMetadata, prepareWidgetCsv, previewWidgetSql, WidgetFilterApplicabilityError,
+  type PrefetchedWidgetMetadata, type WidgetQueryConfig, type WidgetRuntimeParams, type WidgetQueryResult
 } from '../services/biQuery.js';
+import { isQueryTimeoutError, QueryCancelledError } from '../lib/customerMysql.js';
+import { authorizedQueryCache } from '../services/queryCache.js';
 import {
+  buildDrillThroughDetailConfig,
   loadSavedWidgetPage, previewRuntimeSchema, resolveSavedWidget, SavedWidgetError,
   savedWidgetOptionsSchema, savedWidgetRuntimeSchema
 } from '../services/savedWidgets.js';
@@ -34,6 +38,8 @@ const previewRequest = z.object({
 }).strict();
 
 function widgetError(req: AuthenticatedRequest, error: unknown, fallback: string) {
+  if (error instanceof QueryCancelledError) return error.message;
+  if (isQueryTimeoutError(error)) return 'The query exceeded the database execution timeout. Narrow your filters or try a smaller date window.';
   const sourceError = restrictedSqlError(error);
   if (sourceError) return req.user?.globalRole === GlobalRole.SUPER_ADMIN
     ? sourceError.message : 'This SQL widget requires source review by a super admin.';
@@ -44,11 +50,56 @@ function widgetError(req: AuthenticatedRequest, error: unknown, fallback: string
   return fallback;
 }
 
+function widgetErrorCode(error: unknown, sourceCode?: string): string | undefined {
+  if (sourceCode) return sourceCode;
+  if (error instanceof QueryCancelledError) return 'QUERY_CANCELLED';
+  if (isQueryTimeoutError(error)) return 'QUERY_TIMEOUT';
+  if (error instanceof CurrencyScopeError) return 'CURRENCY_SCOPE';
+  if (error instanceof WidgetFilterApplicabilityError || error instanceof SqlWidgetFilterError) return 'FILTER_INVALID';
+  if (error instanceof WidgetSortError) return 'SORT_INVALID';
+  if (error instanceof MeasureReviewRequired || error instanceof SqlKpiReviewRequired) return 'CALCULATION_INVALID';
+  if (error instanceof SavedWidgetError && error.status === 403) return 'PERMISSION_DENIED';
+  return undefined;
+}
+
 function failure(req: AuthenticatedRequest, res: Response, error: unknown, fallback: string) {
+  if (error instanceof QueryCancelledError && (res.writableEnded || res.destroyed)) {
+    return;
+  }
   const sourceError = restrictedSqlError(error);
-  if (!sourceError && !(error instanceof SavedWidgetError || error instanceof SqlKpiReviewRequired || error instanceof WidgetSortError)) console.error('Widget operation failed:', error);
-  const status = error instanceof SavedWidgetError ? error.status : 400;
-  return res.status(status).json({ error: widgetError(req, error, fallback), ...(sourceError && { code: sourceError.code }) });
+  if (!sourceError && !(error instanceof QueryCancelledError || error instanceof SavedWidgetError || error instanceof SqlKpiReviewRequired || error instanceof WidgetSortError)) {
+    console.error('Widget operation failed:', error);
+  }
+  const status = error instanceof QueryCancelledError
+    ? 499
+    : isQueryTimeoutError(error)
+      ? 504
+      : error instanceof SavedWidgetError
+        ? error.status
+        : 400;
+  const code = widgetErrorCode(error, sourceError?.code);
+  return res.status(status).json({ error: widgetError(req, error, fallback), ...(code && { code }) });
+}
+
+function attachRequestAbort(res: Response) {
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!res.writableFinished) controller.abort();
+  };
+  res.once('close', onClose);
+  return {
+    signal: controller.signal,
+    cleanup: () => res.off('close', onClose)
+  };
+}
+
+async function resolvePrincipalPolicyKey(req: AuthenticatedRequest, dashboardId: string): Promise<string> {
+  if (req.user!.globalRole === GlobalRole.SUPER_ADMIN) return 'SUPER_ADMIN';
+  const assignment = await prisma.dashboardAssignment.findUnique({
+    where: { userId_dashboardId: { userId: req.user!.id, dashboardId } },
+    select: { permissionsJson: true }
+  });
+  return assignment?.permissionsJson ?? 'NONE';
 }
 
 type BatchResult = WidgetQueryResult & { error?: string };
@@ -57,6 +108,43 @@ function executeVisibleWidget(req: AuthenticatedRequest, dashboardId: string, co
   return executeWidgetQuery(dashboardId, config, {
     ...runtime, inspectPrivateFilters: req.user?.globalRole === GlobalRole.SUPER_ADMIN
   });
+}
+
+async function executeCachedSavedWidget(
+  req: AuthenticatedRequest,
+  dashboardId: string,
+  pageId: string,
+  widgetId: string,
+  permissionsKey: string,
+  metadata: PrefetchedWidgetMetadata,
+  queryConfig: WidgetQueryConfig,
+  runtime: WidgetRuntimeParams
+): Promise<WidgetQueryResult> {
+  if (queryConfig.customSql?.trim()) {
+    return executeVisibleWidget(req, dashboardId, queryConfig, { ...runtime, metadata });
+  }
+  const { signal: _sig, metadata: _meta, ...cacheableRuntime } = runtime;
+  const cacheKey = authorizedQueryCache.buildKey({
+    userId: req.user!.id,
+    globalRole: req.user!.globalRole,
+    permissionsKey,
+    inspectPrivateFilters: req.user!.globalRole === GlobalRole.SUPER_ADMIN,
+    dashboardId,
+    dataSourceId: metadata.dataSourceId,
+    lastSyncedAt: metadata.lastSyncedAt,
+    pageId,
+    widgetId,
+    measureRevisionId: queryConfig.measureRevisionId ?? null,
+    sqlTemplateRevisionId: queryConfig.sqlTemplateRevisionId ?? null,
+    queryConfig,
+    runtime: cacheableRuntime
+  });
+  return authorizedQueryCache.getOrLoad(
+    cacheKey,
+    { dashboardId, dataSourceId: metadata.dataSourceId },
+    () => executeVisibleWidget(req, dashboardId, queryConfig, { ...runtime, metadata }),
+    { signal: runtime.signal }
+  );
 }
 
 async function executeBatch<T extends { id: string }>(
@@ -97,17 +185,23 @@ async function exportWidget(
 router.post('/query', requireDashboardAccess('read'), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const parsed = savedRequest.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Supply a dashboard, page and saved widget ID.' });
+  const abort = attachRequestAbort(res);
   try {
     const { dashboardId, pageId, widgetId, runtime } = parsed.data;
-    const saved = resolveSavedWidget(
-      await loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN),
-      widgetId,
-      runtime
+    const [pageObj, metadata, permissionsKey] = await Promise.all([
+      loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN),
+      loadDashboardWidgetMetadata(dashboardId),
+      resolvePrincipalPolicyKey(req, dashboardId)
+    ]);
+    const saved = resolveSavedWidget(pageObj, widgetId, runtime);
+    const result = await executeCachedSavedWidget(
+      req, dashboardId, pageId, widgetId, permissionsKey, metadata, saved.queryConfig, { ...saved.runtime, signal: abort.signal }
     );
-    const result = await executeVisibleWidget(req, dashboardId, saved.queryConfig, saved.runtime);
     return res.set('Cache-Control', 'no-store').json(result);
   } catch (error) {
     return failure(req, res, error, 'Could not load the saved widget.');
+  } finally {
+    abort.cleanup();
   }
 });
 
@@ -118,15 +212,25 @@ router.post('/query-batch', requireDashboardAccess('read'), async (req: Authenti
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Supply a dashboard, page and saved widget IDs.' });
   const { dashboardId, pageId, widgets, runtime } = parsed.data;
+  const abort = attachRequestAbort(res);
   try {
-    const page = await loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN);
+    const [page, metadata, permissionsKey] = await Promise.all([
+      loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN),
+      loadDashboardWidgetMetadata(dashboardId),
+      resolvePrincipalPolicyKey(req, dashboardId)
+    ]);
     const results = await executeBatch(req, widgets, widget => {
       const saved = resolveSavedWidget(page, widget.id, { ...runtime, ...widget.runtime });
-      return executeVisibleWidget(req, dashboardId, saved.queryConfig, saved.runtime);
+      return executeCachedSavedWidget(
+        req, dashboardId, pageId, widget.id, permissionsKey, metadata, saved.queryConfig, { ...saved.runtime, signal: abort.signal }
+      );
     });
+    if (abort.signal.aborted && (res.writableEnded || res.destroyed)) return;
     return res.set('Cache-Control', 'no-store').json({ results });
   } catch (error) {
     return failure(req, res, error, 'Could not load the saved dashboard page.');
+  } finally {
+    abort.cleanup();
   }
 });
 
@@ -160,6 +264,39 @@ router.post('/export', requireDashboardAccess('export', 'read'), async (req: Aut
     await exportWidget(req, res, dashboardId, saved.title, saved.queryConfig, saved.runtime);
   } catch (error) {
     return failure(req, res, error, 'Could not export this saved widget. Try refreshing the dashboard.');
+  }
+});
+
+router.post('/drill-through', requireDashboardAccess('detail', 'read'), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const parsed = savedRequest.extend({
+    clickedValue: z.string().max(200).optional(),
+    page: z.number().int().min(1).default(1),
+    limit: z.number().int().min(1).max(100).default(25)
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Supply a dashboard, page, and saved widget ID for drill-through.' });
+  try {
+    const { dashboardId, pageId, widgetId, runtime, clickedValue, page: pageNum, limit } = parsed.data;
+    const savedPageObj = await loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN);
+    const saved = resolveSavedWidget(savedPageObj, widgetId, runtime);
+    const detailConfig = await buildDrillThroughDetailConfig(dashboardId, saved.queryConfig, clickedValue);
+    const result = await executeVisibleWidget(req, dashboardId, detailConfig, {
+      ...saved.runtime,
+      widgetType: 'table',
+      page: pageNum,
+      limit,
+      includeTotal: true,
+      sortBy: detailConfig.sortBy,
+      sortOrder: detailConfig.sortOrder
+    });
+    return res.set('Cache-Control', 'no-store').json({
+      title: saved.title,
+      baseTable: detailConfig.baseTable,
+      page: pageNum,
+      limit,
+      ...result
+    });
+  } catch (error) {
+    return failure(req, res, error, 'Could not load underlying detail rows.');
   }
 });
 
@@ -198,11 +335,22 @@ router.post('/preview/batch', author, async (req: AuthenticatedRequest, res: Res
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid widget batch preview payload.' });
   const { dashboardId, widgets, runtime } = parsed.data;
-  const results = await executeBatch(req, widgets, widget => executeVisibleWidget(req, dashboardId, widget.queryConfig, {
-    ...runtime, ...widget.runtime, ...widget.presentation,
-    crossFilters: (widget.runtime?.crossFilters ?? runtime?.crossFilters)?.filter(filter => filter.sourceWidgetId !== widget.id)
-  }));
-  return res.set('Cache-Control', 'no-store').json({ results });
+  const abort = attachRequestAbort(res);
+  try {
+    const metadata = await loadDashboardWidgetMetadata(dashboardId);
+    const results = await executeBatch(req, widgets, widget => executeVisibleWidget(req, dashboardId, widget.queryConfig, {
+      ...runtime, ...widget.runtime, ...widget.presentation,
+      metadata,
+      signal: abort.signal,
+      crossFilters: (widget.runtime?.crossFilters ?? runtime?.crossFilters)?.filter(filter => filter.sourceWidgetId !== widget.id)
+    }));
+    if (abort.signal.aborted && (res.writableEnded || res.destroyed)) return;
+    return res.set('Cache-Control', 'no-store').json({ results });
+  } catch (error) {
+    return failure(req, res, error, 'Could not preview widget batch.');
+  } finally {
+    abort.cleanup();
+  }
 });
 
 router.post('/preview/export', author, async (req: AuthenticatedRequest, res: Response): Promise<any> => {

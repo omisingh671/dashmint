@@ -21,6 +21,9 @@ import pagesRouter from './routes/pages.js';
 import aiRouter from './routes/ai.js';
 import analyticsModelRouter from './routes/analyticsModel.js';
 import { getSecret } from './lib/secrets.js';
+import prisma from './lib/prisma.js';
+import { dbPoolManager } from './services/query.js';
+import { authorizedQueryCache } from './services/queryCache.js';
 
 getSecret('JWT_SECRET');
 getSecret('ENCRYPTION_KEY');
@@ -57,9 +60,23 @@ app.use('/api/assignments', assignmentsRouter);
 app.use('/api/audit-logs', auditRouter);
 app.use('/api/query', queryRouter);
 
-// Health check
+// Health & readiness checks
 app.get('/health', (req, res) => {
   res.json({ status: 'OK', timestamp: new Date() });
+});
+
+app.get('/ready', async (_req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({
+      status: 'READY',
+      timestamp: new Date(),
+      pools: dbPoolManager.getStats(),
+      queryCache: authorizedQueryCache.getStats()
+    });
+  } catch {
+    res.status(503).json({ status: 'UNAVAILABLE', timestamp: new Date() });
+  }
 });
 
 // Error handling middleware
@@ -68,6 +85,22 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
   res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`Express server running on port ${PORT}`);
 });
+
+let shuttingDown = false;
+async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`Received ${signal}; shutting down DashMint API gracefully...`);
+  server.close(async () => {
+    await dbPoolManager.clearAll().catch(() => {});
+    await prisma.$disconnect().catch(() => {});
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+
+process.once('SIGTERM', () => void shutdown('SIGTERM'));
+process.once('SIGINT', () => void shutdown('SIGINT'));

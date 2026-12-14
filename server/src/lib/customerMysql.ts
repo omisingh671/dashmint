@@ -41,6 +41,26 @@ export function isMissingMySqlObject(error: unknown): boolean {
     (error.code === 'ER_BAD_FIELD_ERROR' || error.code === 'ER_NO_SUCH_TABLE' || error.code === 'ER_VIEW_INVALID');
 }
 
+export function isQueryTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as { code?: unknown }).code;
+  const errno = (error as { errno?: unknown }).errno;
+  return (
+    code === 'ER_QUERY_TIMEOUT' ||
+    code === 'PROTOCOL_SEQUENCE_TIMEOUT' ||
+    errno === 3024 ||
+    errno === 1317 ||
+    /maximum statement execution time exceeded|query execution was interrupted/i.test(error.message)
+  );
+}
+
+export class QueryCancelledError extends Error {
+  constructor(message = 'Query cancelled because the request was closed.') {
+    super(message);
+    this.name = 'QueryCancelledError';
+  }
+}
+
 /**
  * Creates a standalone read-only MySQL connection with `multipleStatements: false`
  * and `SET SESSION TRANSACTION READ ONLY` enforced at the session level.
