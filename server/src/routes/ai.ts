@@ -3,7 +3,8 @@ import { GlobalRole } from '@prisma/client';
 import { z } from 'zod';
 import prisma from '../lib/prisma.js';
 import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
-import { runAiDashboardPrompt, getStarterPromptsForDashboard } from '../services/aiPrompt.js';
+import { runAiDashboardPrompt, editWidgetWithAi, getStarterPromptsForDashboard } from '../services/aiPrompt.js';
+import { widgetQueryConfigSchema } from '../lib/widgetConfig.js';
 import { resolveConfiguredLlmProvider } from '../services/llmClient.js';
 
 const router = Router();
@@ -58,6 +59,48 @@ router.post('/prompt', async (req: AuthenticatedRequest, res: Response): Promise
   } catch (error: any) {
     console.error('AI prompt execution error:', error);
     return res.status(400).json({ error: error.message || 'Could not interpret prompt against schema' });
+  }
+});
+
+// POST /api/ai/edit-widget - Edit an existing or draft widget using plain-English AI instructions
+router.post('/edit-widget', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const schema = z.object({
+    dashboardId: z.string().min(1),
+    instruction: z.string().trim().min(2).max(500),
+    currentWidget: z.object({
+      title: z.string().max(120).optional(),
+      subtitle: z.string().max(200).optional(),
+      type: z.enum(['kpi', 'bar', 'line', 'area', 'donut', 'table']),
+      layout: z.object({
+        colSpan: z.number().int().min(1).max(12).optional(),
+        height: z.enum(['sm', 'md', 'lg']).optional()
+      }).optional(),
+      queryConfig: widgetQueryConfigSchema,
+      visualConfig: z.object({
+        format: z.enum(['default', 'number', 'currency', 'percent', 'date']).optional(),
+        currencySymbol: z.string().max(8).optional(),
+        showLegend: z.boolean().optional(),
+        orientation: z.enum(['vertical', 'horizontal']).optional(),
+        allowTimeGrainToggle: z.boolean().optional()
+      }).optional()
+    })
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'dashboardId, valid currentWidget, and instruction (min 2 chars) are required' });
+  }
+
+  try {
+    const output = await editWidgetWithAi(
+      parsed.data.dashboardId,
+      parsed.data.currentWidget,
+      parsed.data.instruction
+    );
+    return res.json(output);
+  } catch (error: any) {
+    console.error('AI widget edit error:', error);
+    return res.status(400).json({ error: error.message || 'Could not edit widget with AI' });
   }
 });
 

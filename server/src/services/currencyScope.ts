@@ -3,8 +3,26 @@ const acceptedCodes = new Set(currencyCodes);
 
 export class CurrencyScopeError extends Error {}
 
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  '₹': 'INR',
+  RS: 'INR',
+  'RS.': 'INR',
+  '$': 'USD',
+  US$: 'USD',
+  '€': 'EUR',
+  '£': 'GBP',
+  '¥': 'JPY'
+};
+
 export function currencyCode(value: unknown): string | undefined {
   return typeof value === 'string' && acceptedCodes.has(value) ? value : undefined;
+}
+
+export function resolveIsoCurrency(value?: string | null): string | undefined {
+  const sym = (value || '').trim();
+  if (!sym) return undefined;
+  const upper = sym.toUpperCase();
+  return currencyCode(upper) || CURRENCY_SYMBOLS[sym] || CURRENCY_SYMBOLS[upper];
 }
 
 export function isCurrencyField(name: string) {

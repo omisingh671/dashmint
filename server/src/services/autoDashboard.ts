@@ -4,6 +4,7 @@ import type { RowDataPacket } from 'mysql2';
 import { escapeId } from 'mysql2/promise';
 import { createAuditLog } from './audit.js';
 import { executeWidgetQuery, type WidgetFilter, type WidgetQueryConfig, type WidgetJoin } from './biQuery.js';
+import { isCurrencyField, resolveIsoCurrency } from './currencyScope.js';
 import { dbPoolManager } from './query.js';
 import { getMeasureRevision } from './semanticMeasures.js';
 import { readSavedWidgetConfig } from './savedWidgets.js';
@@ -437,6 +438,12 @@ function buildWidgetsForFactPage(
   const secondaryMetric = rankedMetrics[1] || null;
   const resolvedDims = resolveDimensions(factModel, modelsByName, relations);
   const reasons: string[] = [];
+  const defaultIsoCurrency = resolveIsoCurrency(currencySymbol);
+  const hasRowCurrency = factModel.fields.some(f => f.isVisible && isCurrencyField(f.name));
+  const autoCurrencyScope = (isMoney: boolean, dimField?: string) =>
+    isMoney && defaultIsoCurrency && hasRowCurrency && !(dimField && isCurrencyField(dimField))
+      ? { currencyCode: defaultIsoCurrency }
+      : {};
 
   const primaryFormat = primaryMetric?.displayFormat === 'currency' ? 'currency' : 'number';
   const primaryField = primaryMetric?.name.toLowerCase().replace(/_/g, '');
@@ -510,6 +517,7 @@ function buildWidgetsForFactPage(
       layout: { colSpan: 3, height: 'sm', order: order++ },
       queryConfig: {
         baseTable: factModel.name,
+        ...autoCurrencyScope(primaryFormat === 'currency'),
         ...(baseFilters.length ? { filters: baseFilters } : {}),
         metrics: [
           {
@@ -533,6 +541,7 @@ function buildWidgetsForFactPage(
       layout: { colSpan: 3, height: 'sm', order: order++ },
       queryConfig: {
         baseTable: factModel.name,
+        ...autoCurrencyScope(primaryFormat === 'currency'),
         ...(baseFilters.length ? { filters: baseFilters } : {}),
         metrics: [
           {
@@ -557,6 +566,7 @@ function buildWidgetsForFactPage(
       layout: { colSpan: 3, height: 'sm', order: order++ },
       queryConfig: {
         baseTable: factModel.name,
+        ...autoCurrencyScope(secFormat === 'currency'),
         ...(baseFilters.length ? { filters: baseFilters } : {}),
         metrics: [{ key: 'total_sec', table: factModel.name, field: secondaryMetric.name, function: 'SUM' }]
       },
@@ -649,6 +659,7 @@ function buildWidgetsForFactPage(
       layout: { colSpan: donutDim ? 8 : 12, height: 'md', order: order++ },
       queryConfig: {
         baseTable: factModel.name,
+        ...autoCurrencyScope(chartMetric.format === 'currency', dateField.name),
         ...(baseFilters.length ? { filters: baseFilters } : {}),
         dimensions: [
           {
@@ -677,6 +688,7 @@ function buildWidgetsForFactPage(
       layout: { colSpan: dateField ? 4 : 6, height: 'md', order: order++ },
       queryConfig: {
         baseTable: factModel.name,
+        ...autoCurrencyScope(chartMetric.format === 'currency', donutDim.field),
         joins: donutDim.joins,
         ...(baseFilters.length ? { filters: baseFilters } : {}),
         dimensions: [
@@ -707,6 +719,7 @@ function buildWidgetsForFactPage(
       layout: { colSpan: 6, height: 'md', order: order++ },
       queryConfig: {
         baseTable: factModel.name,
+        ...autoCurrencyScope(chartMetric.format === 'currency', barDim.field),
         joins: barDim.joins,
         ...(baseFilters.length ? { filters: baseFilters } : {}),
         dimensions: [

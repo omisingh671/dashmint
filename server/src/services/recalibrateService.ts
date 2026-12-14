@@ -4,6 +4,7 @@ import prisma from '../lib/prisma.js';
 import { createAuditLog } from './audit.js';
 import { snapshotDashboardPages } from './autoDashboard.js';
 import { prepareWidgetCsv, type WidgetQueryConfig } from './biQuery.js';
+import { isCurrencyField, resolveIsoCurrency } from './currencyScope.js';
 import { prepareReportRecords } from './query.js';
 import { authorizedQueryCache } from './queryCache.js';
 import { resetQualityProfilerCache } from './schemaProfiler.js';
@@ -217,7 +218,9 @@ function buildCanonicalReplacementMap(ruleset: DataSourceRuleset): Map<string, {
 function upgradeWidgetConfigWithRuleset(
   rawConfig: WidgetQueryConfig,
   replacements: Map<string, { table: string; field: string }>,
-  validFieldKeys: Set<string>
+  validFieldKeys: Set<string>,
+  defaultIsoCurrency?: string,
+  rowCurrencyTables?: Set<string>
 ): { config: WidgetQueryConfig; changed: boolean } {
   let changed = false;
   const config: WidgetQueryConfig = structuredClone(rawConfig);
@@ -252,6 +255,26 @@ function upgradeWidgetConfigWithRuleset(
     const rep = maybeReplace(st, sf);
     if (rep) {
       config.sortBy = `${rep.table}.${rep.field}`;
+      changed = true;
+    }
+  }
+
+  // Inherit DataSource default ISO currency for monetary widgets missing explicit scope
+  if (!config.currencyCode && defaultIsoCurrency && config.metrics?.length) {
+    const hasMoneyAgg = config.metrics.some(m => {
+      const fn = (m.function || 'NONE').toUpperCase();
+      if (!['SUM', 'AVG', 'MIN', 'MAX'].includes(fn)) return false;
+      const isMoneyField =
+        m.format === 'currency' ||
+        /amount|price|cost|revenue|salary|tax|discount|balance|budget|profit|spend|income/i.test(m.field);
+      return isMoneyField && (!rowCurrencyTables || rowCurrencyTables.has(m.table));
+    });
+    const hasCurrencyFilter = (config.filters ?? []).some(f => isCurrencyField(f.field) && f.operator === 'equals');
+    const hasCurrencyGroup = (config.dimensions ?? []).some(
+      d => isCurrencyField(d.field) && (!d.timeGrain || d.timeGrain === 'none')
+    );
+    if (hasMoneyAgg && !hasCurrencyFilter && !hasCurrencyGroup) {
+      config.currencyCode = defaultIsoCurrency;
       changed = true;
     }
   }
@@ -336,6 +359,10 @@ export async function recalibrateDashboard(
     include: { schemaModel: true }
   });
   const validFieldKeys = new Set(visibleFields.map(f => `${f.schemaModel.name}.${f.name}`));
+  const rowCurrencyTables = new Set(
+    visibleFields.filter(f => isCurrencyField(f.name)).map(f => f.schemaModel.name)
+  );
+  const defaultIsoCurrency = resolveIsoCurrency(ds.currencySymbol);
   const replacements = buildCanonicalReplacementMap(ruleset);
 
   // 2. Snapshot published pages & recalibrate existing widgets/reports
@@ -370,7 +397,13 @@ export async function recalibrateDashboard(
           continue;
         }
 
-        const { config: upgraded, changed } = upgradeWidgetConfigWithRuleset(parsedConfig, replacements, validFieldKeys);
+        const { config: upgraded, changed } = upgradeWidgetConfigWithRuleset(
+          parsedConfig,
+          replacements,
+          validFieldKeys,
+          defaultIsoCurrency,
+          rowCurrencyTables
+        );
         if (changed) {
           await prisma.dashboardWidget.update({
             where: { id: widget.id },

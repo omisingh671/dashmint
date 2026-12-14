@@ -20,6 +20,7 @@ import {
 } from '../dist/services/measuresAssistant.js';
 import { resetLlmClientState } from '../dist/services/llmClient.js';
 import { generateAutoDashboard } from '../dist/services/autoDashboard.js';
+import { editWidgetLocally } from '../dist/services/aiPrompt.js';
 
 const PROD_STYLE_CONFIG = `
 HIDDEN_COLUMNS=password,token,secret,otp,hash,salt,pin
@@ -1045,4 +1046,106 @@ test('detectDataSourceSchemaDrift detects added/missing tables, columns, and aff
   assert.equal(drift.missingColumns.some(c => c.table === 'courses' && c.field === 'dropped_col'), true);
   assert.equal(drift.affectedWidgets.length, 1);
   assert.deepEqual(drift.affectedWidgets[0].missingRefs, ['courses.dropped_col']);
+});
+
+test('Auto-generated monetary widgets inherit DataSource currencySymbol & AI widget editor updates widgets cleanly', async (t) => {
+  const suffix = randomUUID().slice(0, 8);
+  const user = await prisma.user.create({
+    data: {
+      email: `currency-ai-${suffix}@example.com`,
+      passwordHash: 'hash',
+      globalRole: 'SUPER_ADMIN'
+    }
+  });
+  const ds = await prisma.dataSource.create({
+    data: {
+      name: `CurrAuto ${suffix}`,
+      host: 'localhost',
+      port: 3306,
+      username: 'root',
+      password: encrypt('secret'),
+      database: `curr_auto_${suffix}`,
+      currencySymbol: 'INR',
+      models: {
+        create: [
+          {
+            name: 'payments',
+            displayName: 'Payments',
+            isVisible: true,
+            fields: {
+              create: [
+                { name: 'id', displayName: 'ID', type: 'int', isPrimaryKey: true, isNullable: false, isUnique: true, isVisible: true, semanticRole: 'id' },
+                { name: 'final_amount', displayName: 'Final Amount', type: 'decimal', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
+                { name: 'currency', displayName: 'Currency', type: 'varchar', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'dimension' },
+                { name: 'gateway', displayName: 'Gateway', type: 'varchar', isPrimaryKey: false, isNullable: true, isUnique: false, isVisible: true, semanticRole: 'dimension' },
+                { name: 'created_at', displayName: 'Created At', type: 'datetime', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'date' }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  });
+  const dash = await prisma.dashboard.create({
+    data: { name: `CurrDash ${suffix}`, dataSourceId: ds.id }
+  });
+
+  t.after(async () => {
+    await prisma.dashboard.deleteMany({ where: { id: dash.id } });
+    await prisma.dataSource.deleteMany({ where: { id: ds.id } });
+    await prisma.user.deleteMany({ where: { id: user.id } });
+    await prisma.$disconnect();
+  });
+
+  const generated = await generateAutoDashboard(dash.id, user.id, { replaceExisting: true });
+  const paymentsPage = generated.pages[0];
+  assert.ok(paymentsPage);
+  const kpi = paymentsPage.widgets.find(w => w.title === 'Total Final Amount');
+  assert.ok(kpi);
+  const kpiQc = JSON.parse(kpi.queryConfigJson);
+  assert.equal(kpiQc.currencyCode, 'INR');
+  const trend = paymentsPage.widgets.find(w => w.type === 'area');
+  assert.ok(trend);
+  assert.equal(JSON.parse(trend.queryConfigJson).currencyCode, 'INR');
+
+  // Now verify editWidgetLocally fixes a missing currency widget and converts KPI -> Top 10 bar chart
+  const dsFull = await prisma.dataSource.findUniqueOrThrow({
+    where: { id: ds.id },
+    include: { models: { include: { fields: true } } }
+  });
+  const fixedCurrency = editWidgetLocally(
+    {
+      title: 'Total Final Amount',
+      type: 'kpi',
+      queryConfig: {
+        baseTable: 'payments',
+        metrics: [{ key: 'total_primary', table: 'payments', field: 'final_amount', function: 'SUM', format: 'currency' }]
+      },
+      visualConfig: { format: 'currency', currencySymbol: 'INR' }
+    },
+    'Fix currency using INR',
+    dsFull.models,
+    'INR'
+  );
+  assert.ok(fixedCurrency);
+  assert.equal(fixedCurrency.queryConfig.currencyCode, 'INR');
+
+  const top10Bar = editWidgetLocally(
+    {
+      title: 'Total Final Amount',
+      type: 'kpi',
+      queryConfig: {
+        baseTable: 'payments',
+        metrics: [{ key: 'total_primary', table: 'payments', field: 'final_amount', function: 'SUM', format: 'currency' }]
+      }
+    },
+    'Top 10 bar chart',
+    dsFull.models,
+    'INR'
+  );
+  assert.ok(top10Bar);
+  assert.equal(top10Bar.type, 'bar');
+  assert.equal(top10Bar.queryConfig.limit, 10);
+  assert.equal(top10Bar.queryConfig.currencyCode, 'INR');
+  assert.equal(top10Bar.queryConfig.dimensions?.[0].table, 'payments');
 });

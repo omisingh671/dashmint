@@ -16,7 +16,9 @@ import {
   Sparkles,
   Link2,
   Loader2,
-  AlertCircle
+  AlertCircle,
+  CheckCircle2,
+  Wand2
 } from 'lucide-react';
 import api from '@/lib/api';
 import {
@@ -78,6 +80,101 @@ const QUERY_PANELS = [
 
 type QueryPanel = typeof QUERY_PANELS[number]['id'];
 
+const CURRENCY_SYM_MAP: Record<string, string> = {
+  '₹': 'INR',
+  RS: 'INR',
+  'RS.': 'INR',
+  '$': 'USD',
+  US$: 'USD',
+  '€': 'EUR',
+  '£': 'GBP',
+  '¥': 'JPY'
+};
+
+function resolveDefaultIsoCurrency(currencySymbol?: string): string {
+  const sym = (currencySymbol || '').trim();
+  if (!sym) return '';
+  const upper = sym.toUpperCase();
+  if (/^[A-Z]{3}$/.test(upper)) return upper;
+  return CURRENCY_SYM_MAP[sym] || CURRENCY_SYM_MAP[upper] || '';
+}
+
+function isCurrencyColName(name: string): boolean {
+  return /^(currency|currencycode|currencyiso|isocurrency|isocurrencycode|currencyiso4217)$/i.test(name.replace(/_/g, ''));
+}
+
+interface AiWidgetEditResponse {
+  proposal: {
+    title: string;
+    subtitle: string;
+    explanation: string;
+    warning?: string;
+    type: WidgetType;
+    layout: { colSpan: number; height: 'sm' | 'md' | 'lg' };
+    queryConfig: WidgetQueryConfig;
+    visualConfig: WidgetVisualConfig;
+  };
+  result: WidgetQueryResult;
+  providerUsed: string;
+  aiExternalConsent: boolean;
+  llmCached?: boolean;
+  fallbackReason?: string;
+}
+
+function buildStateFromWidgetConfig(
+  widgetType: WidgetType,
+  widgetTitle: string,
+  widgetSubtitle: string,
+  q: WidgetQueryConfig,
+  l: { colSpan?: number; height?: 'sm' | 'md' | 'lg' },
+  v: WidgetVisualConfig,
+  models: SchemaModelMeta[]
+) {
+  const firstModel = models[0];
+  const baseM = models.find(m => m.name === q.baseTable) || firstModel;
+  const firstField = baseM?.fields?.[0];
+  const defaultMetric = baseM?.fields.find(f => f.semanticRole === 'metric') || firstField;
+  const primaryM = q.metrics?.[0];
+  const primaryD = q.dimensions?.[0];
+
+  let dimSpec = '';
+  if (primaryD) {
+    dimSpec =
+      primaryD.table === q.baseTable
+        ? `direct:${primaryD.field}`
+        : `joined:${primaryD.table}:${primaryD.field}`;
+  }
+
+  let sortMode: 'metric_desc' | 'metric_asc' | 'dim_asc' = 'metric_desc';
+  if (q.sortBy && primaryD && q.sortBy === primaryD.key) {
+    sortMode = 'dim_asc';
+  } else if (q.sortOrder === 'ASC' && q.sortBy === primaryM?.key) {
+    sortMode = 'metric_asc';
+  }
+
+  return {
+    type: widgetType,
+    title: widgetTitle,
+    subtitle: widgetSubtitle,
+    customSql: q.customSql || '',
+    rawQueryConfig: q,
+    baseTable: q.baseTable || firstModel?.name || '',
+    metricFn: (primaryM?.function || 'COUNT') as AggFunction,
+    metricField: primaryM?.field || defaultMetric?.name || '',
+    metricExpressionOp: (primaryM?.expression?.op || 'none') as 'none' | 'sub' | 'add',
+    metricExpressionRightField: primaryM?.expression?.rightField || '',
+    preAggregateJoin: Boolean(q.joins?.some(j => j.preAggregate)),
+    dimSpec,
+    timeGrain: (primaryD?.timeGrain && primaryD.timeGrain !== 'none' ? primaryD.timeGrain : 'month') as TimeGrain,
+    format: (v.format || primaryM?.format || 'default') as 'default' | 'number' | 'currency' | 'percent',
+    colSpan: l.colSpan || 6,
+    height: (l.height || 'md') as 'sm' | 'md' | 'lg',
+    limit: q.limit || 10,
+    sortMode,
+    tableFields: (q.dimensions || []).filter(d => d.table === q.baseTable).map(d => d.field)
+  };
+}
+
 function buildInitialState(
   editingWidget: DashboardWidgetModel | null,
   models: SchemaModelMeta[]
@@ -114,45 +211,15 @@ function buildInitialState(
   const q = safeParseJson<WidgetQueryConfig>(editingWidget.queryConfigJson, { baseTable: firstModel?.name || '' });
   const l = safeParseJson<WidgetLayoutConfig>(editingWidget.layoutJson, { colSpan: 6, height: 'md', order: 0 });
   const v = safeParseJson<WidgetVisualConfig>(editingWidget.visualConfigJson, {});
-  const primaryM = q.metrics?.[0];
-  const primaryD = q.dimensions?.[0];
-
-  let dimSpec = '';
-  if (primaryD) {
-    dimSpec =
-      primaryD.table === q.baseTable
-        ? `direct:${primaryD.field}`
-        : `joined:${primaryD.table}:${primaryD.field}`;
-  }
-
-  let sortMode: 'metric_desc' | 'metric_asc' | 'dim_asc' = 'metric_desc';
-  if (q.sortBy && primaryD && q.sortBy === primaryD.key) {
-    sortMode = 'dim_asc';
-  } else if (q.sortOrder === 'ASC' && q.sortBy === primaryM?.key) {
-    sortMode = 'metric_asc';
-  }
-
-  return {
-    type: editingWidget.type,
-    title: editingWidget.title,
-    subtitle: editingWidget.subtitle || '',
-    customSql: q.customSql || '',
-    rawQueryConfig: q,
-    baseTable: q.baseTable || firstModel?.name || '',
-    metricFn: (primaryM?.function || 'COUNT') as AggFunction,
-    metricField: primaryM?.field || defaultMetric?.name || '',
-    metricExpressionOp: (primaryM?.expression?.op || 'none') as 'none' | 'sub' | 'add',
-    metricExpressionRightField: primaryM?.expression?.rightField || '',
-    preAggregateJoin: Boolean(q.joins?.some(j => j.preAggregate)),
-    dimSpec,
-    timeGrain: (primaryD?.timeGrain && primaryD.timeGrain !== 'none' ? primaryD.timeGrain : 'month') as TimeGrain,
-    format: (v.format || primaryM?.format || 'default') as 'default' | 'number' | 'currency' | 'percent',
-    colSpan: l.colSpan || 6,
-    height: (l.height || 'md') as 'sm' | 'md' | 'lg',
-    limit: q.limit || 10,
-    sortMode,
-    tableFields: (q.dimensions || []).filter(d => d.table === q.baseTable).map(d => d.field)
-  };
+  return buildStateFromWidgetConfig(
+    editingWidget.type,
+    editingWidget.title,
+    editingWidget.subtitle || '',
+    q,
+    l,
+    v,
+    models
+  );
 }
 
 export default function WidgetEditorDrawer({
@@ -173,6 +240,19 @@ export default function WidgetEditorDrawer({
   const editorBody = useRef<HTMLDivElement>(null);
   const queryBaseline = useRef<string | null>(null);
   const initial = useMemo(() => buildInitialState(editingWidget, models), [editingWidget, models]);
+  const defaultIsoCurrency = useMemo(() => resolveDefaultIsoCurrency(currencySymbol), [currencySymbol]);
+
+  const [baselineQueryConfig, setBaselineQueryConfig] = useState<WidgetQueryConfig | null>(initial.rawQueryConfig);
+  const [baselineShape, setBaselineShape] = useState(initial);
+
+  const initialInheritedCurrency = useMemo(() => {
+    if (initial.rawQueryConfig?.currencyCode) return initial.rawQueryConfig.currencyCode;
+    if (initial.rawQueryConfig?.measureRevisionId || !defaultIsoCurrency) return '';
+    if (initial.format !== 'currency') return '';
+    const dimField = initial.dimSpec.split(':').pop() || '';
+    if (isCurrencyColName(dimField)) return '';
+    return defaultIsoCurrency;
+  }, [initial, defaultIsoCurrency]);
 
   const [type, setType] = useState<WidgetType>(initial.type);
   const [title, setTitle] = useState(initial.title);
@@ -187,9 +267,11 @@ export default function WidgetEditorDrawer({
   const [focusedTab, setFocusedTab] = useState<QueryPanel>('visual');
   const [valueField, setValueField] = useState(initial.rawQueryConfig?.valueField || '');
   const [labelField, setLabelField] = useState(initial.rawQueryConfig?.labelField || '');
-  const [currencyCode, setCurrencyCode] = useState(initial.rawQueryConfig?.currencyCode || '');
+  const [currencyCode, setCurrencyCode] = useState(initialInheritedCurrency);
   const [measureRevisionId, setMeasureRevisionId] = useState(initial.rawQueryConfig?.measureRevisionId || '');
   const [dailyInventoryTrend, setDailyInventoryTrend] = useState(initial.rawQueryConfig?.dimensions?.[0]?.timeGrain === 'day');
+  const [aiInstruction, setAiInstruction] = useState('');
+  const [aiFeedback, setAiFeedback] = useState<{ explanation: string; provider: string; warning?: string; resultCount?: number } | null>(null);
   const { data: measureRevisions } = useQuery({
     queryKey: measureListKey(dashboardId), queryFn: ({ signal }) => loadMeasureRevisions(dashboardId, signal),
     enabled: !isCustomSqlWidget, retry: false
@@ -303,15 +385,15 @@ export default function WidgetEditorDrawer({
     return opts;
   }, [activeModel, models, relations]);
 
-  const useSavedQueryShape = type === initial.type && baseTable === initial.baseTable &&
-    metricFn === initial.metricFn && metricField === initial.metricField &&
-    metricExpressionOp === initial.metricExpressionOp && metricExpressionRightField === initial.metricExpressionRightField &&
-    preAggregateJoin === initial.preAggregateJoin &&
-    dimSpec === initial.dimSpec && timeGrain === initial.timeGrain &&
-    sortMode === initial.sortMode && tableFields === initial.tableFields;
+  const useSavedQueryShape = type === baselineShape.type && baseTable === baselineShape.baseTable &&
+    metricFn === baselineShape.metricFn && metricField === baselineShape.metricField &&
+    metricExpressionOp === baselineShape.metricExpressionOp && metricExpressionRightField === baselineShape.metricExpressionRightField &&
+    preAggregateJoin === baselineShape.preAggregateJoin &&
+    dimSpec === baselineShape.dimSpec && timeGrain === baselineShape.timeGrain &&
+    limit === baselineShape.limit && sortMode === baselineShape.sortMode && tableFields === baselineShape.tableFields;
   const selectedJoinedDimension = joinedDimOptions.find(option => option.value === dimSpec);
-  const widgetJoins = initial.rawQueryConfig && useSavedQueryShape
-    ? initial.rawQueryConfig.joins
+  const widgetJoins = baselineQueryConfig && useSavedQueryShape
+    ? baselineQueryConfig.joins
     : type !== 'kpi' && type !== 'table' ? selectedJoinedDimension?.joins : undefined;
   const joinedTables = new Set([baseTable, ...(widgetJoins ?? []).map(join => join.relatedTable)]);
   const previewFilters = filterContext && {
@@ -346,6 +428,12 @@ export default function WidgetEditorDrawer({
     setPreAggregateJoin(false);
     const bestDim = mFields.find(f => f.semanticRole === 'dimension' || f.semanticRole === 'date');
     setDimSpec(bestDim ? `direct:${bestDim.name}` : '');
+    if (bestMetric?.displayFormat === 'currency') {
+      setFormat('currency');
+      if (!currencyCode && defaultIsoCurrency && (!bestDim || !isCurrencyColName(bestDim.name))) {
+        setCurrencyCode(defaultIsoCurrency);
+      }
+    }
     setTableFields(mFields.filter(f => f.semanticRole !== 'id').slice(0, 4).map(f => f.name));
   };
 
@@ -383,7 +471,7 @@ export default function WidgetEditorDrawer({
   });
 
   const buildQueryConfig = (): WidgetQueryConfig => {
-    const saved = initial.rawQueryConfig;
+    const saved = baselineQueryConfig;
     const declaredCode = currencyCode.trim() || undefined;
     if (isCustomSqlWidget && saved) {
       if (!customSql.trim()) throw new Error('Enter a read-only SQL query.');
@@ -440,7 +528,7 @@ export default function WidgetEditorDrawer({
     }
     if (saved && useSavedQueryShape && (!reviewedInventory?.rollingSnapshot || saved.dimensions?.[0]?.timeGrain !== 'day')) {
       return {
-        ...saved, currencyCode: declaredCode, limit: limit === initial.limit ? saved.limit : limit,
+        ...saved, currencyCode: declaredCode, limit: limit === baselineShape.limit ? saved.limit : limit,
         sameLineFilterGroups: filterGroups, measureRevisionId: measureRevisionId || undefined
       };
     }
@@ -541,6 +629,82 @@ export default function WidgetEditorDrawer({
       drillHierarchy: saved?.drillHierarchy
     };
   };
+
+  const aiEditMutation = useMutation({
+    mutationFn: async (promptText: string) => {
+      let currentQuery: WidgetQueryConfig;
+      try {
+        currentQuery = buildQueryConfig();
+      } catch {
+        currentQuery = baselineQueryConfig || { baseTable: baseTable || models[0]?.name || '' };
+      }
+      const res = await api.post<AiWidgetEditResponse>('/ai/edit-widget', {
+        dashboardId,
+        instruction: promptText,
+        currentWidget: {
+          title: title.trim() || undefined,
+          subtitle: subtitle.trim() || undefined,
+          type,
+          layout: { colSpan, height },
+          queryConfig: currentQuery,
+          visualConfig: { format, currencySymbol }
+        }
+      });
+      return res.data;
+    },
+    onSuccess: (res) => {
+      const p = res.proposal;
+      const nextState = buildStateFromWidgetConfig(
+        p.type,
+        p.title,
+        p.subtitle || '',
+        p.queryConfig,
+        p.layout,
+        p.visualConfig,
+        models
+      );
+      setBaselineQueryConfig(p.queryConfig);
+      setBaselineShape(nextState);
+      setType(nextState.type);
+      setTitle(nextState.title);
+      setSubtitle(nextState.subtitle);
+      setBaseTable(nextState.baseTable);
+      setMetricFn(nextState.metricFn);
+      setMetricField(nextState.metricField);
+      setMetricExpressionOp(nextState.metricExpressionOp);
+      setMetricExpressionRightField(nextState.metricExpressionRightField);
+      setPreAggregateJoin(nextState.preAggregateJoin);
+      setDimSpec(nextState.dimSpec);
+      setTimeGrain(nextState.timeGrain);
+      setFormat(nextState.format);
+      setColSpan(nextState.colSpan);
+      setHeight(nextState.height);
+      setLimit(nextState.limit);
+      setSortMode(nextState.sortMode);
+      setTableFields(nextState.tableFields);
+      setCurrencyCode(p.queryConfig.currencyCode || (nextState.format === 'currency' ? defaultIsoCurrency : ''));
+      setSameLineFilterGroups(p.queryConfig.sameLineFilterGroups ?? []);
+      setMeasureRevisionId(p.queryConfig.measureRevisionId || '');
+      if (queryText !== null) {
+        const formatted = JSON.stringify(p.queryConfig, null, 2);
+        queryBaseline.current = formatted;
+        setQueryText(formatted);
+      }
+      setError('');
+      setAiInstruction('');
+      setAiFeedback({
+        explanation: p.explanation,
+        provider: res.providerUsed,
+        warning: p.warning || res.fallbackReason,
+        resultCount: res.result?.data?.length ?? 0
+      });
+      preview.reset();
+      sqlPreview.reset();
+    },
+    onError: (err: unknown) => {
+      setError(getApiErrorMessage(err, 'AI could not update this widget. Try rephrasing your change.'));
+    }
+  });
 
   const preview = useMutation({
     mutationFn: async () => {
@@ -712,6 +876,80 @@ export default function WidgetEditorDrawer({
             hidden={queryPanel !== 'visual'}
             className="space-y-5"
           >
+          {!isCustomSqlWidget && (
+            <div className="rounded-xl border border-accent-line bg-accent-soft p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-accent-ink">
+                  <Sparkles className="h-3.5 w-3.5 text-accent" />
+                  AI Widget Assistant
+                </span>
+                <span className="text-[11px] font-medium text-text-muted">
+                  Ask AI to filter, change style, or fix currency
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={aiInstruction}
+                  onChange={e => setAiInstruction(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && aiInstruction.trim().length >= 2 && !aiEditMutation.isPending) {
+                      e.preventDefault();
+                      aiEditMutation.mutate(aiInstruction.trim());
+                    }
+                  }}
+                  placeholder="e.g. Filter to paid, use INR, show monthly trend..."
+                  aria-label="AI widget edit instruction"
+                  className="flex-1 rounded-lg border border-card-border bg-card-bg px-3 py-1.5 text-xs text-text-main placeholder:text-text-muted"
+                />
+                <button
+                  type="button"
+                  disabled={aiInstruction.trim().length < 2 || aiEditMutation.isPending}
+                  onClick={() => aiEditMutation.mutate(aiInstruction.trim())}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-on-accent hover:bg-accent-hover disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  {aiEditMutation.isPending ? <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+                  {aiEditMutation.isPending ? 'Updating...' : 'Ask AI'}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {defaultIsoCurrency && !currencyCode && (
+                  <button
+                    type="button"
+                    disabled={aiEditMutation.isPending}
+                    onClick={() => aiEditMutation.mutate(`Fix currency using ${defaultIsoCurrency}`)}
+                    className="rounded-full border border-warning-line bg-warning-soft px-2.5 py-0.5 text-[11px] font-semibold text-warning-ink hover:opacity-90 cursor-pointer disabled:opacity-50"
+                  >
+                    Fix currency ({defaultIsoCurrency})
+                  </button>
+                )}
+                {(['Monthly trend', 'Top 10 bar chart', metricFn === 'SUM' ? 'Show average instead' : 'Switch to KPI'] as const).map(chip => (
+                  <button
+                    key={chip}
+                    type="button"
+                    disabled={aiEditMutation.isPending}
+                    onClick={() => aiEditMutation.mutate(chip)}
+                    className="rounded-full border border-card-border bg-card-bg px-2.5 py-0.5 text-[11px] font-medium text-text-main hover:border-accent-line hover:text-accent-ink cursor-pointer disabled:opacity-50"
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+              {aiFeedback && (
+                <div role="status" className="rounded-lg border border-success-line bg-success-soft px-3 py-2 text-[11px] text-success-ink space-y-0.5">
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>{aiFeedback.explanation}</span>
+                  </div>
+                  <div className="text-[10px] opacity-85">
+                    Engine: {aiFeedback.provider} • Validated ({aiFeedback.resultCount ?? 0} preview rows). Click Save widget to apply.
+                  </div>
+                  {aiFeedback.warning && <div className="text-warning-ink font-semibold">{aiFeedback.warning}</div>}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 1. Chart Style */}
           <div className="space-y-2">
             <label className="block text-xs font-bold text-text-muted uppercase tracking-wider">
@@ -1085,7 +1323,13 @@ export default function WidgetEditorDrawer({
               </label>
               <select
                 value={format}
-                onChange={(e) => setFormat(e.target.value as 'default' | 'number' | 'currency' | 'percent')}
+                onChange={(e) => {
+                  const nextFmt = e.target.value as 'default' | 'number' | 'currency' | 'percent';
+                  setFormat(nextFmt);
+                  if (nextFmt === 'currency' && !currencyCode && defaultIsoCurrency && !isCurrencyColName(dimSpec.split(':').pop() || '')) {
+                    setCurrencyCode(defaultIsoCurrency);
+                  }
+                }}
                 className="w-full rounded-xl border border-card-border bg-card-bg px-3 py-2 text-xs font-medium"
               >
                 <option value="default">Auto</option>
@@ -1175,14 +1419,27 @@ export default function WidgetEditorDrawer({
           )}
           {!measureRevisionId && (type !== 'table' || format === 'currency') && (
             <label className="block space-y-1 text-xs font-semibold text-text-main">
-              Currency code (optional)
+              <span className="flex items-center justify-between gap-2">
+                <span>Currency code (optional)</span>
+                {defaultIsoCurrency && !currencyCode && (
+                  <button
+                    type="button"
+                    onClick={() => setCurrencyCode(defaultIsoCurrency)}
+                    className="text-[11px] font-bold text-accent-ink hover:underline cursor-pointer"
+                  >
+                    Use source default ({defaultIsoCurrency})
+                  </button>
+                )}
+              </span>
               <input value={currencyCode} onChange={event => setCurrencyCode(event.target.value.toUpperCase())}
-                maxLength={3} placeholder="e.g. INR" className="block w-full rounded-lg border border-card-border px-3 py-2"
+                maxLength={3} placeholder={defaultIsoCurrency ? `e.g. ${defaultIsoCurrency}` : 'e.g. INR'} className="block w-full rounded-lg border border-card-border px-3 py-2"
               />
               <span className="block font-normal text-text-muted">
                 {isCustomSqlWidget
                   ? 'Confirm the currency returned by the SQL query. Scope the SQL to that currency first.'
-                  : 'For money totals, use one currency or group a bar chart by the source currency column.'}
+                  : defaultIsoCurrency && currencyCode === defaultIsoCurrency
+                    ? `Using Data Source default currency (${defaultIsoCurrency}). Clear only if grouping a bar chart by the source currency column.`
+                    : 'For money totals, use one currency or group a bar chart by the source currency column.'}
               </span>
             </label>
           )}

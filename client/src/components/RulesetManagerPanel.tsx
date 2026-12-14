@@ -100,10 +100,11 @@ export default function RulesetManagerPanel({
   const cache = useQueryClient();
   const baseId = useId();
 
+  const targetKey = `${scope}:${targetId}`;
   const [draftRuleset, setDraftRuleset] = useState<DataSourceRuleset | null>(null);
   const [draftContext, setDraftContext] = useState<string | null>(null);
-  const [showImportBox, setShowImportBox] = useState(false);
-  const [rawImportText, setRawImportText] = useState('');
+  const [importBoxKey, setImportBoxKey] = useState<string | null>(null);
+  const [importState, setImportState] = useState<{ key: string; text: string } | null>(null);
   const [applyHiddenOnSave, setApplyHiddenOnSave] = useState(true);
 
   // Recalibration options
@@ -148,11 +149,28 @@ export default function RulesetManagerPanel({
   const models = payload?.models ?? [];
   const ruleset = draftRuleset ?? payload?.ruleset ?? EMPTY_RULESET;
   const domainContext = draftContext ?? payload?.domainContext ?? '';
+  const showImportBox = importBoxKey === targetKey;
+  const rawImportText = importState?.key === targetKey ? importState.text : domainContext;
+  const setRawImportText = useCallback(
+    (text: string) => setImportState({ key: targetKey, text }),
+    [targetKey]
+  );
+  const setShowImportBox = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) =>
+      setImportBoxKey(prev => {
+        const cur = prev === targetKey;
+        const resolved = typeof next === 'function' ? next(cur) : next;
+        return resolved ? targetKey : null;
+      }),
+    [targetKey]
+  );
   const hasUnsavedDraft = draftRuleset !== null || draftContext !== null;
 
   const resetDraft = useCallback(() => {
     setDraftRuleset(null);
     setDraftContext(null);
+    setImportState(null);
+    setImportBoxKey(null);
   }, []);
 
   useEffect(() => {
@@ -188,6 +206,9 @@ export default function RulesetManagerPanel({
       setDraftRuleset(mergeRulesets(ruleset, res.ruleset));
       if (!domainContext.trim() && res.suggestedDomainContext) {
         setDraftContext(res.suggestedDomainContext);
+        if (!rawImportText.trim()) {
+          setRawImportText(res.suggestedDomainContext);
+        }
       }
       setErrorMsg('');
       setStatusMsg(res.notes[0] ?? 'Auto-detected ruleset merged into draft. Review and click Save Ruleset.');
@@ -196,15 +217,41 @@ export default function RulesetManagerPanel({
   });
 
   const parseTextMut = useMutation({
-    mutationFn: () => parseRulesetTextApi(scope, targetId, rawImportText),
-    onSuccess: res => {
-      setDraftRuleset(mergeRulesets(ruleset, res.ruleset));
-      setDraftContext(res.domainContext);
-      setShowImportBox(false);
+    mutationFn: async (saveImmediately: boolean) => {
+      const parsed = await parseRulesetTextApi(scope, targetId, rawImportText);
+      const nextRuleset = mergeRulesets(ruleset, parsed.ruleset);
+      const nextContext = parsed.domainContext;
+      if (!saveImmediately) {
+        return { parsed, nextRuleset, nextContext, saved: null };
+      }
+      const saved = await saveDataSourceRulesetApi(scope, targetId, {
+        domainContext: nextContext.trim() || null,
+        ruleset: nextRuleset,
+        applyHiddenColumns: applyHiddenOnSave
+      });
+      return { parsed, nextRuleset, nextContext, saved };
+    },
+    onSuccess: ({ parsed, nextRuleset, nextContext, saved }) => {
       setErrorMsg('');
+      if (saved) {
+        setDraftRuleset(null);
+        setDraftContext(null);
+        setImportState(null);
+        cache.setQueryData(rulesetQueryKey(scope, targetId), saved);
+        invalidateRelated(saved.dataSourceId);
+        setStatusMsg(
+          `Parsed & saved DB Context for "${saved.name}" (${saved.ruleset.activeFilters.length} active filters, ${saved.ruleset.canonicalColumns.length} canonical columns` +
+            (saved.hiddenFieldsUpdated ? `, ${saved.hiddenFieldsUpdated} columns hidden` : '') +
+            ').'
+        );
+        return;
+      }
+      setDraftRuleset(nextRuleset);
+      setDraftContext(nextContext);
+      setRawImportText(nextContext);
       setStatusMsg(
-        res.summary.length
-          ? `Parsed ${res.summary.join(', ')} into draft. Click Save Ruleset to apply.`
+        parsed.summary.length
+          ? `Parsed ${parsed.summary.join(', ')} into draft. Click Save Ruleset to persist.`
           : 'Imported domain context into draft. Review and click Save Ruleset.'
       );
     },
@@ -221,6 +268,7 @@ export default function RulesetManagerPanel({
     onSuccess: saved => {
       setDraftRuleset(null);
       setDraftContext(null);
+      setImportState(null);
       cache.setQueryData(rulesetQueryKey(scope, targetId), saved);
       invalidateRelated(saved.dataSourceId);
       setErrorMsg('');
@@ -413,7 +461,11 @@ export default function RulesetManagerPanel({
             onClick={() => setShowImportBox(v => !v)}
           >
             <FileText className="h-3.5 w-3.5" />
-            {showImportBox ? 'Close DB Context' : 'DB Context'}
+            {showImportBox
+              ? 'Close DB Context'
+              : domainContext.trim()
+                ? 'DB Context (Saved)'
+                : 'DB Context'}
           </button>
 
           <button
@@ -442,20 +494,27 @@ export default function RulesetManagerPanel({
         </div>
       )}
 
-      {/* Paste Config Box */}
+      {/* DB Context Viewer / Importer */}
       {showImportBox && (
         <div className="space-y-3 rounded-xl border border-accent-line bg-accent-soft p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor={`${baseId}-import`} className="text-xs font-bold text-text-main">
-              Paste DB Context
-            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor={`${baseId}-import`} className="text-xs font-bold text-text-main">
+                DB Context
+              </label>
+              {payload?.domainContext?.trim() && (
+                <span className="rounded-full border border-success-line bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success-ink">
+                  Saved ({payload.domainContext.trim().length.toLocaleString()} chars)
+                </span>
+              )}
+            </div>
             <span className="text-[11px] text-text-muted">
               Supports plain-English rules, SQL filters (table.col = 0 / IS NULL), HIDDEN_COLUMNS=..., or DB_CONTEXT blocks.
             </span>
           </div>
           <textarea
             id={`${baseId}-import`}
-            rows={6}
+            rows={7}
             className={`${inputClass} font-mono`}
             placeholder="Paste DB_CONTEXT_PRODUCTS, DB_CONTEXT_ORDERS, HIDDEN_COLUMNS=..., or SQL business rules..."
             value={rawImportText}
@@ -466,17 +525,25 @@ export default function RulesetManagerPanel({
               type="button"
               className={primaryBtnClass}
               disabled={!rawImportText.trim() || parseTextMut.isPending}
-              onClick={() => parseTextMut.mutate()}
+              onClick={() => parseTextMut.mutate(true)}
             >
               <Sparkles className="h-3.5 w-3.5" />
-              {parseTextMut.isPending ? 'Parsing...' : 'Parse & Populate Rules'}
+              {parseTextMut.isPending ? 'Saving...' : 'Parse & Save Ruleset'}
+            </button>
+            <button
+              type="button"
+              className={secondaryBtnClass}
+              disabled={!rawImportText.trim() || parseTextMut.isPending}
+              onClick={() => parseTextMut.mutate(false)}
+            >
+              Parse into Draft Only
             </button>
             <button
               type="button"
               className={secondaryBtnClass}
               onClick={() => setShowImportBox(false)}
             >
-              Cancel
+              Close
             </button>
           </div>
         </div>
