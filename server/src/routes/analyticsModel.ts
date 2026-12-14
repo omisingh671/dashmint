@@ -30,6 +30,16 @@ import {
   updateRecommendationItem,
   validateAcceptedRecommendations
 } from '../services/recommendationEngine.js';
+import {
+  getDashboardDataSourceId,
+  getDataSourceRulesetPayload,
+  parseRulesetConfigTextForSource,
+  recalibrateDashboard,
+  recalibrateRequestSchema,
+  saveDataSourceRuleset,
+  saveRulesetRequestSchema,
+  suggestRulesetForSource
+} from '../services/recalibrateService.js';
 
 const router = Router();
 router.use(authenticateToken, requireGlobalRole([GlobalRole.SUPER_ADMIN]));
@@ -411,6 +421,66 @@ router.delete('/:dashboardId/recommendations/draft', async (req: AuthenticatedRe
     return res.json(result);
   } catch {
     return res.status(422).json({ error: 'Could not discard draft pages.' });
+  }
+});
+
+router.get('/:dashboardId/ruleset', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const dataSourceId = await getDashboardDataSourceId(req.params.dashboardId);
+    const payload = await getDataSourceRulesetPayload(dataSourceId);
+    return res.set('Cache-Control', 'no-store').json(payload);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Could not load ruleset.';
+    return res.status(/connect a data source/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+router.put('/:dashboardId/ruleset', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = saveRulesetRequestSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Provide a valid domainContext and ruleset payload.' });
+  try {
+    const dataSourceId = await getDashboardDataSourceId(req.params.dashboardId);
+    const saved = await saveDataSourceRuleset(dataSourceId, req.user!.id, parsed.data);
+    return res.json(saved);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Could not save ruleset.';
+    return res.status(/connect a data source/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+router.post('/:dashboardId/ruleset/suggest', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const dataSourceId = await getDashboardDataSourceId(req.params.dashboardId);
+    const suggested = await suggestRulesetForSource(dataSourceId);
+    return res.json(suggested);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Could not suggest ruleset.';
+    return res.status(/connect a data source/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+router.post('/:dashboardId/ruleset/parse-text', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({ rawText: z.string().min(1).max(60_000) }).strict().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Provide config text to parse.' });
+  try {
+    const dataSourceId = await getDashboardDataSourceId(req.params.dashboardId);
+    const result = await parseRulesetConfigTextForSource(dataSourceId, parsed.data.rawText);
+    return res.json(result);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Could not parse ruleset text.';
+    return res.status(/connect a data source/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+router.post('/:dashboardId/recalibrate', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = recalibrateRequestSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid recalibration options.' });
+  try {
+    const result = await recalibrateDashboard(req.params.dashboardId, req.user!.id, parsed.data);
+    return res.json(result);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Dashboard recalibration failed.';
+    return res.status(/connect a data source/i.test(msg) ? 404 : 422).json({ error: msg });
   }
 });
 

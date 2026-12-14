@@ -25,6 +25,7 @@ import {
   Layers,
   ArrowRight
 } from 'lucide-react';
+import RulesetManagerPanel from '@/components/RulesetManagerPanel';
 
 export default function DataSourceDetailPage() {
   const params = useParams();
@@ -32,7 +33,7 @@ export default function DataSourceDetailPage() {
   const queryClient = useQueryClient();
   const dataSourceId = params.id as string;
 
-  const [tab, setTab] = useState<'relations' | 'semantics' | 'dashboards'>('relations');
+  const [tab, setTab] = useState<'relations' | 'semantics' | 'rulesets' | 'dashboards'>('relations');
   const [bannerMsg, setBannerMsg] = useState('');
   const [bannerErr, setBannerErr] = useState('');
 
@@ -226,10 +227,11 @@ export default function DataSourceDetailPage() {
         </div>
       )}
 
-      <div className="flex gap-2 border-b border-card-border pb-2">
+      <div className="flex gap-2 border-b border-card-border pb-2 flex-wrap">
         {[
           { id: 'relations' as const, label: `Discovered Relations (${ds?.relations?.length || 0})` },
           { id: 'semantics' as const, label: `Tables & Column Roles (${modelsState.length})` },
+          { id: 'rulesets' as const, label: 'Rulesets & Recalibrate' },
           { id: 'dashboards' as const, label: `Linked Dashboards (${ds?.dashboards?.length || 0})` }
         ].map(t => (
           <button
@@ -524,6 +526,10 @@ export default function DataSourceDetailPage() {
             })}
           </div>
         </div>
+      )}
+
+      {tab === 'rulesets' && (
+        <RulesetManagerPanel scope="dataSource" targetId={dataSourceId} />
       )}
 
       {tab === 'dashboards' && (

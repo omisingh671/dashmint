@@ -7,6 +7,7 @@ import { getApiErrorMessage, type SchemaModelMeta } from '@/lib/types';
 import { loadMeasureRevisions, measureListKey, type MeasureDefinition, type MeasureRevision } from '@/lib/semanticMeasures';
 import { snapshotLabel } from '@/lib/biTypes';
 import SemanticModelPanel from './SemanticModelPanel';
+import RulesetManagerPanel from '@/components/RulesetManagerPanel';
 
 interface TableProfile {
   sampled: number;
@@ -148,6 +149,8 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
           </div>
         )}
       </section>
+
+      <RulesetManagerPanel scope="dashboard" targetId={dashboardId} />
 
       <SemanticModelPanel dashboardId={dashboardId} models={visibleModels} />
 

@@ -25,7 +25,11 @@ export const measureDefinitionSchema = z.object({
   filterPaths: z.array(filterPathBindingSchema).max(16).optional(),
   currencyCode: z.string().refine(value => currencyCode(value) === value, 'Choose a valid currency code.').optional(),
   description: z.string().trim().min(1).max(500),
-  filters: z.array(z.object({ field: identifier, value: z.string().max(200) }).strict()).max(8)
+  filters: z.array(z.object({
+    field: identifier,
+    operator: z.enum(['equals', 'notEquals', 'isNull', 'isNotNull', 'in']).optional(),
+    value: z.union([z.string().max(200), z.number(), z.boolean(), z.array(z.string().max(200))]).optional()
+  }).strict()).max(8)
 }).strict().refine(definition => (definition.function === 'SUM_RATIO') === Boolean(definition.denominator) &&
   (!(definition.snapshotDate || definition.rollingSnapshot) || Boolean(definition.dateField) && definition.function === 'SUM') &&
   !(definition.snapshotDate && definition.rollingSnapshot) && !(definition.currencyCode && definition.rollingSnapshot) &&
@@ -43,7 +47,11 @@ export async function getMeasureRevision(dataSourceId: string, id: string) {
 }
 
 export function measureFilters(definition: MeasureDefinition) {
-  return definition.filters.map(filter => ({ ...filter, table: definition.table, operator: 'equals' as const }));
+  return definition.filters.map(filter => ({
+    ...filter,
+    table: definition.table,
+    operator: (filter.operator ?? 'equals') as 'equals' | 'notEquals' | 'isNull' | 'isNotNull' | 'in'
+  }));
 }
 
 export function measureAggregation(definition: MeasureDefinition) {

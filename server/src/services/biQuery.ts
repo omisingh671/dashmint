@@ -14,6 +14,7 @@ import { bindWidgetSqlParameters, type SqlParameters } from '../lib/sqlParameter
 import { validateReportGrain } from './reportGrain.js';
 import { CurrencyScopeError, currencyCode, exactCurrencyCondition, invalidCurrencyCheck, isCurrencyField, requireValidGroupedCurrencies, resolveMoneyScope } from './currencyScope.js';
 import { traceValues, type WidgetFilterContext, type WidgetFilterTrace } from './widgetFilterContext.js';
+import { buildRuleSqlCondition, parseDataSourceRuleset, resolveRulesetForQuery, type ActiveFilterRule } from './dataSourceRuleset.js';
 
 export type TimeGrain = 'none' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 export type AggFunction = 'SUM' | 'COUNT' | 'COUNT_DISTINCT' | 'AVG' | 'MIN' | 'MAX' | 'NONE';
@@ -89,6 +90,7 @@ export interface PrefetchedWidgetMetadata {
   dataSourceId: string;
   currencySymbol: string;
   lastSyncedAt: string | null;
+  rulesetJson?: unknown;
   knownFields: Awaited<ReturnType<typeof prisma.schemaField.findMany<{ include: { schemaModel: true } }>>>;
   relations: Awaited<ReturnType<typeof prisma.tableRelation.findMany>>;
 }
@@ -98,7 +100,7 @@ export async function loadDashboardWidgetMetadata(dashboardId: string): Promise<
     where: { id: dashboardId },
     select: {
       dataSourceId: true,
-      dataSource: { select: { currencySymbol: true, lastSyncedAt: true } }
+      dataSource: { select: { currencySymbol: true, lastSyncedAt: true, rulesetJson: true } }
     }
   });
   if (!dashboard?.dataSourceId) {
@@ -122,6 +124,7 @@ export async function loadDashboardWidgetMetadata(dashboardId: string): Promise<
     dataSourceId: dashboard.dataSourceId,
     currencySymbol: dashboard.dataSource?.currencySymbol || '$',
     lastSyncedAt: dashboard.dataSource?.lastSyncedAt ? dashboard.dataSource.lastSyncedAt.toISOString() : null,
+    rulesetJson: dashboard.dataSource?.rulesetJson ?? null,
     knownFields,
     relations
   };
@@ -402,17 +405,18 @@ async function runWidgetQuery(
   const dashboard = runtime.metadata
     ? {
         dataSourceId: runtime.metadata.dataSourceId,
-        dataSource: { currencySymbol: runtime.metadata.currencySymbol }
+        dataSource: { currencySymbol: runtime.metadata.currencySymbol, rulesetJson: runtime.metadata.rulesetJson }
       }
     : await prisma.dashboard.findUnique({
         where: { id: dashboardId },
-        select: { dataSourceId: true, dataSource: { select: { currencySymbol: true } } }
+        select: { dataSourceId: true, dataSource: { select: { currencySymbol: true, rulesetJson: true } } }
       });
 
   if (!dashboard?.dataSourceId) {
     throw new Error(`No data source linked to dashboard '${dashboardId}'`);
   }
   const { dataSourceId } = dashboard;
+  const dataSourceRuleset = parseDataSourceRuleset(dashboard.dataSource?.rulesetJson);
   const measure = config.measureRevisionId ? await getMeasureRevision(dataSourceId, config.measureRevisionId) : undefined;
   const definition = measure?.definition ?? runtime.measureDefinition;
   const measurePredicates: WidgetFilter[] = definition ? measureFilters(definition) : [];
@@ -435,8 +439,10 @@ async function runWidgetQuery(
     };
   }
   let runtimeFilters = [...(runtime.slicers || []), ...(runtime.crossFilters || [])];
+  const systemRulesetFilters = new Set<WidgetFilter>();
   const filterContext: WidgetFilterContext = { authoredSql: Boolean(config.customSql?.trim()), entries: [] };
   const sourceFor = (filter: WidgetFilter): WidgetFilterTrace['source'] => {
+    if (systemRulesetFilters.has(filter)) return 'system';
     if (runtime.slicers?.includes(filter)) return 'page';
     if (runtime.crossFilters?.includes(filter)) return 'crossVisual';
     return filter === fixedSnapshotFilter || measurePredicates.includes(filter) ? 'measure' : 'widget';
@@ -722,6 +728,33 @@ async function runWidgetQuery(
     });
   }
   let sqlFrom = rolling?.from ?? `FROM \`${config.baseTable}\``;
+  const joinParams: unknown[] = [];
+  const rulesetExplicitPlan = resolveRulesetForQuery(
+    dataSourceRuleset,
+    config.baseTable,
+    config.joins || [],
+    validFieldKeys,
+    [...(config.filters || []), ...runtimeFilters]
+  );
+  const appendJoinOnRules = (relatedTable: string, rules: ActiveFilterRule[]) => {
+    let clause = '';
+    for (const rule of rules) {
+      const built = buildRuleSqlCondition(rule);
+      if (!built) continue;
+      clause += ` AND ${built.sql}`;
+      joinParams.push(...built.params);
+      if (!csv) {
+        filterContext.entries.push({
+          source: 'system',
+          stage: 'rows',
+          field: `${rule.table}.${rule.field}`,
+          operator: rule.operator,
+          ...traceValues(rule.value, undefined, false)
+        });
+      }
+    }
+    return clause;
+  };
 
   for (const join of config.joins || []) {
     const sourceTable = join.fromTable || config.baseTable;
@@ -742,7 +775,10 @@ async function runWidgetQuery(
     }
 
     const joinType = join.type === 'INNER' ? 'INNER JOIN' : 'LEFT JOIN';
-    sqlFrom += ` ${joinType} \`${join.relatedTable}\` ON \`${sourceTable}\`.\`${join.fromColumn}\` = \`${join.relatedTable}\`.\`${join.toColumn}\``;
+    const onExtra = joinType === 'LEFT JOIN'
+      ? appendJoinOnRules(join.relatedTable, rulesetExplicitPlan.leftJoinOnFilters.get(join.relatedTable) ?? [])
+      : '';
+    sqlFrom += ` ${joinType} \`${join.relatedTable}\` ON \`${sourceTable}\`.\`${join.fromColumn}\` = \`${join.relatedTable}\`.\`${join.toColumn}\`${onExtra}`;
     appliedJoins.push({ ...join, fromTable: sourceTable });
     joinedTables.add(join.relatedTable);
   }
@@ -983,11 +1019,20 @@ async function runWidgetQuery(
         }
         continue;
       }
-      sqlFrom += ` LEFT JOIN \`${rel.toTable}\` ON \`${rel.fromTable}\`.\`${rel.fromColumn}\` = \`${rel.toTable}\`.\`${rel.toColumn}\``;
-      appliedJoins.push({
-        type: 'LEFT', fromTable: rel.fromTable, fromColumn: rel.fromColumn,
+      const implicitJoinSpec = {
+        type: 'LEFT' as const, fromTable: rel.fromTable, fromColumn: rel.fromColumn,
         relatedTable: rel.toTable, toColumn: rel.toColumn
-      });
+      };
+      const implicitOnPlan = resolveRulesetForQuery(
+        dataSourceRuleset,
+        config.baseTable,
+        [implicitJoinSpec],
+        validFieldKeys,
+        [...directFilters, ...runtimeFilters]
+      );
+      const implicitOnExtra = appendJoinOnRules(rel.toTable, implicitOnPlan.leftJoinOnFilters.get(rel.toTable) ?? []);
+      sqlFrom += ` LEFT JOIN \`${rel.toTable}\` ON \`${rel.fromTable}\`.\`${rel.fromColumn}\` = \`${rel.toTable}\`.\`${rel.toColumn}\`${implicitOnExtra}`;
+      appliedJoins.push(implicitJoinSpec);
       joinedTables.add(rel.toTable);
       implicitJoins.set(rel.toTable, rel);
     }
@@ -1024,11 +1069,29 @@ async function runWidgetQuery(
   }
   await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), config.baseTable, metrics, appliedJoins);
 
+  const rulesetWherePlan = resolveRulesetForQuery(
+    dataSourceRuleset,
+    config.baseTable,
+    appliedJoins,
+    validFieldKeys,
+    directFilters
+  );
+  for (const rule of rulesetWherePlan.whereFilters) {
+    const wf: WidgetFilter = {
+      table: rule.table,
+      field: rule.field,
+      operator: rule.operator,
+      ...(rule.value !== undefined ? { value: rule.value } : {})
+    };
+    systemRulesetFilters.add(wf);
+    directFilters.push(wf);
+  }
+
   const { conditions: builtConditions, params: builtParams, applied: appliedDirectFilters } = buildWhereParts(directFilters, validFieldKeys, fieldTypeMap);
   const currencyConditions = [...currencyFilters.values()].map(filter => filter.sql);
   const currencyParams = [...currencyFilters.values()].map(filter => filter.code);
   const conditions = [...builtConditions, ...existsConditions, ...currencyConditions];
-  const params = [...(rolling?.values ?? []), ...builtParams, ...existsParams, ...currencyParams];
+  const params = [...(rolling?.values ?? []), ...joinParams, ...builtParams, ...existsParams, ...currencyParams];
   const rowsStage = rolling ? 'snapshotRows' : 'rows';
   if (!csv) {
     for (const { filter, effective } of appliedDirectFilters) {
@@ -1246,7 +1309,7 @@ async function runWidgetQuery(
             );
             const prevWhere = buildWhereParts(prevFilters, validFieldKeys, fieldTypeMap);
             const prevConds = [...prevWhere.conditions, ...existsConditions, ...currencyConditions];
-            const prevAllParams = [...prevWhere.params, ...existsParams, ...currencyParams];
+            const prevAllParams = [...joinParams, ...prevWhere.params, ...existsParams, ...currencyParams];
             const prevWhereSql = prevConds.length > 0 ? `WHERE ${prevConds.join(' AND ')}` : '';
             const prevSql = `SELECT ${selectParts[0]} ${sqlFrom} ${prevWhereSql}`;
             const [prevRows] = await connection.query(prevSql, prevAllParams);

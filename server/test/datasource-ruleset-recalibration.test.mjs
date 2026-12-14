@@ -1,0 +1,375 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import prisma from '../dist/lib/prisma.js';
+import { isSensitiveField } from '../dist/services/introspect.js';
+import { previewWidgetSql } from '../dist/services/biQuery.js';
+import { parseRulesetFromText, resolveRulesetForQuery } from '../dist/services/dataSourceRuleset.js';
+import {
+  recalibrateDashboard,
+  recalibrateDataSourceDashboards,
+  saveDataSourceRuleset,
+  suggestRulesetForSource
+} from '../dist/services/recalibrateService.js';
+
+const PROD_STYLE_CONFIG = `
+HIDDEN_COLUMNS=password,token,secret,otp,hash,salt,pin
+
+DB_CONTEXT_PRODUCTS = os.getenv("DB_CONTEXT_PRODUCTS", """
+TABLE DESCRIPTIONS:
+- frontend_products: The main course/product table.
+  FILTER: Always add WHERE frontend_products.is_disabled = 0 to exclude disabled/inactive products.
+- product_variations: The different modes/delivery options for a course.
+  KEY COLUMN: mode — display name of the variation.
+  status — 'ACTIVE' or 'INACTIVE'. Both status and is_deleted are checked together.
+- product_variations_pricing: The FULL PAYMENT (one-time) price for a variation.
+  KEY COLUMNS:
+    final_price — the amount user pays for full payment (includes tax). ALWAYS use this, never use price.
+    user_type — WHO this price is for: 'All', 'Student', 'Professional', or 'Faculty'.
+- tags: Stores program type categories.
+  FILTER: Always add WHERE tags.deleted_at IS NULL to exclude deleted tags.
+    FDP / Faculty Development Program          → tags.name = 'FDP'
+    PDP / Professional Development Program     → tags.name = 'PDP'
+- product_tags: Maps tags to frontend_products.
+  FILTER: Always add WHERE product_tags.deleted_at IS NULL to exclude deleted mappings.
+- product_payment_pricing: Alternative payment plan options.
+  FILTER: Always WHERE product_payment_pricing.is_deleted = 0
+""")
+
+DB_CONTEXT_ORDERS = os.getenv("DB_CONTEXT_ORDERS", """
+- order_items: Line items for each order.
+  Always use frontend_products.name as the course name (more reliable than order_items.course_name).
+  NOTE: frontend_products.is_disabled filter does NOT apply here — show all ordered courses even if now disabled.
+- emi_payments:
+  Filter: WHERE emi_payments.is_disabled = 0.
+- emi_installments:
+  Filter: WHERE emi_installments.is_disabled = 0.
+""")
+`;
+
+const SAMPLE_MODELS = [
+  {
+    name: 'frontend_products',
+    displayName: 'Frontend Products',
+    fields: [
+      { name: 'id', type: 'int', isPrimaryKey: true },
+      { name: 'name', type: 'varchar' },
+      { name: 'is_disabled', type: 'tinyint' },
+      { name: 'url', type: 'varchar' }
+    ]
+  },
+  {
+    name: 'product_variations',
+    displayName: 'Product Variations',
+    fields: [
+      { name: 'id', type: 'int', isPrimaryKey: true },
+      { name: 'product_id', type: 'int' },
+      { name: 'mode', type: 'varchar' },
+      { name: 'status', type: 'enum' },
+      { name: 'is_deleted', type: 'tinyint' }
+    ]
+  },
+  {
+    name: 'product_variations_pricing',
+    displayName: 'Product Variations Pricing',
+    fields: [
+      { name: 'id', type: 'int', isPrimaryKey: true },
+      { name: 'variation_id', type: 'int' },
+      { name: 'price', type: 'decimal' },
+      { name: 'final_price', type: 'decimal' },
+      { name: 'user_type', type: 'varchar' }
+    ]
+  },
+  {
+    name: 'product_payment_pricing',
+    displayName: 'Product Payment Pricing',
+    fields: [
+      { name: 'id', type: 'int', isPrimaryKey: true },
+      { name: 'product_variations_pricing_id', type: 'int' },
+      { name: 'payment_type', type: 'varchar' },
+      { name: 'is_deleted', type: 'tinyint' }
+    ]
+  },
+  {
+    name: 'tags',
+    displayName: 'Tags',
+    fields: [
+      { name: 'id', type: 'int', isPrimaryKey: true },
+      { name: 'name', type: 'varchar' },
+      { name: 'deleted_at', type: 'datetime' }
+    ]
+  },
+  {
+    name: 'product_tags',
+    displayName: 'Product Tags',
+    fields: [
+      { name: 'id', type: 'int', isPrimaryKey: true },
+      { name: 'product_id', type: 'int' },
+      { name: 'tag_id', type: 'int' },
+      { name: 'deleted_at', type: 'datetime' }
+    ]
+  },
+  {
+    name: 'order_items',
+    displayName: 'Order Items',
+    fields: [
+      { name: 'id', type: 'int', isPrimaryKey: true },
+      { name: 'order_id', type: 'int' },
+      { name: 'product_id', type: 'int' },
+      { name: 'course_name', type: 'varchar' }
+    ]
+  },
+  {
+    name: 'emi_payments',
+    displayName: 'EMI Payments',
+    fields: [
+      { name: 'id', type: 'int', isPrimaryKey: true },
+      { name: 'order_id', type: 'int' },
+      { name: 'is_disabled', type: 'tinyint' }
+    ]
+  },
+  {
+    name: 'emi_installments',
+    displayName: 'EMI Installments',
+    fields: [
+      { name: 'id', type: 'int', isPrimaryKey: true },
+      { name: 'order_id', type: 'int' },
+      { name: 'is_disabled', type: 'tinyint' }
+    ]
+  },
+  {
+    name: 'users',
+    displayName: 'Users',
+    fields: [
+      { name: 'id', type: 'int', isPrimaryKey: true },
+      { name: 'otp', type: 'varchar' },
+      { name: 'salt', type: 'varchar' },
+      { name: 'pin', type: 'varchar' },
+      { name: 'hash', type: 'varchar' }
+    ]
+  }
+];
+
+test('isSensitiveField catches otp, salt, pin, and hash from HIDDEN_COLUMNS', () => {
+  assert.equal(isSensitiveField('otp'), true);
+  assert.equal(isSensitiveField('salt'), true);
+  assert.equal(isSensitiveField('pin'), true);
+  assert.equal(isSensitiveField('hash'), true);
+  assert.equal(isSensitiveField('final_price'), false);
+});
+
+test('parseRulesetFromText extracts active filters, exemptions, canonical columns, hidden columns, and tag mappings', () => {
+  const parsed = parseRulesetFromText(PROD_STYLE_CONFIG, SAMPLE_MODELS);
+
+  const hasFilter = (t, f, op, val) =>
+    parsed.ruleset.activeFilters.some(r => r.table === t && r.field === f && r.operator === op && (val === undefined || r.value === val));
+
+  assert.ok(hasFilter('frontend_products', 'is_disabled', 'equals', 0));
+  const fpRule = parsed.ruleset.activeFilters.find(r => r.table === 'frontend_products' && r.field === 'is_disabled');
+  assert.ok(fpRule?.exemptWhenJoinedFrom?.includes('order_items'));
+
+  assert.ok(hasFilter('product_variations', 'status', 'equals', 'ACTIVE'));
+  assert.ok(hasFilter('product_variations', 'is_deleted', 'equals', 0));
+  assert.ok(hasFilter('tags', 'deleted_at', 'isNull'));
+  assert.ok(hasFilter('product_tags', 'deleted_at', 'isNull'));
+  assert.ok(hasFilter('product_payment_pricing', 'is_deleted', 'equals', 0));
+  assert.ok(hasFilter('emi_payments', 'is_disabled', 'equals', 0));
+  assert.ok(hasFilter('emi_installments', 'is_disabled', 'equals', 0));
+
+  assert.ok(parsed.ruleset.canonicalColumns.some(c => c.table === 'product_variations_pricing' && c.field === 'final_price' && c.preferredOver === 'price'));
+  assert.ok(parsed.ruleset.canonicalColumns.some(c => c.table === 'frontend_products' && c.field === 'name' && c.preferredOver === 'order_items.course_name'));
+
+  assert.ok(parsed.ruleset.hiddenColumns.some(h => h.table === 'product_variations_pricing' && h.field === 'price'));
+  assert.ok(parsed.ruleset.hiddenColumns.some(h => h.table === 'order_items' && h.field === 'course_name'));
+  assert.ok(parsed.ruleset.hiddenColumns.some(h => h.table === 'users' && h.field === 'otp'));
+
+  assert.ok(parsed.ruleset.enumMappings.some(e => e.table === 'tags' && e.field === 'name' && e.exactValue === 'PDP'));
+  assert.ok(parsed.ruleset.requiredGroupBy.some(g => g.table === 'product_variations_pricing' && g.field === 'user_type'));
+});
+
+test('resolveRulesetForQuery routes LEFT JOIN filters to ON and skips historical order exemptions', () => {
+  const { ruleset } = parseRulesetFromText(PROD_STYLE_CONFIG, SAMPLE_MODELS);
+  const validKeys = new Set(SAMPLE_MODELS.flatMap(m => m.fields.map(f => `${m.name}.${f.name}`)));
+
+  // 1. Catalog query: product_variations_pricing LEFT JOIN product_payment_pricing
+  const catalogPlan = resolveRulesetForQuery(
+    ruleset,
+    'product_variations_pricing',
+    [{ type: 'LEFT', fromTable: 'product_variations_pricing', relatedTable: 'product_payment_pricing' }],
+    validKeys
+  );
+  assert.equal(catalogPlan.whereFilters.length, 0);
+  assert.equal(catalogPlan.leftJoinOnFilters.get('product_payment_pricing')?.length, 1);
+
+  // 2. Historical order query: order_items LEFT JOIN frontend_products skips is_disabled = 0
+  const orderPlan = resolveRulesetForQuery(
+    ruleset,
+    'order_items',
+    [{ type: 'LEFT', fromTable: 'order_items', relatedTable: 'frontend_products' }],
+    validKeys
+  );
+  assert.equal(orderPlan.leftJoinOnFilters.get('frontend_products')?.length ?? 0, 0);
+});
+
+test('Ruleset save, SQL compilation, and multi-dashboard recalibration work end-to-end', async (t) => {
+  const suffix = randomUUID().slice(0, 8);
+  let dataSourceId;
+  let dashboardId;
+
+  t.after(async () => {
+    try {
+      if (dashboardId) await prisma.dashboard.delete({ where: { id: dashboardId } }).catch(() => {});
+      if (dataSourceId) await prisma.dataSource.delete({ where: { id: dataSourceId } }).catch(() => {});
+    } finally {
+      await prisma.$disconnect();
+    }
+  });
+
+  const ds = await prisma.dataSource.create({
+    data: {
+      name: `EICTA Test ${suffix}`,
+      host: '127.0.0.1',
+      port: 3306,
+      username: 'schema_only',
+      password: '',
+      database: `eicta_test_${suffix}`,
+      currencySymbol: 'INR',
+      models: {
+        create: SAMPLE_MODELS.map(m => ({
+          name: m.name,
+          displayName: m.displayName,
+          isVisible: true,
+          fields: {
+            create: m.fields.map(f => ({
+              name: f.name,
+              displayName: f.name,
+              type: f.type,
+              isPrimaryKey: Boolean(f.isPrimaryKey),
+              isNullable: !f.isPrimaryKey,
+              isUnique: Boolean(f.isPrimaryKey),
+              isVisible: true,
+              semanticRole: f.isPrimaryKey ? 'id' : f.type === 'decimal' ? 'metric' : f.type === 'datetime' ? 'date' : 'dimension',
+              displayFormat: f.type === 'decimal' ? 'currency' : 'default'
+            }))
+          }
+        }))
+      }
+    }
+  });
+  dataSourceId = ds.id;
+
+  const dashboard = await prisma.dashboard.create({
+    data: {
+      name: `EICTA Dash ${suffix}`,
+      dataSourceId,
+      pages: {
+        create: {
+          name: 'Overview',
+          sortOrder: 0,
+          isPublished: true,
+          slicersJson: '[]',
+          widgets: {
+            create: {
+              title: 'Catalog Pricing',
+              type: 'kpi',
+              layoutJson: JSON.stringify({ colSpan: 4, height: 'sm', order: 0 }),
+              queryConfigJson: JSON.stringify({
+                baseTable: 'product_variations_pricing',
+                metrics: [{ key: 'metric_val', table: 'product_variations_pricing', field: 'price', function: 'AVG', format: 'currency' }]
+              }),
+              visualConfigJson: JSON.stringify({ format: 'currency', currencySymbol: '₹' })
+            }
+          }
+        }
+      }
+    }
+  });
+  dashboardId = dashboard.id;
+
+  const superUser = await prisma.user.findFirst({ where: { globalRole: 'SUPER_ADMIN' } });
+  const actorId = superUser?.id || 'test-actor';
+
+  // Auto-suggest detects is_disabled, is_deleted, deleted_at, and price -> final_price
+  const suggested = await suggestRulesetForSource(dataSourceId);
+  assert.ok(suggested.ruleset.activeFilters.some(r => r.table === 'frontend_products' && r.field === 'is_disabled'));
+  assert.ok(suggested.ruleset.canonicalColumns.some(c => c.table === 'product_variations_pricing' && c.field === 'final_price' && c.preferredOver === 'price'));
+
+  const parsed = parseRulesetFromText(PROD_STYLE_CONFIG, SAMPLE_MODELS);
+  const saved = await saveDataSourceRuleset(dataSourceId, actorId, {
+    domainContext: parsed.domainContext,
+    ruleset: parsed.ruleset,
+    applyHiddenColumns: true
+  });
+  assert.ok(saved.hiddenFieldsUpdated >= 5);
+
+  // Verify hidden field cannot be queried directly
+  const hiddenPriceField = await prisma.schemaField.findFirst({
+    where: { name: 'price', schemaModel: { dataSourceId, name: 'product_variations_pricing' } }
+  });
+  assert.equal(hiddenPriceField?.isVisible, false);
+
+  // Verify SQL preview enforces frontend_products.is_disabled = 0
+  const fpSql = await previewWidgetSql(dashboardId, {
+    baseTable: 'frontend_products',
+    dimensions: [{ key: 'name', table: 'frontend_products', field: 'name' }]
+  });
+  assert.match(fpSql.sql, /`frontend_products`\.`is_disabled` = \?/);
+  assert.deepEqual(fpSql.parameters.slice(0, 1), [0]);
+
+  // Verify SQL preview puts LEFT JOIN product_payment_pricing is_deleted = 0 in ON clause (not WHERE)
+  const leftJoinSql = await previewWidgetSql(dashboardId, {
+    baseTable: 'product_variations_pricing',
+    joins: [{
+      type: 'LEFT',
+      fromTable: 'product_variations_pricing',
+      fromColumn: 'id',
+      relatedTable: 'product_payment_pricing',
+      toColumn: 'product_variations_pricing_id'
+    }],
+    dimensions: [{ key: 'pt', table: 'product_payment_pricing', field: 'payment_type' }]
+  });
+  assert.match(leftJoinSql.sql, /LEFT JOIN `product_payment_pricing` ON .* AND `product_payment_pricing`\.`is_deleted` = \?/);
+  assert.equal(/WHERE.*is_deleted/.test(leftJoinSql.sql), false);
+
+  // Verify order_items -> frontend_products skips is_disabled = 0
+  const orderSql = await previewWidgetSql(dashboardId, {
+    baseTable: 'order_items',
+    joins: [{
+      type: 'LEFT',
+      fromTable: 'order_items',
+      fromColumn: 'product_id',
+      relatedTable: 'frontend_products',
+      toColumn: 'id'
+    }],
+    dimensions: [{ key: 'cname', table: 'frontend_products', field: 'name' }]
+  });
+  assert.equal(/is_disabled/.test(orderSql.sql), false);
+
+  // Recalibrate upgrades deprecated `price` -> `final_price`, creates backup revision, refreshes semantic + recs
+  const recal = await recalibrateDashboard(dashboardId, actorId, {
+    updateSavedAssets: true,
+    refreshSemantics: true,
+    regenerateRecommendations: true,
+    useAi: false
+  });
+  assert.ok(recal.revisionId, 'expected backup DashboardRevision');
+  assert.equal(recal.widgetsUpdated, 1);
+  assert.equal(recal.widgetsValidated, 1);
+  assert.equal(recal.semanticRefreshed, true);
+  assert.ok((recal.recommendationsCount ?? 0) > 0);
+
+  const upgradedWidget = await prisma.dashboardWidget.findFirst({
+    where: { page: { dashboardId } }
+  });
+  const upgradedCfg = JSON.parse(upgradedWidget.queryConfigJson);
+  assert.equal(upgradedCfg.metrics[0].field, 'final_price');
+
+  // DataSource-wide recalibration handles linked dashboards
+  const dsRecal = await recalibrateDataSourceDashboards(dataSourceId, actorId, {
+    updateSavedAssets: true,
+    refreshSemantics: false,
+    regenerateRecommendations: false
+  });
+  assert.equal(dsRecal.results.length, 1);
+  assert.equal(dsRecal.results[0].widgetsValidated, 1);
+});

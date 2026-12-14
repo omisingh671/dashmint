@@ -24,6 +24,15 @@ import {
 import { dbPoolManager } from '../services/query.js';
 import { SourceCompatibilityError } from '../services/sourceCompatibility.js';
 import { verifyCustomSqlSource } from '../services/customSql.js';
+import {
+  getDataSourceRulesetPayload,
+  parseRulesetConfigTextForSource,
+  recalibrateDataSourceDashboards,
+  recalibrateRequestSchema,
+  saveDataSourceRuleset,
+  saveRulesetRequestSchema,
+  suggestRulesetForSource
+} from '../services/recalibrateService.js';
 
 const router = Router();
 
@@ -669,6 +678,73 @@ router.get('/:id/relation-suggestions', async (req: AuthenticatedRequest, res: R
   } catch (error: any) {
     console.error('Data source relation discovery error:', error);
     return res.status(500).json({ error: error.message || 'Failed to discover relations' });
+  }
+});
+
+// GET /api/data-sources/:id/ruleset
+router.get('/:id/ruleset', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  try {
+    const payload = await getDataSourceRulesetPayload(req.params.id);
+    return res.set('Cache-Control', 'no-store').json(payload);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Failed to load data source ruleset';
+    return res.status(/not found/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+// PUT /api/data-sources/:id/ruleset
+router.put('/:id/ruleset', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const parsed = saveRulesetRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Provide a valid domainContext and ruleset payload.' });
+  }
+  try {
+    const result = await saveDataSourceRuleset(req.params.id, req.user!.id, parsed.data);
+    return res.json(result);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Failed to save data source ruleset';
+    return res.status(/not found/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+// POST /api/data-sources/:id/ruleset/suggest
+router.post('/:id/ruleset/suggest', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  try {
+    const suggested = await suggestRulesetForSource(req.params.id);
+    return res.json(suggested);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Failed to suggest ruleset from schema';
+    return res.status(/not found/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+// POST /api/data-sources/:id/ruleset/parse-text
+router.post('/:id/ruleset/parse-text', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const parsed = z.object({ rawText: z.string().min(1).max(60_000) }).strict().safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Provide config or DB context text to parse.' });
+  }
+  try {
+    const result = await parseRulesetConfigTextForSource(req.params.id, parsed.data.rawText);
+    return res.json(result);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Failed to parse config text';
+    return res.status(/not found/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+// POST /api/data-sources/:id/recalibrate
+router.post('/:id/recalibrate', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const parsed = recalibrateRequestSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid recalibration options.' });
+  }
+  try {
+    const result = await recalibrateDataSourceDashboards(req.params.id, req.user!.id, parsed.data);
+    return res.json(result);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Failed to recalibrate dashboards';
+    return res.status(/not found/i.test(msg) ? 404 : 422).json({ error: msg });
   }
 });
 

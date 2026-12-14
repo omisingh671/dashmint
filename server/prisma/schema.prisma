@@ -38,6 +38,8 @@ model DataSource {
   domainHint        String?         @default("auto")
   currencySymbol    String          @default("$")
   aiExternalConsent Boolean         @default(false)
+  domainContext     String?         @db.LongText
+  rulesetJson       Json?
   lastSyncedAt      DateTime?
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt

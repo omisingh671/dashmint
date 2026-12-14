@@ -56,6 +56,7 @@ export function isNoiseTable(tableName: string): boolean {
 const SENSITIVE_FIELD_PATTERNS = [
   /(?:^|_)password(?:_|$)/i,
   /pass(?:word)?_?hash/i,
+  /(?:^|_)(?:hash|salt|otp|pin)(?:_|$)/i,
   /(?:^|_)secret(?:_|$)/i,
   /(?:^|_)(?:access|refresh|reset|auth|api)_?token(?:_|$)/i,
   /(?:^|_)api_?key(?:_|$)/i,

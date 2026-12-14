@@ -289,3 +289,146 @@ export function publishDashboardDraft(dashboardId: string, replacePublished = tr
 export function discardDashboardDraft(dashboardId: string) {
   return api.delete<{ discardedPages: number }>(`/analytics-model/${dashboardId}/recommendations/draft`).then(r => r.data);
 }
+
+export interface ActiveFilterRule {
+  id?: string;
+  table: string;
+  field: string;
+  operator: 'equals' | 'notEquals' | 'isNull' | 'isNotNull' | 'in';
+  value?: string | number | boolean | Array<string | number>;
+  exemptWhenJoinedFrom?: string[];
+  note?: string;
+}
+
+export interface CanonicalColumnRule {
+  table: string;
+  field: string;
+  preferredOver?: string;
+  role?: 'price' | 'name' | 'date' | 'grain' | 'other';
+  note?: string;
+}
+
+export interface HiddenColumnRule {
+  table: string;
+  field: string;
+  reason?: string;
+}
+
+export interface RequiredGroupByRule {
+  table: string;
+  field: string;
+  whenMetricField?: string;
+  note?: string;
+}
+
+export interface EnumMappingRule {
+  table: string;
+  field: string;
+  alias: string;
+  exactValue: string;
+  note?: string;
+}
+
+export interface DataSourceRuleset {
+  activeFilters: ActiveFilterRule[];
+  canonicalColumns: CanonicalColumnRule[];
+  hiddenColumns: HiddenColumnRule[];
+  requiredGroupBy: RequiredGroupByRule[];
+  enumMappings: EnumMappingRule[];
+}
+
+export interface DataSourceRulesetPayload {
+  dataSourceId: string;
+  name: string;
+  database: string;
+  domainHint: string | null;
+  currencySymbol: string;
+  aiExternalConsent: boolean;
+  domainContext: string;
+  ruleset: DataSourceRuleset;
+  models: Array<{
+    name: string;
+    displayName: string;
+    fields: Array<{ name: string; type: string; isVisible: boolean; semanticRole: string }>;
+  }>;
+  dashboards: Array<{ id: string; name: string; updatedAt: string }>;
+  hiddenFieldsUpdated?: number;
+}
+
+export interface RecalibrateOptions {
+  applyHiddenColumns?: boolean;
+  updateSavedAssets?: boolean;
+  refreshSemantics?: boolean;
+  regenerateRecommendations?: boolean;
+  generateDraft?: boolean;
+  useAi?: boolean;
+  dashboardIds?: string[];
+}
+
+export interface RecalibrateDashboardResult {
+  dashboardId: string;
+  dashboardName: string;
+  revisionId: string | null;
+  hiddenFieldsUpdated: number;
+  widgetsScanned: number;
+  widgetsUpdated: number;
+  widgetsValidated: number;
+  widgetsFailed: Array<{ widgetId: string; title: string; error: string }>;
+  reportsScanned: number;
+  reportsUpdated: number;
+  reportsFailed: Array<{ reportId: string; name: string; error: string }>;
+  skippedSqlAssets: number;
+  semanticRefreshed: boolean;
+  recommendationsCount?: number;
+  draftGenerated?: { pagesCreated: number; widgetsCreated: number; reportsCreated: number };
+}
+
+export const rulesetQueryKey = (scope: 'dashboard' | 'dataSource', id: string) => ['ruleset', scope, id];
+
+function rulesetBasePath(scope: 'dashboard' | 'dataSource', id: string) {
+  return scope === 'dashboard' ? `/analytics-model/${id}` : `/data-sources/${id}`;
+}
+
+export function loadDataSourceRuleset(scope: 'dashboard' | 'dataSource', id: string, signal?: AbortSignal) {
+  return api.get<DataSourceRulesetPayload>(`${rulesetBasePath(scope, id)}/ruleset`, { signal }).then(r => r.data);
+}
+
+export function saveDataSourceRulesetApi(
+  scope: 'dashboard' | 'dataSource',
+  id: string,
+  payload: { domainContext: string | null; ruleset: DataSourceRuleset; applyHiddenColumns?: boolean }
+) {
+  return api.put<DataSourceRulesetPayload>(`${rulesetBasePath(scope, id)}/ruleset`, payload).then(r => r.data);
+}
+
+export function suggestDataSourceRulesetApi(scope: 'dashboard' | 'dataSource', id: string) {
+  return api
+    .post<{ ruleset: DataSourceRuleset; suggestedDomainContext: string; notes: string[] }>(
+      `${rulesetBasePath(scope, id)}/ruleset/suggest`
+    )
+    .then(r => r.data);
+}
+
+export function parseRulesetTextApi(scope: 'dashboard' | 'dataSource', id: string, rawText: string) {
+  return api
+    .post<{ domainContext: string; ruleset: DataSourceRuleset; summary: string[] }>(
+      `${rulesetBasePath(scope, id)}/ruleset/parse-text`,
+      { rawText }
+    )
+    .then(r => r.data);
+}
+
+export function recalibrateDashboardsApi(
+  scope: 'dashboard' | 'dataSource',
+  id: string,
+  options: RecalibrateOptions
+) {
+  if (scope === 'dashboard') {
+    return api
+      .post<RecalibrateDashboardResult>(`/analytics-model/${id}/recalibrate`, options)
+      .then(r => ({ results: [r.data] }));
+  }
+  return api
+    .post<{ dataSourceId: string; results: RecalibrateDashboardResult[] }>(`/data-sources/${id}/recalibrate`, options)
+    .then(r => r.data);
+}

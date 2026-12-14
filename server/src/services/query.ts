@@ -10,6 +10,7 @@ import { checkMeasureFields, getMeasureRevision, measureAggregation, measureBusi
 import { completeSnapshotCalendar, planRollingSnapshot, snapshotQuantity, type SnapshotContext } from './rollingSnapshot.js';
 import { exactCurrencyCondition, invalidCurrencyCheck, isCurrencyField, requireValidGroupedCurrencies, resolveMoneyScope } from './currencyScope.js';
 import { relationKey } from './filterPaths.js';
+import { buildRuleSqlCondition, parseDataSourceRuleset, resolveRulesetForQuery, type ActiveFilterRule } from './dataSourceRuleset.js';
 
 
 interface QueryParams {
@@ -349,7 +350,7 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
 
   const dashboard = await prisma.dashboard.findUnique({
     where: { id: report.dashboardId },
-    select: { dataSourceId: true, dataSource: { select: { currencySymbol: true } } }
+    select: { dataSourceId: true, dataSource: { select: { currencySymbol: true, rulesetJson: true } } }
   });
 
   if (!dashboard?.dataSourceId) {
@@ -379,7 +380,8 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
   // Parse configurations
   const selectedColumns: ReportColumn[] = JSON.parse(report.columnsJson || '[]');
   const joins = readReportJoins(report.joinsJson);
-  const filters = readReportFilters(report.filtersJson);
+  const dataSourceRuleset = parseDataSourceRuleset(dashboard.dataSource?.rulesetJson);
+  const filters: Array<{ table: string; field: string; operator: 'equals' | 'contains' | 'greaterThan' | 'lessThan' | 'notEquals' | 'isNull' | 'isNotNull' | 'in'; value?: unknown }> = readReportFilters(report.filtersJson);
   const linkedColumns = selectedColumns.filter(column => column.measureRevisionId);
   const linkedColumn = linkedColumns[0];
   let reviewedDefinition: MeasureDefinition | undefined;
@@ -431,6 +433,13 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     throw new MeasureReviewRequired('Use the report date controls to choose the inventory date or daily trend window.');
   }
   let sqlFrom = rolling?.from ?? `FROM ${escapeId(baseTable, true)}`;
+  const rulesetJoinList = joins.map(j => ({
+    type: j.type === 'INNER' ? 'INNER' : 'LEFT',
+    fromTable: j.fromTable ?? baseTable,
+    relatedTable: j.relatedTable
+  }));
+  const rulesetPlan = resolveRulesetForQuery(dataSourceRuleset, baseTable, rulesetJoinList, validFieldKeys, filters);
+  const rulesetJoinParams: unknown[] = [];
   const resolvedJoins = joins.map((join, index) => {
     const { relatedTable, fromColumn, toColumn } = join;
     const fromTable = join.fromTable ?? baseTable;
@@ -454,7 +463,16 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     }
 
     const joinType = join.type === 'INNER' ? 'INNER JOIN' : 'LEFT JOIN';
-    sqlFrom += ` ${joinType} ${escapeId(relatedTable, true)} ON ${escapeId(fromTable, true)}.${escapeId(fromColumn, true)} = ${escapeId(relatedTable, true)}.${escapeId(toColumn, true)}`;
+    let onExtra = '';
+    if (joinType === 'LEFT JOIN') {
+      for (const rule of rulesetPlan.leftJoinOnFilters.get(relatedTable) ?? []) {
+        const built = buildRuleSqlCondition(rule);
+        if (!built) continue;
+        onExtra += ` AND ${built.sql}`;
+        rulesetJoinParams.push(...built.params);
+      }
+    }
+    sqlFrom += ` ${joinType} ${escapeId(relatedTable, true)} ON ${escapeId(fromTable, true)}.${escapeId(fromColumn, true)} = ${escapeId(relatedTable, true)}.${escapeId(toColumn, true)}${onExtra}`;
     joinedTables.add(relatedTable);
     return { fromTable, fromColumn, relatedTable, toColumn };
   });
@@ -497,24 +515,40 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
 
   await validateReportGrain(() => dbPoolManager.getPool(dataSourceId), baseTable, selectedColumns, resolvedJoins);
 
-  // 4. Build WHERE conditions (Default filters + Search)
+  // 4. Build WHERE conditions (Default filters + Ruleset active filters + Search)
   const whereConditions: string[] = [];
-  const queryParams: unknown[] = [...(rolling?.values ?? [])];
+  const queryParams: unknown[] = [...(rolling?.values ?? []), ...rulesetJoinParams];
   if (reviewedDefinition?.dateField && reviewedDefinition.snapshotDate) {
     const field = `${escapeId(reviewedDefinition.table, true)}.${escapeId(reviewedDefinition.dateField, true)}`;
     whereConditions.push(`${field} >= ? AND ${field} < DATE_ADD(?, INTERVAL 1 DAY)`);
     queryParams.push(reviewedDefinition.snapshotDate, reviewedDefinition.snapshotDate);
   }
 
-  // Add default report filters
+  // Add default report filters & measure predicates
   for (const [index, filter] of filters.entries()) {
     const { table, field, operator, value } = filter;
     const key = `${table}.${field}`;
     if (!queryFieldKeys.has(key)) {
       throw new ReportFilterReviewRequired(`Filter ${index + 1} references an unavailable column. Choose a column from the report's joined tables.`);
     }
-    whereConditions.push(`${escapeId(table, true)}.${escapeId(field, true)} ${reportFilterSql[operator]} ?`);
-    queryParams.push(operator === 'contains' ? `%${value}%` : value);
+    if (operator === 'equals' || operator === 'contains' || operator === 'greaterThan' || operator === 'lessThan') {
+      whereConditions.push(`${escapeId(table, true)}.${escapeId(field, true)} ${reportFilterSql[operator]} ?`);
+      queryParams.push(operator === 'contains' ? `%${value}%` : value);
+    } else {
+      const built = buildRuleSqlCondition(filter as ActiveFilterRule);
+      if (built) {
+        whereConditions.push(built.sql);
+        queryParams.push(...built.params);
+      }
+    }
+  }
+
+  for (const rule of rulesetPlan.whereFilters) {
+    if (!queryFieldKeys.has(`${rule.table}.${rule.field}`)) continue;
+    const built = buildRuleSqlCondition(rule);
+    if (!built) continue;
+    whereConditions.push(built.sql);
+    queryParams.push(...built.params);
   }
 
   // Add search filters

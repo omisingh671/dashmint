@@ -126,7 +126,7 @@ function pickSoftDeleteField(model: ModelNode): FieldNode | null {
       const norm = f.name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
       return (
         (f.semanticRole === 'date' && norm === 'deleted_at') ||
-        (isBooleanField(f) && (norm === 'is_deleted' || norm === 'deleted'))
+        (isBooleanField(f) && (norm === 'is_deleted' || norm === 'deleted' || norm === 'is_disabled'))
       );
     }) || null
   );
