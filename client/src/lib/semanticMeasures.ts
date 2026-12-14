@@ -432,3 +432,74 @@ export function recalibrateDashboardsApi(
     .post<{ dataSourceId: string; results: RecalibrateDashboardResult[] }>(`/data-sources/${id}/recalibrate`, options)
     .then(r => r.data);
 }
+
+export interface MeasuresAssistantPlan {
+  summary: string;
+  nextSteps: Array<{ title: string; detail: string; section: 'rulesets' | 'semantic' | 'publish' }>;
+  rulesetPatch: DataSourceRuleset;
+  domainContextNote?: string;
+  measureDrafts: Array<{
+    name: string;
+    table: string;
+    field: string;
+    function: MeasureDefinition['function'];
+    denominator?: string;
+    dateField?: string;
+    dateRole?: string;
+    grainKeys?: string[];
+    currencyCode?: string;
+    filters: Array<{ field: string; operator?: string; value?: string | number | boolean }>;
+    description: string;
+    purpose: string;
+  }>;
+  dimensions: Array<{
+    name: string;
+    description: string;
+    role: 'categorical' | 'time' | 'hierarchy' | 'geo' | 'currency';
+    table: string;
+    field: string;
+    fiscalStartMonth?: number;
+  }>;
+  recommendedFiscalStartMonth?: number;
+  recommendRecalibrate: boolean;
+}
+
+export interface MeasuresAssistantProposalResponse {
+  plan: MeasuresAssistantPlan;
+  providerUsed: string;
+  aiExternalConsent: boolean;
+  llmCached?: boolean;
+  fallbackReason?: string;
+  rejectedItems: string[];
+}
+
+export function proposeMeasuresAssistantApi(dashboardId: string, instruction?: string) {
+  return api
+    .post<MeasuresAssistantProposalResponse>(
+      `/analytics-model/${dashboardId}/measures/assistant`,
+      instruction?.trim() ? { instruction: instruction.trim() } : {}
+    )
+    .then(r => r.data);
+}
+
+export function applyMeasuresAssistantApi(
+  dashboardId: string,
+  payload: {
+    applyRuleset: boolean;
+    applyHiddenColumns: boolean;
+    applyMeasureDrafts: boolean;
+    applyDimensions: boolean;
+    runRecalibrate: boolean;
+    plan: MeasuresAssistantPlan;
+  }
+) {
+  return api
+    .post<{
+      rulesetSaved: boolean;
+      hiddenFieldsUpdated: number;
+      draftsSaved: number;
+      dimensionsSaved: number;
+      recalibration?: RecalibrateDashboardResult;
+    }>(`/analytics-model/${dashboardId}/measures/assistant/apply`, payload)
+    .then(r => r.data);
+}

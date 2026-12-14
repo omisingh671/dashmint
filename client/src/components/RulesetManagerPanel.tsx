@@ -394,7 +394,7 @@ export default function RulesetManagerPanel({
             onClick={() => setShowImportBox(v => !v)}
           >
             <FileText className="h-3.5 w-3.5" />
-            {showImportBox ? 'Close Config Paste' : 'Paste Chatbot / DB Context'}
+            {showImportBox ? 'Close DB Context' : 'DB Context'}
           </button>
 
           <button
@@ -428,10 +428,10 @@ export default function RulesetManagerPanel({
         <div className="space-y-3 rounded-xl border border-accent-line bg-accent-soft p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor={`${baseId}-import`} className="text-xs font-bold text-text-main">
-              Paste your chatbot / DB_CONTEXT / HIDDEN_COLUMNS config
+              Paste DB Context
             </label>
             <span className="text-[11px] text-text-muted">
-              Extracts active filters, hidden/deprecated columns, canonical fields, and tag mappings automatically.
+              Supports plain-English rules, SQL filters (table.col = 0 / IS NULL), HIDDEN_COLUMNS=..., or DB_CONTEXT blocks.
             </span>
           </div>
           <textarea

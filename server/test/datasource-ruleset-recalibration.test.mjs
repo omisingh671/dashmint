@@ -11,6 +11,11 @@ import {
   saveDataSourceRuleset,
   suggestRulesetForSource
 } from '../dist/services/recalibrateService.js';
+import {
+  applyMeasuresAssistantPlan,
+  proposeMeasuresAndRulesetPlan
+} from '../dist/services/measuresAssistant.js';
+import { resetLlmClientState } from '../dist/services/llmClient.js';
 
 const PROD_STYLE_CONFIG = `
 HIDDEN_COLUMNS=password,token,secret,otp,hash,salt,pin
@@ -372,4 +377,160 @@ test('Ruleset save, SQL compilation, and multi-dashboard recalibration work end-
   });
   assert.equal(dsRecal.results.length, 1);
   assert.equal(dsRecal.results[0].widgetsValidated, 1);
+});
+
+test('Gemini Measures Assistant proposes validated rules/drafts, strips hallucinations, and applies cleanly', async (t) => {
+  const suffix = randomUUID().slice(0, 8);
+  const prevGemini = process.env.GEMINI_API_KEY;
+  const prevFetch = globalThis.fetch;
+  let dataSourceId;
+  let dashboardId;
+
+  t.after(async () => {
+    resetLlmClientState();
+    process.env.GEMINI_API_KEY = prevGemini;
+    globalThis.fetch = prevFetch;
+    try {
+      if (dashboardId) await prisma.dashboard.delete({ where: { id: dashboardId } }).catch(() => {});
+      if (dataSourceId) await prisma.dataSource.delete({ where: { id: dataSourceId } }).catch(() => {});
+    } finally {
+      await prisma.$disconnect();
+    }
+  });
+
+  const ds = await prisma.dataSource.create({
+    data: {
+      name: `Assistant Source ${suffix}`,
+      host: '127.0.0.1',
+      port: 3306,
+      username: 'schema_only',
+      password: '',
+      database: `assist_${suffix}`,
+      currencySymbol: 'INR',
+      aiExternalConsent: true,
+      models: {
+        create: SAMPLE_MODELS.slice(0, 3).map(m => ({
+          name: m.name,
+          displayName: m.displayName,
+          isVisible: true,
+          fields: {
+            create: m.fields.map(f => ({
+              name: f.name,
+              displayName: f.name,
+              type: f.type,
+              isPrimaryKey: Boolean(f.isPrimaryKey),
+              isNullable: !f.isPrimaryKey,
+              isUnique: Boolean(f.isPrimaryKey),
+              isVisible: true,
+              semanticRole: f.isPrimaryKey ? 'id' : f.type === 'decimal' ? 'metric' : 'dimension',
+              displayFormat: f.type === 'decimal' ? 'currency' : 'default'
+            }))
+          }
+        }))
+      }
+    }
+  });
+  dataSourceId = ds.id;
+
+  const dashboard = await prisma.dashboard.create({
+    data: { name: `Assistant Dash ${suffix}`, dataSourceId }
+  });
+  dashboardId = dashboard.id;
+
+  process.env.GEMINI_API_KEY = 'test-gemini-key';
+  resetLlmClientState();
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    summary: 'Configured active catalog rules and starter pricing KPI.',
+                    nextSteps: [
+                      { title: 'Review Ruleset', detail: 'Check active filters.', section: 'rulesets' },
+                      { title: 'Approve KPI', detail: 'Approve draft measure.', section: 'semantic' }
+                    ],
+                    rulesetPatch: {
+                      activeFilters: [
+                        { table: 'frontend_products', field: 'is_disabled', operator: 'equals', value: 0 },
+                        { table: 'ghost_table', field: 'deleted_at', operator: 'isNull' }
+                      ],
+                      canonicalColumns: [
+                        { table: 'product_variations_pricing', field: 'final_price', preferredOver: 'price', role: 'price' }
+                      ],
+                      hiddenColumns: [
+                        { table: 'product_variations_pricing', field: 'price', reason: 'Internal pre-tax price' }
+                      ],
+                      requiredGroupBy: [
+                        { table: 'product_variations_pricing', field: 'user_type', whenMetricField: 'final_price' }
+                      ],
+                      enumMappings: []
+                    },
+                    domainContextNote: 'Always use final_price instead of price.',
+                    measureDrafts: [
+                      {
+                        name: 'Active Courses',
+                        table: 'frontend_products',
+                        field: 'id',
+                        function: 'COUNT_DISTINCT',
+                        filters: [{ field: 'is_disabled', operator: 'equals', value: 0 }],
+                        description: 'Count of active frontend courses',
+                        purpose: 'Track active catalog size'
+                      },
+                      {
+                        name: 'Fake KPI',
+                        table: 'nonexistent',
+                        field: 'amount',
+                        function: 'SUM',
+                        filters: [],
+                        description: 'Should be stripped',
+                        purpose: 'Test'
+                      }
+                    ],
+                    dimensions: [
+                      {
+                        name: 'Delivery Mode',
+                        description: 'Course variation delivery mode',
+                        role: 'categorical',
+                        table: 'product_variations',
+                        field: 'mode'
+                      }
+                    ],
+                    recommendedFiscalStartMonth: 4,
+                    recommendRecalibrate: true
+                  })
+                }
+              ]
+            }
+          }
+        ]
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+
+  const proposed = await proposeMeasuresAndRulesetPlan(dashboardId, 'Set up active course rules and KPI');
+  assert.equal(proposed.providerUsed, 'gemini-free');
+  assert.equal(proposed.plan.rulesetPatch.activeFilters.some(r => r.table === 'ghost_table'), false);
+  assert.equal(proposed.plan.measureDrafts.length, 1);
+  assert.equal(proposed.plan.measureDrafts[0].name, 'Active Courses');
+  assert.ok(proposed.rejectedItems.length >= 2);
+
+  const superUser = await prisma.user.findFirst({ where: { globalRole: 'SUPER_ADMIN' } });
+  const actorId = superUser?.id || 'test-actor';
+
+  const applied = await applyMeasuresAssistantPlan(dashboardId, actorId, {
+    applyRuleset: true,
+    applyHiddenColumns: true,
+    applyMeasureDrafts: true,
+    applyDimensions: true,
+    runRecalibrate: false,
+    plan: proposed.plan
+  });
+  assert.equal(applied.rulesetSaved, true);
+  assert.equal(applied.hiddenFieldsUpdated, 1);
+  assert.equal(applied.draftsSaved, 1);
+  assert.equal(applied.dimensionsSaved, 1);
 });

@@ -31,6 +31,10 @@ import {
   validateAcceptedRecommendations
 } from '../services/recommendationEngine.js';
 import {
+  applyMeasuresAssistantPlan,
+  proposeMeasuresAndRulesetPlan
+} from '../services/measuresAssistant.js';
+import {
   getDashboardDataSourceId,
   getDataSourceRulesetPayload,
   parseRulesetConfigTextForSource,
@@ -480,6 +484,28 @@ router.post('/:dashboardId/recalibrate', async (req: AuthenticatedRequest, res: 
     return res.json(result);
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Dashboard recalibration failed.';
+    return res.status(/connect a data source/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+router.post('/:dashboardId/measures/assistant', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({ instruction: z.string().max(4000).optional() }).strict().safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: 'Provide a valid instruction up to 4000 characters.' });
+  try {
+    const proposal = await proposeMeasuresAndRulesetPlan(req.params.dashboardId, parsed.data.instruction);
+    return res.json(proposal);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Assistant analysis failed.';
+    return res.status(/connect a data source/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+router.post('/:dashboardId/measures/assistant/apply', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const applied = await applyMeasuresAssistantPlan(req.params.dashboardId, req.user!.id, req.body);
+    return res.json(applied);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Could not apply assistant plan.';
     return res.status(/connect a data source/i.test(msg) ? 404 : 422).json({ error: msg });
   }
 });
