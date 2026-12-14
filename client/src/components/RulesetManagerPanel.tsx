@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -90,10 +90,12 @@ function mergeRulesets(base: DataSourceRuleset, incoming: DataSourceRuleset): Da
 
 export default function RulesetManagerPanel({
   scope,
-  targetId
+  targetId,
+  onDirtyChange
 }: {
   scope: 'dashboard' | 'dataSource';
   targetId: string;
+  onDirtyChange?: (dirty: boolean, resetDraft: () => void) => void;
 }) {
   const cache = useQueryClient();
   const baseId = useId();
@@ -147,6 +149,17 @@ export default function RulesetManagerPanel({
   const ruleset = draftRuleset ?? payload?.ruleset ?? EMPTY_RULESET;
   const domainContext = draftContext ?? payload?.domainContext ?? '';
   const hasUnsavedDraft = draftRuleset !== null || draftContext !== null;
+
+  const resetDraft = useCallback(() => {
+    setDraftRuleset(null);
+    setDraftContext(null);
+  }, []);
+
+  useEffect(() => {
+    if (!onDirtyChange) return;
+    onDirtyChange(hasUnsavedDraft, resetDraft);
+    return () => onDirtyChange(false, resetDraft);
+  }, [onDirtyChange, hasUnsavedDraft, resetDraft]);
 
   const updateRuleset = (updater: (cur: DataSourceRuleset) => DataSourceRuleset) => {
     setDraftRuleset(updater(structuredClone(ruleset)));

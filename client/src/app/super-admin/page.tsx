@@ -92,7 +92,7 @@ export default function SuperAdminMainHub() {
         queryClient.invalidateQueries({ queryKey: ['data-sources'] });
       }
       if (autoGenOnCreate && payload.dataSourceId) {
-        await api.post(`/dashboards/${dash.id}/auto-generate`, { replaceExisting: true });
+        await api.post(`/dashboards/${dash.id}/auto-generate`, { replaceExisting: true, asDraft: true });
       }
       return dash.id;
     },

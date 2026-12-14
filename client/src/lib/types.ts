@@ -91,6 +91,7 @@ export interface DataSourceSummary {
   sslEnabled: boolean;
   domainHint?: string | null;
   currencySymbol?: string;
+  aiExternalConsent?: boolean;
   lastSyncedAt?: string | null;
   dashboards?: DashboardSummary[];
   _count?: {

@@ -919,7 +919,7 @@ async function probeFactTableQuality(dataSourceId: string, models: ModelNode[]):
 export async function generateAutoDashboard(
   dashboardId: string,
   userId: string,
-  options: { replaceExisting?: boolean; previewOnly?: boolean; proposalId?: string } = {}
+  options: { replaceExisting?: boolean; previewOnly?: boolean; proposalId?: string; asDraft?: boolean } = {}
 ) {
   const dashboard = await prisma.dashboard.findUnique({
     where: { id: dashboardId },
@@ -1048,12 +1048,19 @@ export async function generateAutoDashboard(
     const current = await tx.dashboard.findUnique({ where: { id: dashboardId }, select: { dataSourceId: true } });
     if (current?.dataSourceId !== dashboard.dataSourceId) throw new Error('The dashboard source changed. Review a fresh proposal.');
     let savedRevisionId: string | null = null;
+    const isDraft = options.asDraft === true;
     if (options.replaceExisting) {
-      savedRevisionId = await snapshotDashboardPages(tx, dashboardId, userId, 'before-regenerate');
-      await tx.dashboardPage.deleteMany({ where: { dashboardId } });
+      if (isDraft) {
+        await tx.dashboardPage.deleteMany({ where: { dashboardId, isPublished: false } });
+      } else {
+        savedRevisionId = await snapshotDashboardPages(tx, dashboardId, userId, 'before-regenerate');
+        await tx.dashboardPage.deleteMany({ where: { dashboardId } });
+      }
     }
 
-    const startOrder = options.replaceExisting ? 0 : dashboard.pages.length;
+    const startOrder = options.replaceExisting
+      ? 0
+      : (isDraft ? dashboard.pages.filter(p => !p.isPublished).length : dashboard.pages.length);
     const resultPages = [];
 
     for (let pIdx = 0; pIdx < pageSpecs.length; pIdx++) {
@@ -1063,6 +1070,7 @@ export async function generateAutoDashboard(
           dashboardId,
           name: spec.name,
           sortOrder: startOrder + pIdx,
+          isPublished: !isDraft,
           slicersJson: JSON.stringify(spec.slicers),
           widgets: {
             create: spec.widgets.map(w => ({
@@ -1097,7 +1105,8 @@ export async function generateAutoDashboard(
     pagesCreated: createdPages.length,
     widgetsCreated: totalWidgets,
     pages: createdPages,
-    revisionId
+    revisionId,
+    isDraft: options.asDraft === true
   };
 }
 

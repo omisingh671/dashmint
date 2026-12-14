@@ -33,6 +33,7 @@ interface DashboardDetailResponse {
   dataSource?: {
     database?: string;
     currencySymbol?: string;
+    lastSyncedAt?: string | null;
     relations?: TableRelationMeta[];
   } | null;
   models?: SchemaModelMeta[];
@@ -59,7 +60,7 @@ export default function DashboardPortalHome() {
   });
 
   const autoGenerateMutation = useMutation({
-    mutationFn: () => api.post(`/dashboards/${dashboardId}/auto-generate`, { replaceExisting: false }),
+    mutationFn: () => api.post(`/dashboards/${dashboardId}/auto-generate`, { replaceExisting: false, asDraft: true }),
     onSuccess: () => {
       setAutoGenerateError('');
       queryClient.invalidateQueries({ queryKey: ['dashboard-pages', dashboardId] });
@@ -116,6 +117,7 @@ export default function DashboardPortalHome() {
           dashboardId={dashboardId}
           dashboardName={dashboard?.name || 'Dashboard'}
           databaseName={dbName}
+          lastSyncedAt={dashboard?.dataSource?.lastSyncedAt}
           currencySymbol={dashboard?.dataSource?.currencySymbol || '$'}
           pages={pages}
           models={visibleModels}

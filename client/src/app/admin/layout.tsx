@@ -14,6 +14,8 @@ import { AdminViewerContext } from './AdminViewerContext';
 interface DashboardLayoutData {
   id: string;
   name: string;
+  canManageDashboard?: boolean;
+  canReadDetail?: boolean;
   models?: SchemaModelMeta[];
 }
 
@@ -56,27 +58,29 @@ function DashboardNavigation({ dashboard, reports, onNavigate, tableState, onTab
         })}
         {reports?.length === 0 && <p className="px-2 py-1 text-xs text-rail-muted">No assigned reports.</p>}
       </div>
-      <div className="space-y-1">
-        <button type="button" aria-expanded={open} onClick={() => onTableStateChange({ dashboardId: dashboard.id, open: !open, filter })} className="flex min-h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-[11px] font-semibold uppercase tracking-wider text-rail-muted hover:text-rail-ink">
-          Database Tables ({visibleModels.length})
-          {open ? <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" /> : <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />}
-        </button>
-        {open && (
-          <>
-            {visibleModels.length > 8 && (
-              <div className="relative">
-                <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-rail-muted" />
-                <input type="search" aria-label="Filter database tables" placeholder="Filter tables..." value={filter} onChange={event => onTableStateChange({ dashboardId: dashboard.id, open, filter: event.target.value })} className="w-full rounded-lg border border-rail-control bg-rail-surface py-1.5 pl-8 pr-2 text-xs text-rail-ink placeholder:text-rail-muted" />
-              </div>
-            )}
-            {matching.map(model => {
-              const href = `${root}/${model.name}`;
-              return <SidebarLink key={model.id ?? model.name} href={href} label={formatDisplayName(model.displayName || model.name)} icon={Table} active={pathname === href} collapsed={false} onNavigate={onNavigate} />;
-            })}
-            {term && !matching.length && <p className="px-2 py-1 text-xs text-rail-muted">No matching tables.</p>}
-          </>
-        )}
-      </div>
+      {(dashboard.canManageDashboard || dashboard.canReadDetail !== false) && (
+        <div className="space-y-1">
+          <button type="button" aria-expanded={open} onClick={() => onTableStateChange({ dashboardId: dashboard.id, open: !open, filter })} className="flex min-h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-[11px] font-semibold uppercase tracking-wider text-rail-muted hover:text-rail-ink">
+            Database Tables ({visibleModels.length})
+            {open ? <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" /> : <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />}
+          </button>
+          {open && (
+            <>
+              {visibleModels.length > 8 && (
+                <div className="relative">
+                  <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-rail-muted" />
+                  <input type="search" aria-label="Filter database tables" placeholder="Filter tables..." value={filter} onChange={event => onTableStateChange({ dashboardId: dashboard.id, open, filter: event.target.value })} className="w-full rounded-lg border border-rail-control bg-rail-surface py-1.5 pl-8 pr-2 text-xs text-rail-ink placeholder:text-rail-muted" />
+                </div>
+              )}
+              {matching.map(model => {
+                const href = `${root}/${model.name}`;
+                return <SidebarLink key={model.id ?? model.name} href={href} label={formatDisplayName(model.displayName || model.name)} icon={Table} active={pathname === href} collapsed={false} onNavigate={onNavigate} />;
+              })}
+              {term && !matching.length && <p className="px-2 py-1 text-xs text-rail-muted">No matching tables.</p>}
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import api from '@/lib/api';
@@ -10,6 +10,7 @@ import { snapshotLabel } from '@/lib/biTypes';
 import SemanticModelPanel from './SemanticModelPanel';
 import RulesetManagerPanel from '@/components/RulesetManagerPanel';
 import MeasuresAssistantBar from '@/components/MeasuresAssistantBar';
+import { useDashboardConfig } from '../DashboardConfigContext';
 
 interface TableProfile {
   sampled: number;
@@ -54,6 +55,11 @@ const actionClass = 'min-h-8 rounded-lg bg-accent px-3 py-1.5 text-sm font-bold 
 
 export default function MeasuresTab({ dashboardId, models }: { dashboardId: string; models: SchemaModelMeta[] }) {
   const cache = useQueryClient();
+  const { setDirtyState } = useDashboardConfig();
+  const handleRulesetDirty = useCallback(
+    (dirty: boolean, reset: () => void) => setDirtyState('rulesets', dirty, reset),
+    [setDirtyState]
+  );
   const visibleModels = models.filter(model => model.isVisible);
   const [activeStep, setActiveStep] = useState<'rulesets' | 'semantic' | 'publish'>('rulesets');
   const [showProfileSampler, setShowProfileSampler] = useState(false);
@@ -123,7 +129,7 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
 
       {activeStep === 'rulesets' && (
         <div className="space-y-5">
-          <RulesetManagerPanel scope="dashboard" targetId={dashboardId} />
+          <RulesetManagerPanel scope="dashboard" targetId={dashboardId} onDirtyChange={handleRulesetDirty} />
 
           <section className="space-y-3 rounded-2xl border border-card-border bg-card-bg p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">

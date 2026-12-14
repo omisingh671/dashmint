@@ -2,6 +2,7 @@
 
 import { useId, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, AlertCircle, Sparkles, ExternalLink, RotateCcw } from 'lucide-react';
 import { getApiErrorMessage } from '@/lib/types';
@@ -30,6 +31,7 @@ const KIND_LABELS: Record<string, string> = {
 };
 
 export default function RecommendationsTab({ dashboardId }: { dashboardId: string }) {
+  const router = useRouter();
   const cache = useQueryClient();
   const baseId = useId();
   const [filterMode, setFilterMode] = useState<'all' | 'pending' | 'accepted' | 'rejected' | 'applied'>('all');
@@ -129,6 +131,22 @@ export default function RecommendationsTab({ dashboardId }: { dashboardId: strin
       setStatusMsg(`Discarded ${res.discardedPages} draft page(s). Live published pages remain unchanged.`);
     },
     onError: err => setErrorMsg(getApiErrorMessage(err, 'Could not discard draft pages.'))
+  });
+
+  const buildPreviewMut = useMutation({
+    mutationFn: async () => {
+      if ((wf?.pendingCount ?? 0) > 0) {
+        await bulkUpdateRecommendationStatus(dashboardId, { status: 'accepted', fromStatus: 'pending' });
+      }
+      await validateDashboardRecommendations(dashboardId, undefined);
+      return generateDraftFromRecs(dashboardId);
+    },
+    onSuccess: () => {
+      refresh();
+      setErrorMsg('');
+      router.push(`/admin/dashboard/${dashboardId}`);
+    },
+    onError: err => setErrorMsg(getApiErrorMessage(err, 'One-click draft build failed.'))
   });
 
   const wf = dataQuery.data?.workflow;
@@ -257,6 +275,15 @@ export default function RecommendationsTab({ dashboardId }: { dashboardId: strin
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
+              className="min-h-8 inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-xs font-bold text-on-accent hover:bg-accent-hover disabled:opacity-50 cursor-pointer shadow-xs"
+              disabled={((wf?.acceptedCount ?? 0) === 0 && (wf?.pendingCount ?? 0) === 0) || buildPreviewMut.isPending}
+              onClick={() => buildPreviewMut.mutate()}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              {buildPreviewMut.isPending ? 'Building & Validating Draft...' : '1-Click Validate & Preview Draft'}
+            </button>
+            <button
+              type="button"
               className={secondaryClass}
               disabled={(wf?.acceptedCount ?? 0) === 0 || validateMut.isPending}
               onClick={() => validateMut.mutate(undefined)}
@@ -265,7 +292,7 @@ export default function RecommendationsTab({ dashboardId }: { dashboardId: strin
             </button>
             <button
               type="button"
-              className={actionClass}
+              className={secondaryClass}
               disabled={(wf?.acceptedCount ?? 0) === 0 || generateDraftMut.isPending}
               onClick={() => generateDraftMut.mutate()}
             >

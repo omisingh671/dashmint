@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
-import { Plus, Trash2, Check, Sparkles } from 'lucide-react';
+import { Plus, Trash2, Check, Sparkles, Search } from 'lucide-react';
 import ConfirmationModal from '@/components/ConfirmationModal';
 
 interface RelationsTabProps {
@@ -19,6 +19,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
   const [toColumn, setToColumn] = useState('');
   const [relationsSuccess, setRelationsSuccess] = useState('');
   const [relationsError, setRelationsError] = useState('');
+  const [relSearch, setRelSearch] = useState('');
 
   // Auto-Suggest Relations states
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -257,9 +258,36 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
       </div>
 
       <div className="bg-card-bg border border-card-border rounded-2xl p-6.5 shadow-md">
-        <h2 className="text-lg font-bold text-text-main mb-4">Active Relationships</h2>
-        
-        {relations && relations.length > 0 ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <h2 className="text-lg font-bold text-text-main">
+            Active Relationships ({relations ? relations.length : 0})
+          </h2>
+          {relations && relations.length > 0 && (
+            <div className="relative sm:w-72">
+              <Search className="h-4 w-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={relSearch}
+                onChange={(e) => setRelSearch(e.target.value)}
+                placeholder="Filter by table or column..."
+                className="w-full rounded-xl border border-card-border bg-card-bg pl-9 pr-3 py-1.5 text-xs text-text-main"
+              />
+            </div>
+          )}
+        </div>
+
+        {relations && relations.length > 0 ? (() => {
+          const q = relSearch.trim().toLowerCase();
+          const filteredRelations = q
+            ? relations.filter((rel: { fromTable?: string; fromColumn?: string; toTable?: string; toColumn?: string }) =>
+                `${rel.fromTable}.${rel.fromColumn} ${rel.toTable}.${rel.toColumn}`.toLowerCase().includes(q)
+              )
+            : relations;
+          return filteredRelations.length === 0 ? (
+            <div className="p-8 border border-dashed border-card-border bg-surface-subtle rounded-2xl text-center text-xs text-text-muted">
+              No relationships match &ldquo;{relSearch}&rdquo;.
+            </div>
+          ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-card-border text-sm text-text-main">
               <thead>
@@ -271,7 +299,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
                 </tr>
               </thead>
               <tbody className="divide-y divide-card-border font-medium">
-                {relations.map((rel: any) => (
+                {filteredRelations.map((rel: any) => (
                   <tr key={rel.id} className="hover:bg-surface-subtle transition-colors">
                     <td className="py-3.5 font-mono text-xs">
                       <span className="text-text-main font-bold">{rel.fromTable}</span>
@@ -315,7 +343,8 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
               </tbody>
             </table>
           </div>
-        ) : (
+          );
+        })() : (
           <div className="p-12 border border-dashed border-card-border bg-surface-subtle rounded-2xl text-center text-text-muted font-medium">
             No database relationships detected or manually declared yet.
           </div>

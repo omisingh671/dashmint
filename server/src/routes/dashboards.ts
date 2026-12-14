@@ -617,7 +617,7 @@ const reviewedKpiRequest = z.object({
 
 router.post('/:id/auto-generate', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
-  const { replaceExisting, previewOnly, proposalId } = req.body || {};
+  const { replaceExisting, previewOnly, proposalId, asDraft } = req.body || {};
 
   try {
     if (req.body?.reviewedMeasureRevisionId !== undefined) {
@@ -629,7 +629,8 @@ router.post('/:id/auto-generate', requireGlobalRole([GlobalRole.SUPER_ADMIN]), a
     const result = await generateAutoDashboard(id, req.user!.id, {
       replaceExisting: !!replaceExisting,
       previewOnly: previewOnly === true,
-      proposalId: typeof proposalId === 'string' ? proposalId : undefined
+      proposalId: typeof proposalId === 'string' ? proposalId : undefined,
+      asDraft: asDraft === true
     });
     return res.status(previewOnly === true ? 200 : 201).json(result);
   } catch (error: any) {

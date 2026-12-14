@@ -235,7 +235,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
   });
 
   const createDashboardMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (redirectTo?: 'canvas' | 'rulesets') => {
       let dash = createdDashboard;
       if (!dash) {
         const res = await api.post<{ id: string; name?: string }>('/dashboards', {
@@ -248,17 +248,21 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
         queryClient.invalidateQueries({ queryKey: ['dashboards'] });
         queryClient.invalidateQueries({ queryKey: ['data-sources'] });
       }
-      if (autoGenerateVisuals && createdDataSource?.id) {
-        await api.post(`/dashboards/${dash.id}/auto-generate`, { replaceExisting: true });
+      if (redirectTo !== 'rulesets' && autoGenerateVisuals && createdDataSource?.id) {
+        await api.post(`/dashboards/${dash.id}/auto-generate`, { replaceExisting: true, asDraft: true });
       }
-      return dash.id;
+      return { dashId: dash.id, redirectTo };
     },
-    onSuccess: (newDashId) => {
+    onSuccess: ({ dashId, redirectTo }) => {
       queryClient.invalidateQueries({ queryKey: ['dashboards'] });
       queryClient.invalidateQueries({ queryKey: ['data-sources'] });
       if (onSuccess) onSuccess();
       handleClose();
-      router.push(autoGenerateVisuals ? `/admin/dashboard/${newDashId}` : `/super-admin/dashboards/${newDashId}`);
+      if (redirectTo === 'rulesets') {
+        router.push(`/super-admin/dashboards/${dashId}/data-model?section=measures`);
+        return;
+      }
+      router.push(autoGenerateVisuals ? `/admin/dashboard/${dashId}` : `/super-admin/dashboards/${dashId}`);
     },
     onError: (err: unknown) => {
       setError(getApiErrorMessage(err, 'Failed to create dashboard'));
@@ -773,7 +777,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
               id="wizard-step3-form"
               onSubmit={(e) => {
                 e.preventDefault();
-                createDashboardMutation.mutate();
+                createDashboardMutation.mutate('canvas');
               }}
               className="space-y-4"
             >
@@ -794,6 +798,17 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
                     Retry visual generation without creating a duplicate dashboard, or open settings to finish configuring it.
                   </p>
                   <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = createdDashboard.id;
+                        handleClose();
+                        router.push(`/super-admin/dashboards/${targetId}/data-model?section=measures`);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-card-bg border border-warning-line font-bold text-warning-ink hover:bg-warning-subtle cursor-pointer"
+                    >
+                      Configure Rulesets &amp; Measures
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -918,28 +933,39 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
           )}
 
           {step === 3 && (
-            <button
-              type="submit"
-              form="wizard-step3-form"
-              disabled={createDashboardMutation.isPending || !dashboardName.trim()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-success hover:bg-success-ink text-xs font-bold text-success-on shadow-md cursor-pointer disabled:opacity-50"
-            >
-              {createDashboardMutation.isPending ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Building Dashboard...
-                </>
-              ) : (
-                <>
-                  {createdDashboard
-                    ? 'Retry Visual Generation'
-                    : autoGenerateVisuals
-                      ? 'Create & Launch Dashboard'
-                      : 'Create Dashboard'}
-                  <ArrowRight className="h-4 w-4" />
-                </>
-              )}
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={createDashboardMutation.isPending || !dashboardName.trim()}
+                onClick={() => createDashboardMutation.mutate('rulesets')}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-card-border bg-card-bg hover:bg-surface-subtle text-xs font-bold text-text-main cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-accent" />
+                Configure Rulesets &amp; DB Context
+              </button>
+              <button
+                type="submit"
+                form="wizard-step3-form"
+                disabled={createDashboardMutation.isPending || !dashboardName.trim()}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-success hover:bg-success-ink text-xs font-bold text-success-on shadow-md cursor-pointer disabled:opacity-50"
+              >
+                {createDashboardMutation.isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Building Dashboard...
+                  </>
+                ) : (
+                  <>
+                    {createdDashboard
+                      ? 'Retry Visual Generation'
+                      : autoGenerateVisuals
+                        ? 'Create & Launch Draft'
+                        : 'Create Dashboard'}
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
+              </button>
+            </div>
           )}
         </div>
       </div>

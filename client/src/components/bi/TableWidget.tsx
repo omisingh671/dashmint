@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Download, AlertCircle, ChevronUp, ChevronDown } from 'lucide-react';
 import api, { API_BASE_URL } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/types';
+import { getWidgetErrorHint } from '@/lib/biErrorHint';
 import TableCellValue from '@/components/TableCellValue';
 import WidgetFilterInspector from './WidgetFilterInspector';
 import {
@@ -181,12 +182,20 @@ export default function TableWidget({
           <div className="h-full min-h-50 flex items-center justify-center">
             <div role="status" aria-label="Loading rows" className="h-7 w-7 animate-spin rounded-full border-3 border-accent border-t-transparent" />
           </div>
-        ) : !columns.length && error ? (
-          <div role="alert" className="p-6 text-center text-xs text-danger space-y-2">
-            <AlertCircle aria-hidden="true" className="h-6 w-6 mx-auto" />
-            <p>{error}</p>
-          </div>
-        ) : !columns.length ? (
+        ) : !columns.length && error ? (() => {
+          const hint = getWidgetErrorHint(error);
+          return (
+            <div role="alert" className="p-6 text-center text-xs space-y-2 max-w-md mx-auto">
+              <AlertCircle aria-hidden="true" className="h-6 w-6 mx-auto text-danger" />
+              <p className="text-danger font-medium">{error}</p>
+              {hint && (
+                <p className="rounded-lg border border-card-border bg-surface-subtle px-3 py-2 text-[11px] text-text-muted">
+                  {hint}
+                </p>
+              )}
+            </div>
+          );
+        })() : !columns.length ? (
           <div className="p-10 text-center text-xs text-text-muted font-medium">
             No matching records found.
           </div>

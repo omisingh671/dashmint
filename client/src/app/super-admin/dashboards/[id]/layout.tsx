@@ -52,28 +52,22 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
 
   const autoGenerateMutation = useMutation({
     mutationFn: () =>
-      api.post<{ pagesCreated: number; widgetsCreated: number; revisionId?: string | null }>(
+      api.post<{ pagesCreated: number; widgetsCreated: number; revisionId?: string | null; isDraft?: boolean }>(
         `/dashboards/${dashboardId}/auto-generate`,
-        { replaceExisting: true }
+        { replaceExisting: true, asDraft: true }
       ),
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['dashboard-pages', dashboardId] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-revisions', dashboardId] });
+      queryClient.invalidateQueries({ queryKey: ['analytics-workflow', dashboardId] });
       setBannerErr('');
-      if (res.data.revisionId) {
-        setLastBackupRevisionId(res.data.revisionId);
-        setBannerMsg(
-          `Regenerated ${res.data.pagesCreated} visual pages (${res.data.widgetsCreated} widgets). Previous layout was saved.`
-        );
-        return;
-      }
-      setLastBackupRevisionId(null);
+      setLastBackupRevisionId(res.data.revisionId || null);
       setBannerMsg(
-        `Generated ${res.data.pagesCreated} visual pages (${res.data.widgetsCreated} widgets)! Redirecting to Power BI view...`
+        `Generated ${res.data.pagesCreated} draft page(s) (${res.data.widgetsCreated} widgets)! Opening draft preview...`
       );
       setTimeout(() => {
         router.push(`/admin/dashboard/${dashboardId}`);
-      }, 600);
+      }, 450);
     },
     onError: (err: unknown) => {
       setBannerErr(getApiErrorMessage(err, 'Failed to auto-generate visual dashboard'));
@@ -199,11 +193,13 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
   const dataModelHref = `${baseHref}/data-model`;
   const recsHref = `${baseHref}/recommendations`;
   const reportsHref = `${baseHref}/reports`;
+  const accessHref = `${baseHref}/access`;
 
   const isDataModelActive = pathname.startsWith(dataModelHref);
   const isRecsActive = pathname.startsWith(recsHref);
   const isReportsActive = pathname.startsWith(reportsHref);
-  const isConnectionActive = !isDataModelActive && !isRecsActive && !isReportsActive;
+  const isAccessActive = pathname.startsWith(accessHref);
+  const isConnectionActive = !isDataModelActive && !isRecsActive && !isReportsActive && !isAccessActive;
 
   const sections = [
     { id: 'connection', label: 'Connection', href: baseHref, active: isConnectionActive },
@@ -214,7 +210,8 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
       active: isDataModelActive
     },
     { id: 'recommendations', label: 'AI Studio & Publish', href: recsHref, active: isRecsActive },
-    { id: 'reports', label: 'Report Builder', href: reportsHref, active: isReportsActive }
+    { id: 'reports', label: 'Report Builder', href: reportsHref, active: isReportsActive },
+    { id: 'access', label: 'Access & Sharing', href: accessHref, active: isAccessActive }
   ];
 
   return (

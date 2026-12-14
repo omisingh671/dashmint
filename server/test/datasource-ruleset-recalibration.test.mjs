@@ -19,6 +19,7 @@ import {
   proposeMeasuresAndRulesetPlan
 } from '../dist/services/measuresAssistant.js';
 import { resetLlmClientState } from '../dist/services/llmClient.js';
+import { generateAutoDashboard } from '../dist/services/autoDashboard.js';
 
 const PROD_STYLE_CONFIG = `
 HIDDEN_COLUMNS=password,token,secret,otp,hash,salt,pin
@@ -844,4 +845,109 @@ test('Runtime guards enforce requiredGroupBy, EXISTS availability, arithmetic ex
   assert.equal(netRevRes.data.length, 1);
   assert.equal(Number(netRevRes.data[0].order_count), 2);
   assert.equal(Number(netRevRes.data[0].net_revenue), 3800);
+});
+
+test('generateAutoDashboard with asDraft preserves live published pages and writes draft pages', async (t) => {
+  const suffix = randomUUID().slice(0, 8);
+  const user = await prisma.user.create({
+    data: {
+      email: `draft-auto-${suffix}@example.com`,
+      passwordHash: 'hash',
+      globalRole: 'SUPER_ADMIN'
+    }
+  });
+  const ds = await prisma.dataSource.create({
+    data: {
+      name: `DraftAutoSource ${suffix}`,
+      host: 'localhost',
+      port: 3306,
+      username: 'root',
+      password: encrypt('secret'),
+      database: `draft_auto_${suffix}`,
+      currencySymbol: 'USD',
+      models: {
+        create: [
+          {
+            name: 'orders',
+            displayName: 'Orders',
+            isVisible: true,
+            fields: {
+              create: [
+                {
+                  name: 'id',
+                  displayName: 'Order ID',
+                  type: 'int',
+                  isPrimaryKey: true,
+                  isNullable: false,
+                  isUnique: true,
+                  isVisible: true,
+                  semanticRole: 'id'
+                },
+                {
+                  name: 'total_amount',
+                  displayName: 'Total Amount',
+                  type: 'decimal',
+                  isPrimaryKey: false,
+                  isNullable: false,
+                  isUnique: false,
+                  isVisible: true,
+                  semanticRole: 'metric',
+                  displayFormat: 'currency'
+                },
+                {
+                  name: 'created_at',
+                  displayName: 'Created At',
+                  type: 'datetime',
+                  isPrimaryKey: false,
+                  isNullable: false,
+                  isUnique: false,
+                  isVisible: true,
+                  semanticRole: 'time'
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  });
+  const dashboard = await prisma.dashboard.create({
+    data: {
+      name: `DraftAutoDash ${suffix}`,
+      dataSourceId: ds.id,
+      pages: {
+        create: [
+          { name: 'Live Overview', sortOrder: 0, isPublished: true, slicersJson: '[]' },
+          { name: 'Stale Draft', sortOrder: 1, isPublished: false, slicersJson: '[]' }
+        ]
+      }
+    }
+  });
+
+  t.after(async () => {
+    await prisma.dashboard.deleteMany({ where: { id: dashboard.id } });
+    await prisma.dataSource.deleteMany({ where: { id: ds.id } });
+    await prisma.user.deleteMany({ where: { id: user.id } });
+    await prisma.user.deleteMany({ where: { email: { startsWith: 'draft-auto-' } } });
+    await prisma.$disconnect();
+  });
+
+  const res = await generateAutoDashboard(dashboard.id, user.id, {
+    replaceExisting: true,
+    asDraft: true
+  });
+  assert.equal(res.isDraft, true);
+  assert.ok(res.pagesCreated >= 1);
+
+  const allPages = await prisma.dashboardPage.findMany({
+    where: { dashboardId: dashboard.id },
+    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }]
+  });
+  const livePages = allPages.filter(p => p.isPublished);
+  const draftPages = allPages.filter(p => !p.isPublished);
+
+  assert.equal(livePages.length, 1);
+  assert.equal(livePages[0].name, 'Live Overview');
+  assert.ok(draftPages.length >= 1);
+  assert.equal(draftPages.some(p => p.name === 'Stale Draft'), false);
 });

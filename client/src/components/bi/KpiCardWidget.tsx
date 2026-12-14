@@ -10,6 +10,7 @@ import {
   formatBiValue,
   safeParseJson
 } from '@/lib/biTypes';
+import { getWidgetErrorHint } from '@/lib/biErrorHint';
 
 interface KpiCardWidgetProps {
   widget: DashboardWidgetModel;
@@ -48,12 +49,22 @@ export default function KpiCardWidget({ widget, result, isLoading, currencySymbo
           <div className="h-9 w-32 bg-surface-hover rounded-lg" />
           <div className="h-4 w-24 bg-surface-hover rounded" />
         </div>
-      ) : result?.error ? (
-        <div className="mt-4 flex items-center gap-1.5 text-xs text-danger font-medium">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{result.error}</span>
-        </div>
-      ) : (
+      ) : result?.error ? (() => {
+        const hint = getWidgetErrorHint(result.error);
+        return (
+          <div className="mt-4 space-y-1.5 text-xs">
+            <div className="flex items-start gap-1.5 text-danger font-medium">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{result.error}</span>
+            </div>
+            {hint && (
+              <p className="rounded-lg bg-surface-subtle px-2.5 py-1.5 text-[11px] text-text-muted">
+                {hint}
+              </p>
+            )}
+          </div>
+        );
+      })() : (
         <div className="mt-3 space-y-2">
           <div className="text-3xl font-black text-text-main tracking-tight truncate" title={formattedValue}>
             {formattedValue}

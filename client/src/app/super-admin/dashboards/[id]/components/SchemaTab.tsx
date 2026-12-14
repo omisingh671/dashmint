@@ -28,6 +28,9 @@ interface SchemaSaveConfig {
   }>;
 }
 
+const NOISE_TABLE_RE = /(?:^|_)(?:log|logs|audit|audits|migration|migrations|session|sessions|failed_jobs|jobs|job|queue|cache|telescope|temp|tmp|bak|backup)(?:$|_)/i;
+const SENSITIVE_COLUMN_RE = /(?:password|passwd|pwd|secret|token|otp|hash|salt|ssn|aadhaar|aadhar|api_key|apikey|private_key|credit_card|card_number|cvv|pin_code)/i;
+
 export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTabProps) {
   const { setDirtyState } = useDashboardConfig();
   // Schema configuration state
@@ -36,6 +39,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
   );
   const [expandedModels, setExpandedModels] = useState<Record<string, boolean>>({});
   const [tableSearch, setTableSearch] = useState('');
+  const [filterPreset, setFilterPreset] = useState<'all' | 'visible' | 'hasHidden' | 'noise'>('all');
 
   // Messages
   const [schemaSuccess, setSchemaSuccess] = useState('');
@@ -148,6 +152,62 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
     saveSchemaConfigMutation.mutate(config);
   };
 
+  const visibleNoiseCount = schemaModels.filter(m => m.isVisible && NOISE_TABLE_RE.test(m.name)).length;
+  const visibleSensitiveFieldCount = schemaModels.reduce(
+    (sum, m) => sum + (m.fields || []).filter(f => f.isVisible && SENSITIVE_COLUMN_RE.test(f.name)).length,
+    0
+  );
+
+  const handleBulkHideNoiseTables = () => {
+    let changed = 0;
+    const next = schemaModels.map(m => {
+      if (m.isVisible && NOISE_TABLE_RE.test(m.name)) {
+        changed++;
+        return { ...m, isVisible: false };
+      }
+      return m;
+    });
+    if (changed > 0) {
+      setSchemaModels(next);
+      setSchemaSuccess(`Marked ${changed} log/noise table(s) as Hidden in draft. Click Save Schema Changes to apply.`);
+      setSchemaError('');
+    }
+  };
+
+  const handleBulkHideSensitiveFields = () => {
+    let changed = 0;
+    const next = schemaModels.map(m => ({
+      ...m,
+      fields: (m.fields || []).map(f => {
+        if (f.isVisible && SENSITIVE_COLUMN_RE.test(f.name)) {
+          changed++;
+          return { ...f, isVisible: false };
+        }
+        return f;
+      })
+    }));
+    if (changed > 0) {
+      setSchemaModels(next);
+      setSchemaSuccess(`Marked ${changed} secret/token/credential column(s) as Hidden in draft. Click Save Schema Changes to apply.`);
+      setSchemaError('');
+    }
+  };
+
+  const matchesModelFilter = (model: SchemaModelMeta) => {
+    const q = tableSearch.trim().toLowerCase();
+    if (
+      q &&
+      !String(model.name || '').toLowerCase().includes(q) &&
+      !String(model.displayName || '').toLowerCase().includes(q)
+    ) {
+      return false;
+    }
+    if (filterPreset === 'visible') return !!model.isVisible;
+    if (filterPreset === 'hasHidden') return (model.fields || []).some(f => !f.isVisible);
+    if (filterPreset === 'noise') return NOISE_TABLE_RE.test(model.name);
+    return true;
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
       {/* Left Column: Tables Configuration list */}
@@ -183,28 +243,59 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
                 />
               </div>
               <span className="text-[11px] font-bold text-text-muted shrink-0">
-                Showing{' '}
-                {
-                  schemaModels.filter(m => {
-                    const q = tableSearch.trim().toLowerCase();
-                    if (!q) return true;
-                    return (
-                      String(m.name || '').toLowerCase().includes(q) ||
-                      String(m.displayName || '').toLowerCase().includes(q)
-                    );
-                  }).length
-                }{' '}
-                of {schemaModels.length} tables
+                Showing {schemaModels.filter(matchesModelFilter).length} of {schemaModels.length} tables
               </span>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'all' as const, label: `All (${schemaModels.length})` },
+                  { id: 'visible' as const, label: `Visible Only (${schemaModels.filter(m => m.isVisible).length})` },
+                  { id: 'hasHidden' as const, label: `Has Hidden Fields (${schemaModels.filter(m => (m.fields || []).some(f => !f.isVisible)).length})` },
+                  { id: 'noise' as const, label: `Noise / Logs (${schemaModels.filter(m => NOISE_TABLE_RE.test(m.name)).length})` }
+                ].map(pill => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setFilterPreset(pill.id)}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                      filterPreset === pill.id
+                        ? 'border-accent bg-accent text-on-accent'
+                        : 'border-card-border bg-surface-subtle text-text-muted hover:text-text-main'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+
+              {(visibleNoiseCount > 0 || visibleSensitiveFieldCount > 0) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {visibleNoiseCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleBulkHideNoiseTables}
+                      className="rounded-lg border border-warning-line bg-warning-soft px-2.5 py-1 text-[11px] font-bold text-warning-ink hover:bg-warning-subtle cursor-pointer"
+                    >
+                      Hide {visibleNoiseCount} Noise/Log Table{visibleNoiseCount === 1 ? '' : 's'}
+                    </button>
+                  )}
+                  {visibleSensitiveFieldCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleBulkHideSensitiveFields}
+                      className="rounded-lg border border-danger-line bg-danger-soft px-2.5 py-1 text-[11px] font-bold text-danger-ink hover:bg-danger-subtle cursor-pointer"
+                    >
+                      Hide {visibleSensitiveFieldCount} Secret Column{visibleSensitiveFieldCount === 1 ? '' : 's'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             {schemaModels.map((model, mIdx) => {
-              const q = tableSearch.trim().toLowerCase();
-              if (
-                q &&
-                !String(model.name || '').toLowerCase().includes(q) &&
-                !String(model.displayName || '').toLowerCase().includes(q)
-              ) {
+              if (!matchesModelFilter(model)) {
                 return null;
               }
               const isExpanded = !!expandedModels[model.id];

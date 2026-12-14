@@ -70,6 +70,24 @@ export default function DataSourceDetailPage() {
     }
   });
 
+  const updateConsentMutation = useMutation({
+    mutationFn: (aiExternalConsent: boolean) => api.put(`/data-sources/${dataSourceId}`, { aiExternalConsent }),
+    onSuccess: (_res, nextValue) => {
+      refetch();
+      queryClient.invalidateQueries({ queryKey: ['data-sources'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboards'] });
+      setBannerMsg(
+        nextValue
+          ? 'External AI schema sharing enabled for this data source.'
+          : 'External AI schema sharing disabled for this data source.'
+      );
+      setBannerErr('');
+    },
+    onError: (err: unknown) => {
+      setBannerErr(getApiErrorMessage(err, 'Failed to update AI schema-sharing preference'));
+    }
+  });
+
   const introspectMutation = useMutation({
     mutationFn: () =>
       api.post<{ tableCount: number; autoLinkedCount: number }>(`/data-sources/${dataSourceId}/introspect`),
@@ -144,7 +162,7 @@ export default function DataSourceDetailPage() {
         description: `Dashboard powered by ${ds?.name}`,
         dataSourceId
       });
-      await api.post(`/dashboards/${res.data.id}/auto-generate`, { replaceExisting: true });
+      await api.post(`/dashboards/${res.data.id}/auto-generate`, { replaceExisting: true, asDraft: true });
       return res;
     },
     onSuccess: (res) => {
@@ -189,6 +207,17 @@ export default function DataSourceDetailPage() {
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
+          <label className="inline-flex items-center gap-2 rounded-xl border border-card-border bg-card-bg px-3 py-2 text-xs font-semibold text-text-main cursor-pointer">
+            <input
+              type="checkbox"
+              checked={!!ds?.aiExternalConsent}
+              disabled={updateConsentMutation.isPending}
+              onChange={(e) => updateConsentMutation.mutate(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-card-border text-accent"
+            />
+            <span>AI Schema Sharing</span>
+          </label>
+
           <select
             value={['INR', 'USD', 'EUR', 'GBP'].includes(ds?.currencySymbol || '') ? ds?.currencySymbol : ''}
             onChange={(e) => updateCurrencyMutation.mutate(e.target.value)}

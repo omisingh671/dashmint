@@ -18,6 +18,7 @@ import {
   safeParseJson
 } from '@/lib/biTypes';
 import { useBiFilterStore } from '@/store/biFilterStore';
+import { getWidgetErrorHint } from '@/lib/biErrorHint';
 
 const PALETTE = [
   '#4f46e5',
@@ -457,12 +458,20 @@ export default function ChartWidget({
           <div className="w-full h-full min-h-55 flex items-center justify-center">
             <div className="h-7 w-7 animate-spin rounded-full border-3 border-accent border-t-transparent" />
           </div>
-        ) : result?.error ? (
-          <div className="text-center text-xs text-danger space-y-2 p-6">
-            <AlertCircle className="h-6 w-6 mx-auto" />
-            <p className="font-medium">{result.error}</p>
-          </div>
-        ) : !result?.data || result.data.length === 0 ? (
+        ) : result?.error ? (() => {
+          const hint = getWidgetErrorHint(result.error);
+          return (
+            <div className="text-center text-xs space-y-2 p-6 max-w-md mx-auto">
+              <AlertCircle className="h-6 w-6 mx-auto text-danger" />
+              <p className="font-medium text-danger">{result.error}</p>
+              {hint && (
+                <p className="rounded-lg border border-card-border bg-surface-subtle px-3 py-2 text-[11px] text-text-muted">
+                  {hint}
+                </p>
+              )}
+            </div>
+          );
+        })() : !result?.data || result.data.length === 0 ? (
           <div className="text-center text-xs text-text-muted py-12 font-medium">
             No data matches the current filters.
           </div>
