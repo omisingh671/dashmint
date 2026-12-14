@@ -24,6 +24,7 @@ import { getSecret } from './lib/secrets.js';
 import prisma from './lib/prisma.js';
 import { dbPoolManager } from './services/query.js';
 import { authorizedQueryCache } from './services/queryCache.js';
+import { startScheduledDriftMonitor } from './services/schemaScheduler.js';
 
 getSecret('JWT_SECRET');
 getSecret('ENCRYPTION_KEY');
@@ -87,6 +88,7 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
 
 const server = app.listen(PORT, () => {
   console.log(`Express server running on port ${PORT}`);
+  startScheduledDriftMonitor();
 });
 
 let shuttingDown = false;

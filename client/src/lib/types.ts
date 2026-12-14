@@ -65,6 +65,11 @@ export interface DashboardSummary {
   description?: string | null;
   dataSourceId?: string | null;
   createdAt?: string;
+  publishedPageCount?: number;
+  draftPageCount?: number;
+  assignmentCount?: number;
+  reportCount?: number;
+  rulesetRuleCount?: number;
   dataSource?: {
     id: string;
     name: string;
@@ -93,6 +98,7 @@ export interface DataSourceSummary {
   currencySymbol?: string;
   aiExternalConsent?: boolean;
   lastSyncedAt?: string | null;
+  rulesetRuleCount?: number;
   dashboards?: DashboardSummary[];
   _count?: {
     models: number;
@@ -121,6 +127,7 @@ export interface AuditLogEntry {
 export interface AuditLogsResponse {
   data: AuditLogEntry[];
   totalCount: number;
+  actions?: string[];
 }
 
 export interface AdminUserSummary {

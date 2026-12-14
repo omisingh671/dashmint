@@ -403,4 +403,89 @@ router.put(
   }
 );
 
+// PUT /api/pages/dashboard/:dashboardId/reorder - Reorder pages on a dashboard (SUPER_ADMIN only)
+router.put(
+  '/dashboard/:dashboardId/reorder',
+  requireGlobalRole([GlobalRole.SUPER_ADMIN]),
+  async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+    const { dashboardId } = req.params;
+    const parsed = z.object({ pageIds: z.array(z.string().min(1)).min(1) }).safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Supply ordered pageIds array.' });
+    }
+
+    try {
+      await prisma.$transaction(
+        parsed.data.pageIds.map((pageId, index) =>
+          prisma.dashboardPage.updateMany({
+            where: { id: pageId, dashboardId },
+            data: { sortOrder: index }
+          })
+        )
+      );
+      return res.json({ success: true });
+    } catch (error) {
+      console.error('Reorder pages error:', error);
+      return res.status(500).json({ error: 'Failed to reorder pages' });
+    }
+  }
+);
+
+// POST /api/pages/:pageId/duplicate - Duplicate a page and all its widgets (SUPER_ADMIN only)
+router.post(
+  '/:pageId/duplicate',
+  requireGlobalRole([GlobalRole.SUPER_ADMIN]),
+  async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+    const { pageId } = req.params;
+    const parsed = z.object({ name: z.string().trim().min(1).max(80).optional() }).safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid page name.' });
+    }
+
+    try {
+      const existing = await prisma.dashboardPage.findUnique({
+        where: { id: pageId },
+        include: { widgets: { orderBy: { createdAt: 'asc' } } }
+      });
+      if (!existing) {
+        return res.status(404).json({ error: 'Dashboard page not found' });
+      }
+
+      const maxOrder = await prisma.dashboardPage.count({ where: { dashboardId: existing.dashboardId } });
+      const duplicated = await prisma.dashboardPage.create({
+        data: {
+          dashboardId: existing.dashboardId,
+          name: parsed.data.name || `${existing.name} (Copy)`,
+          sortOrder: maxOrder,
+          isPublished: existing.isPublished,
+          slicersJson: existing.slicersJson,
+          widgets: {
+            create: existing.widgets.map(w => ({
+              title: w.title,
+              subtitle: w.subtitle,
+              type: w.type,
+              layoutJson: w.layoutJson,
+              queryConfigJson: w.queryConfigJson,
+              visualConfigJson: w.visualConfigJson
+            }))
+          }
+        },
+        include: { widgets: true }
+      });
+
+      await createAuditLog(
+        req.user!.id,
+        'DUPLICATE_DASHBOARD_PAGE',
+        `Duplicated page '${existing.name}' -> '${duplicated.name}'`,
+        req.ip
+      );
+
+      return res.status(201).json(duplicated);
+    } catch (error) {
+      console.error('Duplicate page error:', error);
+      return res.status(500).json({ error: 'Failed to duplicate page' });
+    }
+  }
+);
+
 export default router;

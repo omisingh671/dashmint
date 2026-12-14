@@ -4,7 +4,7 @@ import test from 'node:test';
 import mysql from 'mysql2/promise';
 import prisma from '../dist/lib/prisma.js';
 import { encrypt } from '../dist/lib/crypto.js';
-import { isSensitiveField } from '../dist/services/introspect.js';
+import { detectDataSourceSchemaDrift, isSensitiveField } from '../dist/services/introspect.js';
 import { executeWidgetQuery, previewWidgetSql } from '../dist/services/biQuery.js';
 import { dbPoolManager } from '../dist/services/query.js';
 import { parseRulesetFromText, resolveRulesetForQuery, RulesetGrainError } from '../dist/services/dataSourceRuleset.js';
@@ -950,4 +950,99 @@ test('generateAutoDashboard with asDraft preserves live published pages and writ
   assert.equal(livePages[0].name, 'Live Overview');
   assert.ok(draftPages.length >= 1);
   assert.equal(draftPages.some(p => p.name === 'Stale Draft'), false);
+});
+
+test('detectDataSourceSchemaDrift detects added/missing tables, columns, and affected widgets', async (t) => {
+  const suffix = randomUUID().slice(0, 8);
+  const dbName = `dashmint_drift_test_${suffix}`;
+  const dbUrl = new URL(process.env.DATABASE_URL);
+  const adminConn = await mysql.createConnection({
+    host: dbUrl.hostname,
+    port: dbUrl.port ? Number(dbUrl.port) : 3306,
+    user: dbUrl.username,
+    password: decodeURIComponent(dbUrl.password)
+  });
+
+  let dataSourceId;
+  let dashboardId;
+
+  t.after(async () => {
+    try {
+      if (dashboardId) await prisma.dashboard.deleteMany({ where: { id: dashboardId } });
+      if (dataSourceId) await prisma.dataSource.deleteMany({ where: { id: dataSourceId } });
+      await adminConn.query(`DROP DATABASE IF EXISTS \`${dbName}\``).catch(() => {});
+    } finally {
+      await adminConn.end();
+      await prisma.$disconnect();
+    }
+  });
+
+  await adminConn.query(`CREATE DATABASE \`${dbName}\``);
+  await adminConn.query(`USE \`${dbName}\``);
+  await adminConn.query('CREATE TABLE courses (id INT PRIMARY KEY, title VARCHAR(100) NOT NULL, new_live_col VARCHAR(50))');
+  await adminConn.query('CREATE TABLE new_live_table (id INT PRIMARY KEY)');
+
+  const ds = await prisma.dataSource.create({
+    data: {
+      name: `DriftSource ${suffix}`,
+      host: dbUrl.hostname,
+      port: dbUrl.port ? Number(dbUrl.port) : 3306,
+      username: dbUrl.username,
+      password: encrypt(decodeURIComponent(dbUrl.password)),
+      database: dbName,
+      models: {
+        create: [
+          {
+            name: 'courses',
+            displayName: 'Courses',
+            isVisible: true,
+            fields: {
+              create: [
+                { name: 'id', displayName: 'Id', type: 'int', isPrimaryKey: true, isNullable: false, isUnique: true, isVisible: true, semanticRole: 'id' },
+                { name: 'title', displayName: 'Title', type: 'varchar', isPrimaryKey: false, isNullable: false, isUnique: false, isVisible: true, semanticRole: 'dimension' },
+                { name: 'dropped_col', displayName: 'Dropped Col', type: 'decimal', isPrimaryKey: false, isNullable: true, isUnique: false, isVisible: true, semanticRole: 'metric' }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  });
+  dataSourceId = ds.id;
+
+  const dash = await prisma.dashboard.create({
+    data: {
+      name: `DriftDash ${suffix}`,
+      dataSourceId,
+      pages: {
+        create: {
+          name: 'Overview',
+          sortOrder: 0,
+          slicersJson: '[]',
+          widgets: {
+            create: {
+              title: 'Broken Revenue Widget',
+              type: 'kpi',
+              layoutJson: '{"colSpan":3,"order":0}',
+              visualConfigJson: '{}',
+              queryConfigJson: JSON.stringify({
+                baseTable: 'courses',
+                metrics: [{ key: 'm1', table: 'courses', field: 'dropped_col', function: 'SUM' }]
+              })
+            }
+          }
+        }
+      }
+    }
+  });
+  dashboardId = dash.id;
+
+  const drift = await detectDataSourceSchemaDrift(dataSourceId);
+  assert.equal(drift.hasDrift, true);
+  assert.deepEqual(drift.addedTables, ['new_live_table']);
+  assert.deepEqual(drift.missingTables, []);
+  assert.equal(drift.addedColumns.some(c => c.table === 'courses' && c.field === 'new_live_col'), true);
+  assert.equal(drift.missingColumns.some(c => c.table === 'courses' && c.field === 'dropped_col'), true);
+  assert.equal(drift.affectedWidgets.length, 1);
+  assert.deepEqual(drift.affectedWidgets[0].missingRefs, ['courses.dropped_col']);
 });

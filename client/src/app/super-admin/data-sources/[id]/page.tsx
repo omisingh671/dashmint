@@ -36,6 +36,15 @@ export default function DataSourceDetailPage() {
   const [tab, setTab] = useState<'relations' | 'semantics' | 'rulesets' | 'dashboards'>('relations');
   const [bannerMsg, setBannerMsg] = useState('');
   const [bannerErr, setBannerErr] = useState('');
+  const [driftReport, setDriftReport] = useState<{
+    checkedAt: string;
+    hasDrift: boolean;
+    addedTables: string[];
+    missingTables: string[];
+    addedColumns: Array<{ table: string; field: string; type: string }>;
+    missingColumns: Array<{ table: string; field: string }>;
+    affectedWidgets: Array<{ widgetId: string; widgetTitle: string; dashboardName: string; missingRefs: string[] }>;
+  } | null>(null);
 
   const [discoveryResult, setDiscoveryResult] = useState<{
     mode: string;
@@ -93,6 +102,7 @@ export default function DataSourceDetailPage() {
       api.post<{ tableCount: number; autoLinkedCount: number }>(`/data-sources/${dataSourceId}/introspect`),
     onSuccess: (res) => {
       setDraftModels(null);
+      setDriftReport(null);
       refetch();
       queryClient.invalidateQueries({ queryKey: ['data-sources'] });
       setBannerMsg(
@@ -103,6 +113,17 @@ export default function DataSourceDetailPage() {
     onError: (err: unknown) => {
       setBannerErr(getApiErrorMessage(err, 'Introspection failed'));
       setBannerMsg('');
+    }
+  });
+
+  const checkDriftMutation = useMutation({
+    mutationFn: () => api.get(`/data-sources/${dataSourceId}/schema-drift`).then(r => r.data),
+    onSuccess: (data) => {
+      setDriftReport(data);
+      setBannerErr('');
+    },
+    onError: (err: unknown) => {
+      setBannerErr(getApiErrorMessage(err, 'Schema drift check failed'));
     }
   });
 
@@ -233,6 +254,16 @@ export default function DataSourceDetailPage() {
 
           <button
             type="button"
+            onClick={() => checkDriftMutation.mutate()}
+            disabled={checkDriftMutation.isPending}
+            className="inline-flex items-center gap-2 rounded-xl border border-card-border bg-card-bg hover:bg-surface-subtle px-3.5 py-2 text-xs font-bold text-text-main cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-accent ${checkDriftMutation.isPending ? 'animate-spin' : ''}`} />
+            {checkDriftMutation.isPending ? 'Checking Drift...' : 'Check Drift'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => introspectMutation.mutate()}
             disabled={introspectMutation.isPending}
             className="inline-flex items-center gap-2 rounded-xl bg-success hover:bg-success-ink px-4 py-2.5 text-xs font-bold text-success-on shadow-sm cursor-pointer disabled:opacity-50"
@@ -242,6 +273,45 @@ export default function DataSourceDetailPage() {
           </button>
         </div>
       </div>
+
+      {driftReport && (
+        <div
+          className={`rounded-xl border p-4 text-xs space-y-2 ${
+            driftReport.hasDrift || driftReport.affectedWidgets.length > 0
+              ? 'border-warning-line bg-warning-soft text-warning-ink'
+              : 'border-success-line bg-success-soft text-success-ink'
+          }`}
+        >
+          {!driftReport.hasDrift && driftReport.affectedWidgets.length === 0 ? (
+            <div className="font-semibold flex items-center gap-2">
+              <Check className="h-4 w-4 shrink-0" />
+              Live MySQL schema matches cached models. No drift detected.
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="font-bold">
+                  Schema drift detected: +{driftReport.addedTables.length} tables, -{driftReport.missingTables.length} tables, +{driftReport.addedColumns.length} cols, -{driftReport.missingColumns.length} cols
+                  {driftReport.affectedWidgets.length > 0 ? ` · ${driftReport.affectedWidgets.length} widget(s) affected` : ''}
+                </div>
+                {driftReport.affectedWidgets.length > 0 && (
+                  <p className="text-[11px] font-semibold text-danger-ink">
+                    Affected: {driftReport.affectedWidgets.slice(0, 3).map(w => `${w.dashboardName}: ${w.widgetTitle}`).join(', ')}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={introspectMutation.isPending}
+                onClick={() => introspectMutation.mutate()}
+                className="rounded-lg bg-accent px-3 py-1.5 text-[11px] font-bold text-on-accent hover:bg-accent-hover cursor-pointer"
+              >
+                Re-Sync Live Schema
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {bannerMsg && (
         <div className="bg-success-soft border border-success-line text-success-ink text-xs p-3.5 rounded-xl flex items-center gap-2 font-semibold">

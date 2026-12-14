@@ -18,7 +18,7 @@ import { createAuditLog } from '../services/audit.js';
 import { sendCsv } from '../services/csv.js';
 import { widgetPresentationSchema, widgetQueryConfigSchema } from '../lib/widgetConfig.js';
 import { CurrencyScopeError } from '../services/currencyScope.js';
-import { RulesetGrainError } from '../services/dataSourceRuleset.js';
+import { parseDataSourceRuleset, RulesetGrainError } from '../services/dataSourceRuleset.js';
 import { SqlKpiReviewRequired, WidgetSortError, SqlWidgetFilterError } from '../services/customSql.js';
 import { restrictedSqlError } from '../services/restrictedSql.js';
 import { MeasureReviewRequired } from '../services/semanticMeasures.js';
@@ -363,6 +363,72 @@ router.post('/preview/export', author, async (req: AuthenticatedRequest, res: Re
     await exportWidget(req, res, dashboardId, title || queryConfig.baseTable, queryConfig, { ...runtime, ...presentation });
   } catch (error) {
     return failure(req, res, error, 'Could not export the widget preview.');
+  }
+});
+
+// POST /api/widgets/inspect-sql - Return compiled SQL, bound params, and active ruleset traces for a saved widget (SUPER_ADMIN only)
+router.post('/inspect-sql', author, async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const parsed = savedRequest.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Supply a dashboard, page and saved widget ID.' });
+
+  try {
+    const { dashboardId, pageId, widgetId, runtime } = parsed.data;
+    const savedPageObj = await loadSavedWidgetPage(dashboardId, pageId, true);
+    const saved = resolveSavedWidget(savedPageObj, widgetId, runtime);
+    const dashboard = await prisma.dashboard.findUnique({
+      where: { id: dashboardId },
+      select: { dataSource: { select: { rulesetJson: true } } }
+    });
+    const ruleset = parseDataSourceRuleset(dashboard?.dataSource?.rulesetJson);
+
+    const touchedTables = new Set<string>([
+      saved.queryConfig.baseTable,
+      ...(saved.queryConfig.joins || []).map(j => j.relatedTable)
+    ]);
+
+    const appliedRules: string[] = [];
+    for (const rule of ruleset.activeFilters) {
+      if (touchedTables.has(rule.table)) {
+        appliedRules.push(
+          `Filter: ${rule.table}.${rule.field} ${rule.operator}${rule.value !== undefined && rule.value !== null ? ` ${String(rule.value)}` : ''}`
+        );
+      }
+    }
+    for (const ex of ruleset.existsRules || []) {
+      if (touchedTables.has(ex.table)) {
+        appliedRules.push(
+          `Availability EXISTS: ${ex.table} requires matching row in ${ex.targetTable}`
+        );
+      }
+    }
+    for (const reqGroup of ruleset.requiredGroupBy) {
+      if (touchedTables.has(reqGroup.table)) {
+        appliedRules.push(
+          `Required Grain: group/filter ${reqGroup.table}.${reqGroup.field}${reqGroup.whenMetricField ? ` (for ${reqGroup.whenMetricField})` : ''}`
+        );
+      }
+    }
+
+    if (saved.queryConfig.customSql) {
+      return res.set('Cache-Control', 'no-store').json({
+        customSql: true,
+        sql: saved.queryConfig.customSql,
+        parameters: [],
+        unappliedFilters: [],
+        appliedRules
+      });
+    }
+
+    const preview = await previewWidgetSql(dashboardId, saved.queryConfig, saved.runtime);
+    return res.set('Cache-Control', 'no-store').json({
+      customSql: false,
+      sql: preview.sql,
+      parameters: preview.parameters,
+      unappliedFilters: preview.unappliedFilters,
+      appliedRules
+    });
+  } catch (error) {
+    return failure(req, res, error, 'Could not inspect SQL for this widget.');
   }
 });
 

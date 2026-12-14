@@ -20,6 +20,7 @@ export interface WidgetJoin {
   fromColumn: string;
   relatedTable: string;
   toColumn: string;
+  preAggregate?: boolean;
 }
 
 export interface WidgetDimension {
@@ -38,6 +39,10 @@ export interface WidgetMetric {
   label?: string;
   function: AggFunction;
   format?: string;
+  expression?: {
+    op: 'add' | 'sub';
+    rightField: string;
+  };
 }
 
 export interface WidgetFilter {

@@ -8,6 +8,7 @@ import { decrypt, encrypt } from '../lib/crypto.js';
 import { createReadOnlyCustomerConnection } from '../lib/customerMysql.js';
 import { escapeId } from 'mysql2';
 import {
+  detectDataSourceSchemaDrift,
   testMySQLConnection,
   introspectMySQLConnection,
   parsePrismaSchemaText,
@@ -17,6 +18,7 @@ import {
   syncMySQLRelations,
   writeDataSourceSchema
 } from '../services/introspect.js';
+import { parseDataSourceRuleset } from '../services/dataSourceRuleset.js';
 import {
   discoverDataSourceRelations,
   autoLinkHighConfidenceRelations
@@ -246,6 +248,7 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> =
         currencySymbol: true,
         aiExternalConsent: true,
         lastSyncedAt: true,
+        rulesetJson: true,
         createdAt: true,
         updatedAt: true,
         dashboards: {
@@ -268,7 +271,19 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> =
       orderBy: { createdAt: 'desc' }
     });
 
-    return res.json(dataSources);
+    const formatted = dataSources.map(({ rulesetJson, ...ds }) => {
+      const parsed = parseDataSourceRuleset(rulesetJson);
+      const rulesetRuleCount =
+        parsed.activeFilters.length +
+        parsed.canonicalColumns.length +
+        parsed.hiddenColumns.length +
+        parsed.requiredGroupBy.length +
+        parsed.enumMappings.length +
+        (parsed.existsRules?.length || 0);
+      return { ...ds, rulesetRuleCount };
+    });
+
+    return res.json(formatted);
   } catch (error) {
     console.error('List data sources error:', error);
     return res.status(500).json({ error: 'Internal server error' });
@@ -745,6 +760,17 @@ router.post('/:id/recalibrate', async (req: AuthenticatedRequest, res: Response)
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Failed to recalibrate dashboards';
     return res.status(/not found/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+// GET /api/data-sources/:id/schema-drift
+router.get('/:id/schema-drift', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  try {
+    const report = await detectDataSourceSchemaDrift(req.params.id);
+    return res.json(report);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Failed to check live schema drift';
+    return res.status(/not found/i.test(msg) ? 404 : 400).json({ error: msg });
   }
 });
 

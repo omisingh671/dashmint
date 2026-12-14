@@ -13,8 +13,11 @@ export interface DashboardConfigResponse {
     database: string;
     currencySymbol?: string;
     aiExternalConsent?: boolean;
+    lastSyncedAt?: string | null;
+    dashboards?: Array<{ id: string; name: string }>;
     relations?: TableRelationMeta[];
   } | null;
+  rulesetRuleCount?: number;
   connection?: { host: string; port: number; username: string; database: string; sslEnabled: boolean } | null;
   models?: SchemaModelMeta[];
 }

@@ -97,6 +97,9 @@ function buildInitialState(
       baseTable: firstModel?.name || '',
       metricFn: (defaultMetric?.semanticRole === 'metric' ? 'SUM' : 'COUNT') as AggFunction,
       metricField: defaultMetric?.name || '',
+      metricExpressionOp: 'none' as 'none' | 'sub' | 'add',
+      metricExpressionRightField: '',
+      preAggregateJoin: false,
       dimSpec: '',
       timeGrain: 'month' as TimeGrain,
       format: (defaultMetric?.displayFormat || 'default') as 'default' | 'number' | 'currency' | 'percent',
@@ -138,6 +141,9 @@ function buildInitialState(
     baseTable: q.baseTable || firstModel?.name || '',
     metricFn: (primaryM?.function || 'COUNT') as AggFunction,
     metricField: primaryM?.field || defaultMetric?.name || '',
+    metricExpressionOp: (primaryM?.expression?.op || 'none') as 'none' | 'sub' | 'add',
+    metricExpressionRightField: primaryM?.expression?.rightField || '',
+    preAggregateJoin: Boolean(q.joins?.some(j => j.preAggregate)),
     dimSpec,
     timeGrain: (primaryD?.timeGrain && primaryD.timeGrain !== 'none' ? primaryD.timeGrain : 'month') as TimeGrain,
     format: (v.format || primaryM?.format || 'default') as 'default' | 'number' | 'currency' | 'percent',
@@ -192,6 +198,9 @@ export default function WidgetEditorDrawer({
   const [baseTable, setBaseTable] = useState(initial.baseTable);
   const [metricFn, setMetricFn] = useState<AggFunction>(initial.metricFn);
   const [metricField, setMetricField] = useState(initial.metricField);
+  const [metricExpressionOp, setMetricExpressionOp] = useState<'none' | 'sub' | 'add'>(initial.metricExpressionOp);
+  const [metricExpressionRightField, setMetricExpressionRightField] = useState(initial.metricExpressionRightField);
+  const [preAggregateJoin, setPreAggregateJoin] = useState(initial.preAggregateJoin);
   const [dimSpec, setDimSpec] = useState(initial.dimSpec);
   const [timeGrain, setTimeGrain] = useState<TimeGrain>(initial.timeGrain);
   const [format, setFormat] = useState<'default' | 'number' | 'currency' | 'percent'>(initial.format);
@@ -296,6 +305,8 @@ export default function WidgetEditorDrawer({
 
   const useSavedQueryShape = type === initial.type && baseTable === initial.baseTable &&
     metricFn === initial.metricFn && metricField === initial.metricField &&
+    metricExpressionOp === initial.metricExpressionOp && metricExpressionRightField === initial.metricExpressionRightField &&
+    preAggregateJoin === initial.preAggregateJoin &&
     dimSpec === initial.dimSpec && timeGrain === initial.timeGrain &&
     sortMode === initial.sortMode && tableFields === initial.tableFields;
   const selectedJoinedDimension = joinedDimOptions.find(option => option.value === dimSpec);
@@ -330,6 +341,9 @@ export default function WidgetEditorDrawer({
     const bestMetric = mFields.find(f => f.semanticRole === 'metric') || mFields[0];
     setMetricField(bestMetric?.name || '');
     setMetricFn(bestMetric?.semanticRole === 'metric' ? 'SUM' : 'COUNT');
+    setMetricExpressionOp('none');
+    setMetricExpressionRightField('');
+    setPreAggregateJoin(false);
     const bestDim = mFields.find(f => f.semanticRole === 'dimension' || f.semanticRole === 'date');
     setDimSpec(bestDim ? `direct:${bestDim.name}` : '');
     setTableFields(mFields.filter(f => f.semanticRole !== 'id').slice(0, 4).map(f => f.name));
@@ -448,13 +462,19 @@ export default function WidgetEditorDrawer({
     } else {
       const selectedMetricMeta = visibleFields.find(f => f.name === metricField);
       const metricKey = 'metric_val';
-      const metricObj = {
+      const metricObj: WidgetMetric = {
         key: metricKey,
         table: baseTable,
         field: metricField || visibleFields[0]?.name || 'id',
         label: selectedMetricMeta?.displayName || metricField,
         function: metricFn,
-        format
+        format,
+        ...(!measureRevisionId &&
+        metricExpressionOp !== 'none' &&
+        metricExpressionRightField &&
+        ['SUM', 'AVG', 'MIN', 'MAX'].includes(metricFn)
+          ? { expression: { op: metricExpressionOp, rightField: metricExpressionRightField } }
+          : {})
       };
 
       let joins: WidgetJoin[] = [];
@@ -474,7 +494,9 @@ export default function WidgetEditorDrawer({
         } else if (dimSpec.startsWith('joined:')) {
           const opt = selectedJoinedDimension;
           if (opt) {
-            joins = opt.joins;
+            joins = opt.joins.map((j, idx) =>
+              preAggregateJoin && idx === 0 ? { ...j, preAggregate: true } : j
+            );
             dimensions.push({
               key: 'group_key',
               table: opt.table,
@@ -912,6 +934,41 @@ export default function WidgetEditorDrawer({
                   ))}
                 </select>
               </div>
+              {!measureRevisionId && ['SUM', 'AVG', 'MIN', 'MAX'].includes(metricFn) && (
+                <div className="rounded-xl border border-card-border bg-surface-subtle p-3 space-y-2">
+                  <div className="text-[11px] font-bold text-text-muted">
+                    Net / Computed Field Expression (optional)
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      aria-label="Arithmetic adjustment operator"
+                      value={metricExpressionOp}
+                      onChange={(e) => setMetricExpressionOp(e.target.value as 'none' | 'sub' | 'add')}
+                      className="rounded-lg border border-card-border bg-card-bg px-2.5 py-1.5 text-xs font-semibold text-text-main"
+                    >
+                      <option value="none">No arithmetic op</option>
+                      <option value="sub">Subtract column (-)</option>
+                      <option value="add">Add column (+)</option>
+                    </select>
+                    <select
+                      aria-label="Arithmetic adjustment second field"
+                      disabled={metricExpressionOp === 'none'}
+                      value={metricExpressionRightField}
+                      onChange={(e) => setMetricExpressionRightField(e.target.value)}
+                      className="rounded-lg border border-card-border bg-card-bg px-2.5 py-1.5 text-xs text-text-main disabled:opacity-50"
+                    >
+                      <option value="">Choose second column...</option>
+                      {rankedMetricFields
+                        .filter(f => f.name !== metricField)
+                        .map(f => (
+                          <option key={f.id} value={f.name}>
+                            {f.displayName}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -944,6 +1001,23 @@ export default function WidgetEditorDrawer({
                   </optgroup>
                 )}
               </select>
+
+              {(dimSpec.startsWith('joined:') || Boolean(widgetJoins?.length)) && (
+                <label className="flex items-start gap-2 rounded-xl border border-card-border bg-surface-subtle px-3 py-2 text-xs text-text-main cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={preAggregateJoin}
+                    onChange={(e) => setPreAggregateJoin(e.target.checked)}
+                    className="mt-0.5 h-3.5 w-3.5 rounded border-card-border text-accent"
+                  />
+                  <span>
+                    <span className="font-bold">Pre-aggregate joined table (1:N safe)</span>
+                    <span className="block text-[11px] text-text-muted">
+                      Summarizes child rows once before joining so 1-to-many rows do not inflate parent totals.
+                    </span>
+                  </span>
+                </label>
+              )}
 
               {isSelectedDimDate && (
                 <div className="flex items-center gap-2 pt-1">

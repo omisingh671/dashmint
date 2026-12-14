@@ -5,6 +5,7 @@ import { createAuditLog } from '../services/audit.js';
 import { GlobalRole } from '@prisma/client';
 import { z } from 'zod';
 import {
+  detectDataSourceSchemaDrift,
   introspectMySQLConnection,
   parsePrismaSchemaText,
   PrismaSchemaImportError,
@@ -12,6 +13,7 @@ import {
   syncMySQLRelations,
   testMySQLConnection
 } from '../services/introspect.js';
+import { parseDataSourceRuleset } from '../services/dataSourceRuleset.js';
 import { autoLinkHighConfidenceRelations } from '../services/relationDiscovery.js';
 import { generateAutoDashboard, generateReviewedKpi, listDashboardRevisions, restoreDashboardRevision } from '../services/autoDashboard.js';
 import { dbPoolManager } from '../services/query.js';
@@ -38,23 +40,60 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> =
               port: true,
               database: true,
               domainHint: true,
-              lastSyncedAt: true
+              lastSyncedAt: true,
+              rulesetJson: true
+            }
+          },
+          pages: {
+            select: { isPublished: true }
+          },
+          _count: {
+            select: {
+              assignments: true,
+              reports: true
             }
           }
         },
         orderBy: { createdAt: 'desc' }
       });
 
-      const formatted = dashboards.map(d => ({
-        ...d,
-        connection: d.dataSource
+      const formatted = dashboards.map(({ pages, _count, dataSource, ...d }) => {
+        const parsedRuleset = parseDataSourceRuleset(dataSource?.rulesetJson);
+        const rulesetRuleCount =
+          parsedRuleset.activeFilters.length +
+          parsedRuleset.canonicalColumns.length +
+          parsedRuleset.hiddenColumns.length +
+          parsedRuleset.requiredGroupBy.length +
+          parsedRuleset.enumMappings.length +
+          (parsedRuleset.existsRules?.length || 0);
+        const safeDataSource = dataSource
           ? {
-              host: d.dataSource.host,
-              port: d.dataSource.port,
-              database: d.dataSource.database
+              id: dataSource.id,
+              name: dataSource.name,
+              host: dataSource.host,
+              port: dataSource.port,
+              database: dataSource.database,
+              domainHint: dataSource.domainHint,
+              lastSyncedAt: dataSource.lastSyncedAt
             }
-          : null
-      }));
+          : null;
+        return {
+          ...d,
+          dataSource: safeDataSource,
+          publishedPageCount: pages.filter(p => p.isPublished).length,
+          draftPageCount: pages.filter(p => !p.isPublished).length,
+          assignmentCount: _count.assignments,
+          reportCount: _count.reports,
+          rulesetRuleCount,
+          connection: safeDataSource
+            ? {
+                host: safeDataSource.host,
+                port: safeDataSource.port,
+                database: safeDataSource.database
+              }
+            : null
+        };
+      });
 
       return res.json(formatted);
     } else {
@@ -160,6 +199,13 @@ router.get('/:dashboardId', requireDashboardAccess('read'), async (req: Authenti
             currencySymbol: true,
             aiExternalConsent: true,
             lastSyncedAt: true,
+            rulesetJson: true,
+            dashboards: {
+              select: {
+                id: true,
+                name: true
+              }
+            },
             models: {
               include: {
                 fields: true
@@ -201,19 +247,50 @@ router.get('/:dashboardId', requireDashboardAccess('read'), async (req: Authenti
     }
 
     // Provide backward-compatible connection & models properties alongside dataSource
+    const rawRulesetJson = dashboard.dataSource?.rulesetJson;
+    const parsedRuleset = parseDataSourceRuleset(rawRulesetJson);
+    const rulesetRuleCount =
+      parsedRuleset.activeFilters.length +
+      parsedRuleset.canonicalColumns.length +
+      parsedRuleset.hiddenColumns.length +
+      parsedRuleset.requiredGroupBy.length +
+      parsedRuleset.enumMappings.length +
+      (parsedRuleset.existsRules?.length || 0);
+    const safeDataSource = dashboard.dataSource
+      ? {
+          id: dashboard.dataSource.id,
+          name: dashboard.dataSource.name,
+          description: dashboard.dataSource.description,
+          host: dashboard.dataSource.host,
+          port: dashboard.dataSource.port,
+          username: dashboard.dataSource.username,
+          database: dashboard.dataSource.database,
+          sslEnabled: dashboard.dataSource.sslEnabled,
+          domainHint: dashboard.dataSource.domainHint,
+          currencySymbol: dashboard.dataSource.currencySymbol,
+          aiExternalConsent: dashboard.dataSource.aiExternalConsent,
+          lastSyncedAt: dashboard.dataSource.lastSyncedAt,
+          dashboards: dashboard.dataSource.dashboards,
+          models: dashboard.dataSource.models,
+          relations: dashboard.dataSource.relations
+        }
+      : null;
+
     return res.json({
       ...dashboard,
+      dataSource: safeDataSource,
+      rulesetRuleCount,
       canManageDashboard: req.user!.globalRole === GlobalRole.SUPER_ADMIN,
-      connection: dashboard.dataSource
+      connection: safeDataSource
         ? {
-            host: dashboard.dataSource.host,
-            port: dashboard.dataSource.port,
-            username: dashboard.dataSource.username,
-            database: dashboard.dataSource.database,
-            sslEnabled: dashboard.dataSource.sslEnabled
+            host: safeDataSource.host,
+            port: safeDataSource.port,
+            username: safeDataSource.username,
+            database: safeDataSource.database,
+            sslEnabled: safeDataSource.sslEnabled
           }
         : null,
-      models: dashboard.dataSource?.models || []
+      models: safeDataSource?.models || []
     });
   } catch (error) {
     console.error('Fetch dashboard details error:', error);
@@ -661,6 +738,96 @@ router.post('/:id/revisions/:revisionId/restore', requireGlobalRole([GlobalRole.
     console.error('Restore dashboard revision error:', error);
     const status = /not found/i.test(error?.message || '') ? 404 : 400;
     return res.status(status).json({ error: error.message || 'Failed to restore dashboard revision' });
+  }
+});
+
+// GET /api/dashboards/:id/schema-drift - Check live MySQL schema vs cached models & widgets (SUPER_ADMIN only)
+router.get('/:id/schema-drift', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  try {
+    const dashboard = await prisma.dashboard.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, dataSourceId: true }
+    });
+    if (!dashboard) return res.status(404).json({ error: 'Dashboard not found' });
+    if (!dashboard.dataSourceId) {
+      return res.status(400).json({ error: 'Connect a database to check schema drift.' });
+    }
+    const report = await detectDataSourceSchemaDrift(dashboard.dataSourceId);
+    return res.json(report);
+  } catch (error: any) {
+    console.error('Schema drift check error:', error);
+    return res.status(400).json({ error: error.message || 'Failed to inspect live schema drift' });
+  }
+});
+
+// POST /api/dashboards/:id/clone - Duplicate dashboard layout & pages (SUPER_ADMIN only)
+router.post('/:id/clone', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const parsed = z.object({
+    name: z.string().trim().min(1).max(120).optional(),
+    asDraft: z.boolean().optional().default(true)
+  }).safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Provide a valid dashboard name.' });
+  }
+
+  try {
+    const source = await prisma.dashboard.findUnique({
+      where: { id: req.params.id },
+      include: {
+        pages: {
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+          include: { widgets: { orderBy: { createdAt: 'asc' } } }
+        }
+      }
+    });
+    if (!source) return res.status(404).json({ error: 'Dashboard not found' });
+
+    const cloneName = parsed.data.name || `${source.name} (Copy)`;
+    const created = await prisma.$transaction(async (tx) => {
+      const dash = await tx.dashboard.create({
+        data: {
+          name: cloneName,
+          description: source.description,
+          dataSourceId: source.dataSourceId
+        }
+      });
+
+      for (const page of source.pages) {
+        await tx.dashboardPage.create({
+          data: {
+            dashboardId: dash.id,
+            name: page.name,
+            sortOrder: page.sortOrder,
+            isPublished: parsed.data.asDraft ? false : page.isPublished,
+            slicersJson: page.slicersJson,
+            widgets: {
+              create: page.widgets.map(w => ({
+                title: w.title,
+                subtitle: w.subtitle,
+                type: w.type,
+                layoutJson: w.layoutJson,
+                queryConfigJson: w.queryConfigJson,
+                visualConfigJson: w.visualConfigJson
+              }))
+            }
+          }
+        });
+      }
+
+      return dash;
+    });
+
+    await createAuditLog(
+      req.user!.id,
+      'CLONE_DASHBOARD',
+      `Super admin cloned dashboard '${source.name}' (${source.id}) to '${created.name}' (${created.id})`,
+      req.ip
+    );
+
+    return res.status(201).json(created);
+  } catch (error: any) {
+    console.error('Clone dashboard error:', error);
+    return res.status(500).json({ error: 'Failed to clone dashboard' });
   }
 });
 

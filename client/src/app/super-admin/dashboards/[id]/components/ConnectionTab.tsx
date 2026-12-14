@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import api from '@/lib/api';
-import { Save, Play, Settings, Check, Server, ExternalLink } from 'lucide-react';
+import { Save, Play, Check, Server, ExternalLink, Activity, AlertTriangle, RefreshCw } from 'lucide-react';
 import { getApiErrorMessage } from '@/lib/types';
 import { DashboardConfigResponse, useDashboardConfig } from '../DashboardConfigContext';
 
@@ -28,6 +28,23 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
   // Messages
   const [connSuccess, setConnSuccess] = useState('');
   const [connError, setConnError] = useState('');
+  const [driftReport, setDriftReport] = useState<{
+    checkedAt: string;
+    database: string;
+    hasDrift: boolean;
+    addedTables: string[];
+    missingTables: string[];
+    addedColumns: Array<{ table: string; field: string; type: string }>;
+    missingColumns: Array<{ table: string; field: string }>;
+    affectedWidgets: Array<{
+      dashboardId: string;
+      dashboardName: string;
+      pageName: string;
+      widgetId: string;
+      widgetTitle: string;
+      missingRefs: string[];
+    }>;
+  } | null>(null);
 
   const resetForm = useCallback(() => {
     setHost(dashboard?.connection?.host || '');
@@ -114,6 +131,20 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
       setConnSuccess('');
     }
   });
+
+  const driftCheckMutation = useMutation({
+    mutationFn: () =>
+      api.get(`/dashboards/${dashboardId}/schema-drift`).then(r => r.data),
+    onSuccess: (data) => {
+      setDriftReport(data);
+      setConnError('');
+    },
+    onError: (err: unknown) => {
+      setConnError(getApiErrorMessage(err, 'Could not inspect live database drift.'));
+    }
+  });
+
+  const siblingDashboards = (dashboard?.dataSource?.dashboards || []).filter(d => d.id !== dashboardId);
 
   const handleConnectionSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -275,21 +306,130 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
         </form>
       </div>
 
-      <div className="bg-card-bg rounded-2xl border border-card-border p-6 flex flex-col justify-between shadow-md">
-        <div>
-          <div className="h-9 w-9 rounded-xl bg-accent-soft text-accent flex items-center justify-center mb-4 border border-accent-line">
-            <Settings className="h-4.5 w-4.5" />
+      <div className="bg-card-bg rounded-2xl border border-card-border p-6 flex flex-col justify-between shadow-md space-y-5">
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="h-9 w-9 rounded-xl bg-accent-soft text-accent flex items-center justify-center border border-accent-line shrink-0">
+              <Activity className="h-4.5 w-4.5" />
+            </div>
+            {dashboard?.dataSource?.lastSyncedAt && (
+              <span className="text-[11px] font-mono text-text-muted">
+                Synced {new Date(dashboard.dataSource.lastSyncedAt).toLocaleString()}
+              </span>
+            )}
           </div>
-          <h3 className="text-text-main font-bold text-base mb-2">Dev Sandboxing Note</h3>
-          <p className="text-text-muted text-xs leading-relaxed mb-4">
-            Use the mock customer database provided by your local MySQL installation to test dashboard generation.
-          </p>
-          <div className="bg-surface-subtle p-4 rounded-xl border border-card-border font-mono text-[11px] text-text-muted space-y-2">
-            <div><span className="text-text-muted uppercase tracking-widest text-[9px] block">Host:</span><span className="text-accent font-bold">127.0.0.1</span></div>
-            <div className="border-t border-card-border pt-1.5"><span className="text-text-muted uppercase tracking-widest text-[9px] block">Port:</span><span className="text-accent font-bold">3306</span></div>
-            <div className="border-t border-card-border pt-1.5"><span className="text-text-muted uppercase tracking-widest text-[9px] block">User:</span><span className="text-accent font-bold">YOUR_USER</span></div>
-            <div className="border-t border-card-border pt-1.5"><span className="text-text-muted uppercase tracking-widest text-[9px] block">Database:</span><span className="text-success-ink font-bold">dashmint_customer</span></div>
+
+          <div>
+            <h3 className="text-text-main font-bold text-base">Sync &amp; Readiness Status</h3>
+            <p className="text-text-muted text-xs leading-relaxed mt-1">
+              Verify whether your live MySQL schema has drifted since the last introspection sync.
+            </p>
           </div>
+
+          {siblingDashboards.length > 0 && (
+            <div className="rounded-xl border border-warning-line bg-warning-soft px-3.5 py-2.5 text-xs text-warning-ink space-y-1">
+              <div className="font-bold flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                Shared Data Source ({siblingDashboards.length + 1} dashboards)
+              </div>
+              <p className="opacity-90">
+                Credential edits affect: {siblingDashboards.map(d => d.name).join(', ')}.
+              </p>
+            </div>
+          )}
+
+          <div className="bg-surface-subtle p-4 rounded-xl border border-card-border text-xs space-y-2">
+            <div className="flex justify-between">
+              <span className="text-text-muted font-semibold">Tables discovered</span>
+              <span className="font-bold text-text-main">{dashboard?.models?.length ?? 0}</span>
+            </div>
+            <div className="flex justify-between border-t border-card-border pt-2">
+              <span className="text-text-muted font-semibold">Relationships</span>
+              <span className="font-bold text-text-main">{dashboard?.dataSource?.relations?.length ?? 0}</span>
+            </div>
+            <div className="flex justify-between border-t border-card-border pt-2">
+              <span className="text-text-muted font-semibold">Ruleset rules</span>
+              <span className="font-bold text-text-main">{dashboard?.rulesetRuleCount ?? 0}</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={driftCheckMutation.isPending || !dashboard?.connection}
+            onClick={() => driftCheckMutation.mutate()}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-card-border bg-card-bg hover:bg-surface-subtle px-4 py-2.5 text-xs font-bold text-text-main cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-accent ${driftCheckMutation.isPending ? 'animate-spin' : ''}`} />
+            {driftCheckMutation.isPending ? 'Checking Live Schema...' : 'Check Schema Drift'}
+          </button>
+
+          {driftReport && (
+            <div
+              className={`rounded-xl border p-3.5 text-xs space-y-2 ${
+                driftReport.hasDrift || driftReport.affectedWidgets.length > 0
+                  ? 'border-warning-line bg-warning-soft text-warning-ink'
+                  : 'border-success-line bg-success-soft text-success-ink'
+              }`}
+            >
+              {!driftReport.hasDrift && driftReport.affectedWidgets.length === 0 ? (
+                <div className="font-semibold flex items-center gap-1.5">
+                  <Check className="h-4 w-4 shrink-0" />
+                  Live schema matches cached metadata. No drift detected.
+                </div>
+              ) : (
+                <>
+                  <div className="font-bold flex items-center gap-1.5">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    Schema drift detected
+                  </div>
+                  <ul className="space-y-1 text-[11px] list-disc list-inside">
+                    {driftReport.addedTables.length > 0 && (
+                      <li>{driftReport.addedTables.length} new table(s): {driftReport.addedTables.slice(0, 3).join(', ')}</li>
+                    )}
+                    {driftReport.missingTables.length > 0 && (
+                      <li>{driftReport.missingTables.length} dropped table(s): {driftReport.missingTables.slice(0, 3).join(', ')}</li>
+                    )}
+                    {driftReport.addedColumns.length > 0 && (
+                      <li>{driftReport.addedColumns.length} new column(s) in live DB</li>
+                    )}
+                    {driftReport.missingColumns.length > 0 && (
+                      <li>{driftReport.missingColumns.length} missing column(s): {driftReport.missingColumns.slice(0, 3).map(c => `${c.table}.${c.field}`).join(', ')}</li>
+                    )}
+                    {driftReport.affectedWidgets.length > 0 && (
+                      <li className="font-bold text-danger-ink">
+                        {driftReport.affectedWidgets.length} widget(s) reference missing fields
+                      </li>
+                    )}
+                  </ul>
+                  <button
+                    type="button"
+                    disabled={introspectMutation.isPending}
+                    onClick={() => introspectMutation.mutate()}
+                    className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-[11px] font-bold text-on-accent hover:bg-accent-hover cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Re-Sync Schema Now
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="border-t border-card-border pt-3 flex flex-wrap gap-2 text-xs">
+          <Link
+            href={`/super-admin/dashboards/${dashboardId}/data-model?section=measures`}
+            className="font-bold text-accent hover:underline"
+          >
+            Rulesets &amp; Measures →
+          </Link>
+          <span className="text-text-muted">·</span>
+          <Link
+            href={`/super-admin/dashboards/${dashboardId}/data-model?section=tables`}
+            className="font-bold text-text-main hover:underline"
+          >
+            Visible Tables →
+          </Link>
         </div>
       </div>
     </div>

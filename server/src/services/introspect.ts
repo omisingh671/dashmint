@@ -710,3 +710,148 @@ export async function syncMySQLRelations(dataSourceId: string, connInfo: Connect
     }
   });
 }
+
+export interface SchemaDriftReport {
+  checkedAt: string;
+  database: string;
+  hasDrift: boolean;
+  addedTables: string[];
+  missingTables: string[];
+  addedColumns: Array<{ table: string; field: string; type: string }>;
+  missingColumns: Array<{ table: string; field: string }>;
+  affectedWidgets: Array<{
+    dashboardId: string;
+    dashboardName: string;
+    pageName: string;
+    widgetId: string;
+    widgetTitle: string;
+    missingRefs: string[];
+  }>;
+}
+
+function collectQueryTableFieldRefs(queryConfigJson: string): Array<{ table: string; field?: string }> {
+  try {
+    const cfg = JSON.parse(queryConfigJson) as {
+      baseTable?: string;
+      dimensions?: Array<{ table?: string; field?: string }>;
+      metrics?: Array<{ table?: string; field?: string; expression?: { rightField?: string } }>;
+      filters?: Array<{ table?: string; field?: string }>;
+      joins?: Array<{ fromTable?: string; fromColumn?: string; relatedTable?: string; toColumn?: string }>;
+    };
+    const refs: Array<{ table: string; field?: string }> = [];
+    if (cfg.baseTable) refs.push({ table: cfg.baseTable });
+    for (const d of cfg.dimensions || []) if (d.table && d.field) refs.push({ table: d.table, field: d.field });
+    for (const m of cfg.metrics || []) {
+      if (m.table && m.field) {
+        refs.push({ table: m.table, field: m.field });
+        if (m.expression?.rightField) refs.push({ table: m.table, field: m.expression.rightField });
+      }
+    }
+    for (const f of cfg.filters || []) if (f.table && f.field) refs.push({ table: f.table, field: f.field });
+    for (const j of cfg.joins || []) {
+      if (j.fromTable && j.fromColumn) refs.push({ table: j.fromTable, field: j.fromColumn });
+      if (j.relatedTable && j.toColumn) refs.push({ table: j.relatedTable, field: j.toColumn });
+    }
+    return refs;
+  } catch {
+    return [];
+  }
+}
+
+export async function detectDataSourceSchemaDrift(dataSourceId: string): Promise<SchemaDriftReport> {
+  const ds = await prisma.dataSource.findUnique({
+    where: { id: dataSourceId },
+    include: {
+      models: { include: { fields: true } },
+      dashboards: {
+        include: {
+          pages: {
+            include: {
+              widgets: true
+            }
+          }
+        }
+      }
+    }
+  });
+  if (!ds) throw new Error('Data source not found');
+
+  const liveModels = await introspectMySQLConnection(
+    { host: ds.host, port: ds.port, username: ds.username, password: ds.password, database: ds.database, sslEnabled: ds.sslEnabled },
+    true
+  );
+
+  const liveTableMap = new Map<string, Map<string, ParsedField>>();
+  for (const m of liveModels) {
+    liveTableMap.set(m.name, new Map(m.fields.map(f => [f.name, f])));
+  }
+
+  const storedTableMap = new Map(ds.models.map(m => [m.name, m]));
+  const addedTables = liveModels.filter(m => !storedTableMap.has(m.name)).map(m => m.name);
+  const missingTables = ds.models.filter(m => m.isVisible && !liveTableMap.has(m.name)).map(m => m.name);
+
+  const addedColumns: Array<{ table: string; field: string; type: string }> = [];
+  const missingColumns: Array<{ table: string; field: string }> = [];
+
+  for (const storedModel of ds.models) {
+    const liveFields = liveTableMap.get(storedModel.name);
+    if (!liveFields) continue;
+    const storedFieldNames = new Set(storedModel.fields.map(f => f.name));
+    for (const [liveColName, liveCol] of liveFields.entries()) {
+      if (!storedFieldNames.has(liveColName)) {
+        addedColumns.push({ table: storedModel.name, field: liveColName, type: liveCol.type });
+      }
+    }
+    for (const storedField of storedModel.fields) {
+      if (storedField.isVisible && !liveFields.has(storedField.name)) {
+        missingColumns.push({ table: storedModel.name, field: storedField.name });
+      }
+    }
+  }
+
+  const missingTableSet = new Set(missingTables);
+  const missingColumnSet = new Set(missingColumns.map(c => `${c.table}.${c.field}`));
+  const affectedWidgets: SchemaDriftReport['affectedWidgets'] = [];
+
+  for (const dash of ds.dashboards) {
+    for (const page of dash.pages) {
+      for (const widget of page.widgets) {
+        const missingRefs = new Set<string>();
+        for (const ref of collectQueryTableFieldRefs(widget.queryConfigJson)) {
+          if (missingTableSet.has(ref.table) || !liveTableMap.has(ref.table)) {
+            missingRefs.add(ref.table);
+          } else if (ref.field && (missingColumnSet.has(`${ref.table}.${ref.field}`) || !liveTableMap.get(ref.table)?.has(ref.field))) {
+            missingRefs.add(`${ref.table}.${ref.field}`);
+          }
+        }
+        if (missingRefs.size > 0) {
+          affectedWidgets.push({
+            dashboardId: dash.id,
+            dashboardName: dash.name,
+            pageName: page.name,
+            widgetId: widget.id,
+            widgetTitle: widget.title,
+            missingRefs: [...missingRefs]
+          });
+        }
+      }
+    }
+  }
+
+  const hasDrift =
+    addedTables.length > 0 ||
+    missingTables.length > 0 ||
+    addedColumns.length > 0 ||
+    missingColumns.length > 0;
+
+  return {
+    checkedAt: new Date().toISOString(),
+    database: ds.database,
+    hasDrift,
+    addedTables,
+    missingTables,
+    addedColumns,
+    missingColumns,
+    affectedWidgets
+  };
+}

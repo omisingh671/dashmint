@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import api from '@/lib/api';
+import api, { API_BASE_URL } from '@/lib/api';
 import {
   DataSourceSummary,
   DashboardSummary,
@@ -24,6 +24,7 @@ import {
   ExternalLink,
   RefreshCw,
   Layers,
+  Download,
   X
 } from 'lucide-react';
 import ConnectDatabaseWizard from '@/components/ConnectDatabaseWizard';
@@ -45,8 +46,32 @@ export default function SuperAdminMainHub() {
 
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [actionFilter, setActionFilter] = useState('ALL');
+  const [exportingLogs, setExportingLogs] = useState(false);
   const [page, setPage] = useState(1);
   const limit = 8;
+
+  const handleExportAuditCsv = async () => {
+    setExportingLogs(true);
+    try {
+      const qs = new URLSearchParams({ csvFormat: 'spreadsheet' });
+      if (debouncedSearch) qs.set('search', debouncedSearch);
+      if (actionFilter !== 'ALL') qs.set('action', actionFilter);
+      const res = await fetch(`${API_BASE_URL}/audit-logs/export?${qs.toString()}`, {
+        credentials: 'include'
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'dashmint_audit_logs.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setExportingLogs(false);
+    }
+  };
 
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -72,11 +97,16 @@ export default function SuperAdminMainHub() {
   });
 
   const { data: auditLogs, isLoading: ll } = useQuery<AuditLogsResponse>({
-    queryKey: ['audit-logs', page, debouncedSearch],
+    queryKey: ['audit-logs', page, debouncedSearch, actionFilter],
     queryFn: () =>
       api
         .get<AuditLogsResponse>('/audit-logs', {
-          params: { page, limit, search: debouncedSearch || undefined }
+          params: {
+            page,
+            limit,
+            search: debouncedSearch || undefined,
+            action: actionFilter !== 'ALL' ? actionFilter : undefined
+          }
         })
         .then(res => res.data)
   });
@@ -355,17 +385,46 @@ export default function SuperAdminMainHub() {
             <h2 className="text-base font-bold text-text-main">Recent System Activity Logs</h2>
           </div>
 
-          <div className="relative w-full sm:w-72">
-            <span className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-              <Search className="h-4 w-4 text-text-muted" />
-            </span>
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="block w-full rounded-xl border border-card-border bg-card-bg pl-9 pr-3 py-2 text-xs text-text-main placeholder-slate-400"
-              placeholder="Search actions, details, actors..."
-            />
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              aria-label="Filter logs by action"
+              value={actionFilter}
+              onChange={(e) => {
+                setActionFilter(e.target.value);
+                setPage(1);
+              }}
+              className="rounded-xl border border-card-border bg-card-bg px-3 py-2 text-xs font-bold text-text-main cursor-pointer"
+            >
+              <option value="ALL">All Actions</option>
+              {(auditLogs?.actions || []).map((act) => (
+                <option key={act} value={act}>
+                  {act}
+                </option>
+              ))}
+            </select>
+
+            <div className="relative w-full sm:w-64">
+              <span className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
+                <Search className="h-4 w-4 text-text-muted" />
+              </span>
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="block w-full rounded-xl border border-card-border bg-card-bg pl-9 pr-3 py-2 text-xs text-text-main placeholder-slate-400"
+                placeholder="Search actions, details, actors..."
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={exportingLogs}
+              onClick={() => void handleExportAuditCsv()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-card-border bg-surface-subtle hover:bg-surface-hover px-3 py-2 text-xs font-bold text-text-main cursor-pointer disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5 text-accent" />
+              {exportingLogs ? 'Exporting...' : 'Export CSV'}
+            </button>
           </div>
         </div>
 

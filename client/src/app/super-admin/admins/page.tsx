@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
-import { Plus, Edit2, Trash2, Shield, X, Check, Database } from 'lucide-react';
+import { Plus, Edit2, Trash2, Shield, X, Check, Database, Search } from 'lucide-react';
 import ConfirmationModal from '@/components/ConfirmationModal';
 
 export default function AdminsManagement() {
@@ -15,6 +15,7 @@ export default function AdminsManagement() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
 
   // Assignment states
   const [dashboardId, setDashboardId] = useState('');
@@ -179,13 +180,25 @@ export default function AdminsManagement() {
           <h1 className="text-3xl font-black text-text-main tracking-tight">Admin Users Management</h1>
           <p className="text-text-muted mt-1.5 text-sm font-medium">Create admin accounts and assign granular dashboards access.</p>
         </div>
-        <button
-          onClick={openCreateModal}
-          className="flex items-center justify-center gap-2 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 px-5 py-3 text-sm font-bold text-on-accent shadow-lg shadow-accent/20 border border-accent-line/20 transition-all cursor-pointer"
-        >
-          <Plus className="h-4.5 w-4.5" />
-          Add Admin Account
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative sm:w-64">
+            <Search className="h-4 w-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter admin emails..."
+              className="w-full rounded-xl border border-card-border bg-card-bg pl-9 pr-3 py-2.5 text-xs text-text-main shadow-xs"
+            />
+          </div>
+          <button
+            onClick={openCreateModal}
+            className="flex items-center justify-center gap-2 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 px-5 py-3 text-sm font-bold text-on-accent shadow-lg shadow-accent/20 border border-accent-line/20 transition-all cursor-pointer"
+          >
+            <Plus className="h-4.5 w-4.5" />
+            Add Admin Account
+          </button>
+        </div>
       </div>
 
       {/* Admins Table */}
@@ -201,8 +214,21 @@ export default function AdminsManagement() {
               </tr>
             </thead>
             <tbody className="divide-y divide-card-border bg-card-bg">
-              {admins && admins.length > 0 ? (
-                admins.map((admin: any) => (
+              {(() => {
+                const q = search.trim().toLowerCase();
+                const filtered = (admins || []).filter((a: { email?: string }) =>
+                  !q || String(a.email || '').toLowerCase().includes(q)
+                );
+                if (filtered.length === 0) {
+                  return (
+                    <tr>
+                      <td colSpan={4} className="py-12 text-center text-text-muted font-medium">
+                        {admins && admins.length > 0 ? 'No admin accounts match your search.' : 'No admin accounts found. Click Add Admin Account to create one.'}
+                      </td>
+                    </tr>
+                  );
+                }
+                return filtered.map((admin: any) => (
                   <tr key={admin.id} className="hover:bg-surface-subtle transition-all duration-150">
                     <td className="whitespace-nowrap px-6 py-4.5 text-sm font-bold text-text-main">
                       {admin.email}
@@ -262,14 +288,8 @@ export default function AdminsManagement() {
                       </button>
                     </td>
                   </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={4} className="p-16 text-center text-text-muted font-medium">
-                    No admins created yet. Add one above.
-                  </td>
-                </tr>
-              )}
+                ));
+              })()}
             </tbody>
           </table>
         </div>

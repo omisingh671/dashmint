@@ -248,65 +248,76 @@ export default function DashboardPortalHome() {
             </button>
           </div>
         )}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-black text-text-main tracking-tight">Database Tables List</h2>
-            <p className="text-xs text-text-muted mt-1 font-medium">Search or select a table from the connection schema to inspect its rows.</p>
+        {!canReadDetail && !hasVisualPages ? (
+          <div className="rounded-3xl border border-dashed border-card-border bg-card-bg p-12 text-center space-y-2">
+            <p className="text-sm font-bold text-text-main">Dashboard visuals are being prepared</p>
+            <p className="text-xs text-text-muted max-w-md mx-auto">
+              No published visual pages are live on this dashboard yet. Contact your administrator to publish pages or grant raw table browsing permission.
+            </p>
           </div>
+        ) : (
+          <>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-black text-text-main tracking-tight">Database Tables List</h2>
+                <p className="text-xs text-text-muted mt-1 font-medium">Search or select a table from the connection schema to inspect its rows.</p>
+              </div>
 
-          <div className="relative w-full sm:w-80">
-            <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none">
-              <Search className="h-4 w-4 text-text-muted" />
-            </span>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="block w-full rounded-xl border border-card-border bg-card-bg pl-10 pr-4 py-2.5 text-xs text-text-main placeholder-slate-400 shadow-sm"
-              placeholder="Search tables..."
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
-          {filteredModels.length > 0 ? (
-            filteredModels.map((model) => (
-              <Link
-                key={model.id}
-                href={`/admin/dashboard/${dashboardId}/${model.name}`}
-                className="bg-card-bg border border-card-border hover:border-accent-line rounded-2xl p-5 flex flex-col justify-between transition-all duration-300 group shadow-sm hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98]"
-              >
-                <div className="space-y-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-xl bg-surface-subtle border border-card-border flex items-center justify-center text-text-muted group-hover:text-accent group-hover:bg-accent-soft group-hover:border-accent-line transition-all">
-                      <Table className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-black text-text-main group-hover:text-accent transition-colors leading-tight">
-                        {formatDisplayName(model.displayName || model.name)}
-                      </h3>
-                      <p className="text-[10px] text-text-muted font-mono font-medium mt-0.5">
-                        Table: {model.name}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border-t border-card-border/60 mt-4.5 pt-3.5 flex items-center justify-between text-xs text-text-muted font-bold">
-                  <span className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-text-muted group-hover:text-accent transition-colors">
-                    <FileSpreadsheet className="h-3.5 w-3.5" />
-                    View records
-                  </span>
-                  <ArrowRight className="h-4.5 w-4.5 text-text-muted group-hover:text-accent group-hover:translate-x-1 transition-all duration-200" />
-                </div>
-              </Link>
-            ))
-          ) : (
-            <div className="col-span-full border border-dashed border-card-border p-16 text-center text-text-muted rounded-3xl font-medium bg-surface-subtle/50">
-              {searchQuery ? 'No tables found matching your search query.' : 'No visible tables configured for this portal connection.'}
+              <div className="relative w-full sm:w-80">
+                <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none">
+                  <Search className="h-4 w-4 text-text-muted" />
+                </span>
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="block w-full rounded-xl border border-card-border bg-card-bg pl-10 pr-4 py-2.5 text-xs text-text-main placeholder-slate-400 shadow-sm"
+                  placeholder="Search tables..."
+                />
+              </div>
             </div>
-          )}
-        </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
+              {filteredModels.length > 0 ? (
+                filteredModels.map((model) => (
+                  <Link
+                    key={model.id}
+                    href={`/admin/dashboard/${dashboardId}/${model.name}`}
+                    className="bg-card-bg border border-card-border hover:border-accent-line rounded-2xl p-5 flex flex-col justify-between transition-all duration-300 group shadow-sm hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98]"
+                  >
+                    <div className="space-y-4">
+                      <div className="flex items-center gap-3">
+                        <div className="h-10 w-10 rounded-xl bg-surface-subtle border border-card-border flex items-center justify-center text-text-muted group-hover:text-accent group-hover:bg-accent-soft group-hover:border-accent-line transition-all">
+                          <Table className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-black text-text-main group-hover:text-accent transition-colors leading-tight">
+                            {formatDisplayName(model.displayName || model.name)}
+                          </h3>
+                          <p className="text-[10px] text-text-muted font-mono font-medium mt-0.5">
+                            Table: {model.name}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="border-t border-card-border/60 mt-4.5 pt-3.5 flex items-center justify-between text-xs text-text-muted font-bold">
+                      <span className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-text-muted group-hover:text-accent transition-colors">
+                        <FileSpreadsheet className="h-3.5 w-3.5" />
+                        View records
+                      </span>
+                      <ArrowRight className="h-4.5 w-4.5 text-text-muted group-hover:text-accent group-hover:translate-x-1 transition-all duration-200" />
+                    </div>
+                  </Link>
+                ))
+              ) : (
+                <div className="col-span-full border border-dashed border-card-border p-16 text-center text-text-muted rounded-3xl font-medium bg-surface-subtle/50">
+                  {searchQuery ? 'No tables found matching your search query.' : 'No visible tables configured for this portal connection.'}
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

@@ -1,11 +1,22 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
-import { Calendar, Filter, RotateCcw, X } from 'lucide-react';
+import {
+  Bookmark,
+  Calendar,
+  Check,
+  ChevronDown,
+  Filter,
+  Link2,
+  RotateCcw,
+  Search,
+  Trash2,
+  X
+} from 'lucide-react';
 import { DatePreset, SlicerConfig } from '@/lib/biTypes';
-import { useBiFilterStore } from '@/store/biFilterStore';
+import { DateRangeState, useBiFilterStore } from '@/store/biFilterStore';
 
 interface DropdownSlicerProps {
   dashboardId: string;
@@ -16,46 +27,173 @@ interface DropdownSlicerProps {
 function DropdownSlicer({ dashboardId, pageId, slicer }: DropdownSlicerProps) {
   const dropdownSelections = useBiFilterStore((s) => s.dropdownSelections);
   const setDropdownValues = useBiFilterStore((s) => s.setDropdownValues);
+  const [open, setOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   const selected = dropdownSelections[slicer.id] || [];
 
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [open]);
+
+  const trimmedSearch = searchText.trim();
   const { data, isLoading, isError } = useQuery<{ values: string[] }>({
-    queryKey: ['slicer-options', dashboardId, pageId, slicer.id, slicer.table, slicer.field],
+    queryKey: ['slicer-options', dashboardId, pageId, slicer.id, slicer.table, slicer.field, trimmedSearch],
     queryFn: () =>
       api
         .post<{ values: string[] }>('/widgets/slicer-options', {
           dashboardId,
           pageId,
           slicerId: slicer.id,
-          limit: 100
+          search: trimmedSearch || undefined,
+          limit: 150
         })
         .then(res => res.data),
     staleTime: 60_000
   });
 
-  const options = data?.values || [];
+  const fetchedOptions = data?.values || [];
+  const optionSet = new Set([...selected, ...fetchedOptions]);
+  const options = [...optionSet];
+
+  const toggleValue = (val: string) => {
+    if (selected.includes(val)) {
+      setDropdownValues(
+        slicer.id,
+        selected.filter(v => v !== val)
+      );
+    } else {
+      setDropdownValues(slicer.id, [...selected, val]);
+    }
+  };
+
+  const summaryLabel =
+    selected.length === 0
+      ? 'All'
+      : selected.length === 1
+        ? selected[0]
+        : `${selected.length} selected`;
 
   return (
-    <label className="flex items-center gap-1.5 bg-surface-subtle border border-card-border rounded-xl px-2.5 py-1.5">
-      <span className="text-[11px] font-bold text-text-muted whitespace-nowrap">{slicer.label}:</span>
-      <select
-        disabled={isLoading || isError}
-        value={selected[0] || ''}
-        onChange={(e) => {
-          const val = e.target.value;
-          setDropdownValues(slicer.id, val ? [val] : []);
-        }}
-        className="max-w-37.5 cursor-pointer rounded-sm bg-transparent text-xs font-bold text-text-main focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen(prev => !prev)}
+        className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition-colors cursor-pointer ${
+          selected.length > 0
+            ? 'bg-accent-soft border-accent-line text-accent-ink'
+            : 'bg-surface-subtle border-card-border text-text-main hover:bg-surface-hover'
+        }`}
       >
-        <option value="">{isError ? 'Unavailable' : isLoading ? 'Loading…' : 'All'}</option>
-        {options.map((opt) => (
-          <option key={opt} value={opt}>
-            {opt}
-          </option>
-        ))}
-      </select>
-    </label>
+        <span className="text-[11px] font-bold opacity-80 whitespace-nowrap">{slicer.label}:</span>
+        <span className="max-w-36 truncate font-bold">{summaryLabel}</span>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label={`${slicer.label} options`}
+          className="absolute left-0 top-full mt-1.5 z-40 w-64 rounded-2xl border border-card-border bg-card-bg p-2.5 shadow-xl space-y-2"
+        >
+          <div className="relative">
+            <Search className="h-3.5 w-3.5 text-text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder={`Search ${slicer.label.toLowerCase()}...`}
+              autoFocus
+              className="w-full rounded-lg border border-card-border bg-surface-subtle pl-8 pr-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-accent"
+            />
+          </div>
+
+          <div className="flex items-center justify-between text-[11px] px-1">
+            <span className="text-text-muted font-medium">
+              {selected.length > 0 ? `${selected.length} selected` : 'Showing up to 150'}
+            </span>
+            {selected.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setDropdownValues(slicer.id, [])}
+                className="font-bold text-accent hover:underline cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          <div className="max-h-56 overflow-y-auto space-y-0.5 pr-0.5">
+            {isLoading ? (
+              <p className="px-2 py-3 text-center text-xs text-text-muted">Loading options...</p>
+            ) : isError ? (
+              <p className="px-2 py-3 text-center text-xs text-danger-ink">Options unavailable</p>
+            ) : options.length === 0 ? (
+              <p className="px-2 py-3 text-center text-xs text-text-muted">No matching values</p>
+            ) : (
+              options.map((opt) => {
+                const checked = selected.includes(opt);
+                return (
+                  <label
+                    key={opt}
+                    className={`flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs cursor-pointer transition-colors ${
+                      checked ? 'bg-accent-soft text-accent-ink font-bold' : 'text-text-main hover:bg-surface-subtle'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleValue(opt)}
+                      className="h-3.5 w-3.5 rounded border-card-border text-accent"
+                    />
+                    <span className="truncate">{opt}</span>
+                  </label>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
+}
+
+interface FilterBookmark {
+  id: string;
+  name: string;
+  dateRange: DateRangeState;
+  roleDateRanges: Record<string, { from: string; to: string }>;
+  dropdownSelections: Record<string, string[]>;
+}
+
+function readSavedBookmarks(storageKey: string): FilterBookmark[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? (parsed as FilterBookmark[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedBookmarks(storageKey: string, bookmarks: FilterBookmark[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(bookmarks));
+  } catch {
+    // Ignore quota errors
+  }
 }
 
 interface SlicerBarProps {
@@ -86,15 +224,45 @@ export default function SlicerBar({
   onDismissNotice,
   onResetNotice
 }: SlicerBarProps) {
+  const activeDashboardId = useBiFilterStore((s) => s.activeDashboardId);
+  const hydrateForDashboard = useBiFilterStore((s) => s.hydrateForDashboard);
   const dateRange = useBiFilterStore((s) => s.dateRange);
   const roleDateRanges = useBiFilterStore((s) => s.roleDateRanges);
   const setRoleDateRange = useBiFilterStore((s) => s.setRoleDateRange);
   const setDatePreset = useBiFilterStore((s) => s.setDatePreset);
   const setCustomDateRange = useBiFilterStore((s) => s.setCustomDateRange);
   const dropdownSelections = useBiFilterStore((s) => s.dropdownSelections);
-  const crossFilter = useBiFilterStore((s) => hasPageCrossFilter ? s.crossFilter : null);
+  const crossFilter = useBiFilterStore((s) => (hasPageCrossFilter ? s.crossFilter : null));
   const clearCrossFilter = useBiFilterStore((s) => s.clearCrossFilter);
   const resetAllFilters = useBiFilterStore((s) => s.resetAllFilters);
+
+  const storageKey = `dashmint:bookmarks:${dashboardId}:${pageId}`;
+  const [bookmarks, setBookmarks] = useState<FilterBookmark[]>(() => readSavedBookmarks(storageKey));
+  const [bookmarksOpen, setBookmarksOpen] = useState(false);
+  const [bookmarkName, setBookmarkName] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const bookmarkRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!bookmarksOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (bookmarkRef.current && !bookmarkRef.current.contains(e.target as Node)) {
+        setBookmarksOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [bookmarksOpen]);
+
+  const handleCopyFilteredLink = async () => {
+    try {
+      await navigator.clipboard?.writeText(window.location.href);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      onResetNotice?.('Copy the address bar URL to share this filtered view.');
+    }
+  };
 
   const [dateSlicer, ...extraDates] = slicers.filter(s => s.type === 'dateRange');
   const dropdownSlicers = slicers.filter(s => s.type === 'dropdown');
@@ -105,6 +273,48 @@ export default function SlicerBar({
     extraDates.some(slicer => roleDateRanges[slicer.id]?.from || roleDateRanges[slicer.id]?.to) ||
     dropdownSlicers.some(slicer => (dropdownSelections[slicer.id]?.length ?? 0) > 0) ||
     crossFilter !== null;
+
+  const handleSaveBookmark = (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = bookmarkName.trim();
+    if (!label) return;
+    const next: FilterBookmark[] = [
+      ...bookmarks.filter(b => b.name.toLowerCase() !== label.toLowerCase()),
+      {
+        id: `${Date.now()}`,
+        name: label,
+        dateRange,
+        roleDateRanges,
+        dropdownSelections
+      }
+    ];
+    setBookmarks(next);
+    writeSavedBookmarks(storageKey, next);
+    setBookmarkName('');
+  };
+
+  const handleApplyBookmark = (bm: FilterBookmark) => {
+    if (activeDashboardId) {
+      hydrateForDashboard(
+        activeDashboardId,
+        {
+          dateRange: bm.dateRange,
+          roleDateRanges: bm.roleDateRanges,
+          dropdownSelections: bm.dropdownSelections,
+          crossFilter: null
+        },
+        defaultDatePreset
+      );
+    }
+    setBookmarksOpen(false);
+    onResetNotice?.(`Applied saved view "${bm.name}".`);
+  };
+
+  const handleDeleteBookmark = (id: string) => {
+    const next = bookmarks.filter(b => b.id !== id);
+    setBookmarks(next);
+    writeSavedBookmarks(storageKey, next);
+  };
 
   const activeContextItems: string[] = [];
   if (dateSlicer && dateRange.preset !== defaultDatePreset) {
@@ -128,34 +338,35 @@ export default function SlicerBar({
     const range = roleDateRanges[slicer.id];
     if (range?.from || range?.to) activeContextItems.push(`${slicer.label}: ${range.from || '…'} to ${range.to || '…'}`);
   }
+  const defaultPresetLabel = DATE_PRESETS.find(p => p.value === defaultDatePreset)?.label || 'All Time';
 
   if (slicers.length === 0 && !crossFilter && !filterNotice) return null;
 
-  const defaultPresetLabel = DATE_PRESETS.find(p => p.value === defaultDatePreset)?.label || 'All Time';
-
   return (
-    <div className="bg-card-bg border border-card-border rounded-2xl px-4 py-3 shadow-xs space-y-2">
+    <div className="bg-card-bg border border-card-border rounded-2xl px-4 py-3 shadow-xs space-y-2.5">
       {(slicers.length > 0 || crossFilter) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-text-muted pr-1">
               <Filter className="h-3.5 w-3.5 text-accent" />
-              Filters
+              <span>Filters</span>
             </div>
 
             {dateSlicer && (
-              <div className="flex flex-wrap items-center gap-2 max-w-full">
-                <div role="group" aria-label={dateSlicer.label} className="flex flex-wrap items-center gap-1 bg-surface-hover p-1 rounded-xl border border-card-border max-w-full">
-                  <Calendar className="h-3.5 w-3.5 text-accent ml-1.5 mr-0.5 shrink-0" />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex items-center gap-1 bg-surface-subtle border border-card-border rounded-xl p-1">
+                  <Calendar className="h-3.5 w-3.5 text-text-muted ml-1.5 mr-0.5" />
+                  <span className="text-[11px] font-bold text-text-muted mr-1">{dateSlicer.label}:</span>
                   {DATE_PRESETS.map((p) => (
                     <button
                       key={p.value}
                       type="button"
+                      aria-pressed={dateRange.preset === p.value}
                       onClick={() => setDatePreset(p.value)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all whitespace-nowrap ${
+                      className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                         dateRange.preset === p.value
-                          ? 'bg-card-bg text-accent shadow-xs'
-                          : 'text-text-muted hover:text-text-main'
+                          ? 'bg-accent text-on-accent shadow-xs'
+                          : 'text-text-muted hover:text-text-main hover:bg-surface-hover'
                       }`}
                     >
                       {p.label}
@@ -214,19 +425,92 @@ export default function SlicerBar({
             )}
           </div>
 
-          {hasActiveFilters && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div ref={bookmarkRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setBookmarksOpen(prev => !prev)}
+                className="inline-flex items-center gap-1 text-xs font-bold text-text-muted hover:text-text-main px-2.5 py-1.5 rounded-lg hover:bg-surface-hover cursor-pointer"
+                title="Saved filter views"
+              >
+                <Bookmark className="h-3.5 w-3.5 text-accent" />
+                Views{bookmarks.length > 0 ? ` (${bookmarks.length})` : ''}
+              </button>
+
+              {bookmarksOpen && (
+                <div className="absolute right-0 top-full mt-1.5 z-40 w-72 rounded-2xl border border-card-border bg-card-bg p-3 shadow-xl space-y-3">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-text-muted">
+                    Saved Filter Views
+                  </div>
+                  {bookmarks.length === 0 ? (
+                    <p className="text-xs text-text-muted">No saved views on this page yet.</p>
+                  ) : (
+                    <ul className="space-y-1 max-h-44 overflow-y-auto">
+                      {bookmarks.map(bm => (
+                        <li key={bm.id} className="flex items-center justify-between gap-2 rounded-lg bg-surface-subtle px-2.5 py-1.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => handleApplyBookmark(bm)}
+                            className="flex-1 text-left font-bold text-text-main hover:text-accent truncate cursor-pointer"
+                          >
+                            {bm.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteBookmark(bm.id)}
+                            aria-label={`Delete view ${bm.name}`}
+                            className="p-1 text-text-muted hover:text-danger cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <form onSubmit={handleSaveBookmark} className="flex gap-1.5 border-t border-card-border pt-2.5">
+                    <input
+                      type="text"
+                      value={bookmarkName}
+                      onChange={(e) => setBookmarkName(e.target.value)}
+                      placeholder="Name current filters..."
+                      maxLength={40}
+                      className="flex-1 rounded-lg border border-card-border bg-surface-subtle px-2.5 py-1.5 text-xs text-text-main"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!bookmarkName.trim()}
+                      className="rounded-lg bg-accent px-2.5 py-1.5 text-xs font-bold text-on-accent disabled:opacity-50 cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
-              onClick={() => {
-                resetAllFilters(defaultDatePreset);
-                onResetNotice?.('Filters reset to default.');
-              }}
+              onClick={() => void handleCopyFilteredLink()}
+              title="Copy link with current page & filters"
               className="inline-flex items-center gap-1 text-xs font-bold text-text-muted hover:text-text-main px-2.5 py-1.5 rounded-lg hover:bg-surface-hover cursor-pointer"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset
+              {copiedLink ? <Check className="h-3.5 w-3.5 text-success" /> : <Link2 className="h-3.5 w-3.5" />}
+              {copiedLink ? 'Copied!' : 'Copy Link'}
             </button>
-          )}
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetAllFilters(defaultDatePreset);
+                  onResetNotice?.('Filters reset to default.');
+                }}
+                className="inline-flex items-center gap-1 text-xs font-bold text-text-muted hover:text-text-main px-2.5 py-1.5 rounded-lg hover:bg-surface-hover cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset
+              </button>
+            )}
+          </div>
         </div>
       )}
 

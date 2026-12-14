@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type { EChartsOption, ECElementEvent } from 'echarts';
-import { AlertCircle, ChevronRight, Filter, Layers, Table2 } from 'lucide-react';
-import EChartBox from './EChartBox';
+import { AlertCircle, ChevronRight, Download, Filter, ImageDown, Layers, Table2 } from 'lucide-react';
+import EChartBox, { type EChartBoxHandle } from './EChartBox';
 import DrillThroughDialog from './DrillThroughDialog';
 import WidgetFilterInspector from './WidgetFilterInspector';
 import {
@@ -47,9 +47,16 @@ interface ChartWidgetProps {
   interactive?: boolean;
   dashboardId?: string;
   pageId?: string;
+  canExport?: boolean;
   canReadDetail?: boolean;
   runtimeSlicers?: WidgetFilter[];
   runtimeCrossFilters?: WidgetFilter[];
+}
+
+function escapeCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 export default function ChartWidget({
@@ -61,10 +68,12 @@ export default function ChartWidget({
   interactive = true,
   dashboardId,
   pageId,
+  canExport = false,
   canReadDetail = false,
   runtimeSlicers = [],
   runtimeCrossFilters = []
 }: ChartWidgetProps) {
+  const chartBoxRef = useRef<EChartBoxHandle | null>(null);
   const queryConfig = safeParseJson<WidgetQueryConfig>(widget.queryConfigJson, { baseTable: '' });
   const visual = safeParseJson<WidgetVisualConfig>(widget.visualConfigJson, {});
   const crossFilter = useBiFilterStore((s) => s.crossFilter);
@@ -339,6 +348,34 @@ export default function ChartWidget({
   };
 
   const showDetailButton = interactive && !queryConfig.customSql && canReadDetail && Boolean(dashboardId && pageId);
+  const canDownloadChart = canExport && interactive && Boolean(result?.data?.length && !result?.error);
+
+  const handleDownloadPng = () => {
+    const dataUrl = chartBoxRef.current?.exportPngDataUrl();
+    if (!dataUrl) return;
+    const link = document.createElement('a');
+    const safeName = (widget.title || 'chart').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    link.href = dataUrl;
+    link.download = `${safeName}.png`;
+    link.click();
+  };
+
+  const handleDownloadCsv = () => {
+    if (!result?.data?.length || !result.columns?.length) return;
+    const header = result.columns.map(c => escapeCsvCell(c.displayName || c.key)).join(',');
+    const lines = result.data.map(row =>
+      result.columns.map(c => escapeCsvCell(row[c.key])).join(',')
+    );
+    const csvText = [header, ...lines].join('\r\n');
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const safeName = (widget.title || 'chart').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    link.href = url;
+    link.download = `${safeName}_summary.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="bg-card-bg border border-card-border rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow h-full flex flex-col">
@@ -398,6 +435,29 @@ export default function ChartWidget({
                   <Table2 className="h-3 w-3" aria-hidden="true" /> Rows<span className="sr-only"> for {widget.title}</span>
                 </button>
               )}
+            </div>
+          )}
+
+          {canDownloadChart && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleDownloadPng}
+                title="Download chart image (PNG)"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-card-border bg-surface-subtle hover:bg-surface-hover text-[10px] font-bold text-text-main cursor-pointer"
+              >
+                <ImageDown className="h-3 w-3 text-accent" aria-hidden="true" />
+                PNG
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadCsv}
+                title="Export chart summary CSV"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-card-border bg-surface-subtle hover:bg-surface-hover text-[10px] font-bold text-text-main cursor-pointer"
+              >
+                <Download className="h-3 w-3 text-accent" aria-hidden="true" />
+                CSV
+              </button>
             </div>
           )}
 
@@ -480,7 +540,7 @@ export default function ChartWidget({
             No numeric values available.
           </div>
         ) : (
-          <EChartBox option={option} height={height} onPointClick={handlePointClick} />
+          <EChartBox ref={chartBoxRef} option={option} height={height} onPointClick={handlePointClick} />
         )}
       </div>
       {!isLoading && !result?.error && hasNumericValues && hasMissingValues && (

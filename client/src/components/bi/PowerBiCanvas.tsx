@@ -23,6 +23,10 @@ import {
   Clock,
   Filter,
   Send,
+  Code2,
+  Copy,
+  ChevronLeft,
+  ChevronRight,
   X
 } from 'lucide-react';
 import api from '@/lib/api';
@@ -157,6 +161,9 @@ export default function PowerBiCanvas({
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingWidget, setEditingWidget] = useState<DashboardWidgetModel | null>(null);
+  const [inspectedWidget, setInspectedWidget] = useState<DashboardWidgetModel | null>(null);
+  const [renamingPageId, setRenamingPageId] = useState<string | null>(null);
+  const [renamePageValue, setRenamePageValue] = useState('');
   const [pageModalOpen, setPageModalOpen] = useState(false);
   const [filterNotice, setFilterNotice] = useState<string | null>(null);
   const [generationNotice, setGenerationNotice] = useState('');
@@ -473,6 +480,52 @@ export default function PowerBiCanvas({
     }
   });
 
+  const renamePageMutation = useMutation({
+    mutationFn: ({ pageId, name }: { pageId: string; name: string }) =>
+      api.put(`/pages/${pageId}`, { name }),
+    onSuccess: () => {
+      setRenamingPageId(null);
+      setRenamePageValue('');
+      invalidateCanvas();
+    }
+  });
+
+  const duplicatePageMutation = useMutation({
+    mutationFn: (pageId: string) =>
+      api.post<{ id: string }>(`/pages/${pageId}/duplicate`),
+    onSuccess: (res) => {
+      invalidateCanvas();
+      router.push(`${pathname}?page=${res.data.id}`, { scroll: false });
+    }
+  });
+
+  const reorderPagesMutation = useMutation({
+    mutationFn: (pageIds: string[]) =>
+      api.put(`/pages/dashboard/${dashboardId}/reorder`, { pageIds }),
+    onSuccess: invalidateCanvas
+  });
+
+  const inspectSqlQuery = useQuery<{
+    customSql: boolean;
+    sql: string;
+    parameters: unknown[];
+    unappliedFilters: string[];
+    appliedRules: string[];
+  }>({
+    queryKey: ['widget-inspect-sql', dashboardId, activePage?.id, inspectedWidget?.id, batchPayload.runtime],
+    queryFn: () =>
+      api
+        .post('/widgets/inspect-sql', {
+          dashboardId,
+          pageId: activePage!.id,
+          widgetId: inspectedWidget!.id,
+          runtime: batchPayload.runtime
+        })
+        .then(r => r.data),
+    enabled: Boolean(effectiveSuperAdmin && activePage?.id && inspectedWidget?.id),
+    retry: false
+  });
+
   const deletePageMutation = useMutation({
     mutationFn: (pageId: string) => api.delete(`/pages/${pageId}`),
     onSuccess: () => {
@@ -679,6 +732,14 @@ export default function PowerBiCanvas({
             <div className="flex items-center gap-1">
               <button
                 type="button"
+                onClick={() => setInspectedWidget(w)}
+                title="Inspect compiled SQL and applied rules"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-inverse-hover hover:bg-card-bg/20 font-bold cursor-pointer"
+              >
+                <Code2 className="h-3 w-3" /> SQL
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setEditingWidget(w);
                   setDrawerOpen(true);
@@ -741,6 +802,7 @@ export default function PowerBiCanvas({
             currencySymbol={currencySymbol}
             dashboardId={dashboardId}
             pageId={activePage?.id}
+            canExport={canExport}
             canReadDetail={effectiveCanReadDetail}
             runtimeSlicers={runtimeSlicers}
             runtimeCrossFilters={runtimeCrossFilters}
@@ -902,49 +964,145 @@ export default function PowerBiCanvas({
           <span className="text-[10px] font-extrabold uppercase tracking-widest text-text-muted pr-1.5 shrink-0">
             Pages
           </span>
-          {visiblePages.map((p) => {
+          {visiblePages.map((p, pageIdx) => {
             const active = activePage?.id === p.id;
+            const isRenaming = effectiveEditMode && renamingPageId === p.id;
+            const movePage = (delta: -1 | 1) => {
+              const target = pageIdx + delta;
+              if (target < 0 || target >= visiblePages.length) return;
+              const nextOrder = [...visiblePages];
+              const [moved] = nextOrder.splice(pageIdx, 1);
+              nextOrder.splice(target, 0, moved);
+              reorderPagesMutation.mutate(nextOrder.map(item => item.id));
+            };
             return (
-              <div key={p.id} className="inline-flex items-center shrink-0">
-                <button
-                  ref={(el) => {
-                    pageTabRefs.current[p.id] = el;
-                  }}
-                  type="button"
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => handleSelectPage(p)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
-                    active
-                      ? 'bg-accent text-on-accent border-accent shadow-xs'
-                      : 'bg-surface-subtle text-text-muted border-card-border hover:text-text-main hover:bg-surface-hover'
-                  }`}
-                >
-                  {p.name}
-                  {p.isPublished === false && (
-                    <span className="ml-1.5 rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-warning-ink">
-                      Draft
-                    </span>
-                  )}
-                </button>
-                {effectiveEditMode && visiblePages.length > 1 && active && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmState({
-                        isOpen: true,
-                        title: 'Delete Page',
-                        message: `Delete page "${p.name}" and all its widgets?`,
-                        onConfirm: () => {
-                          deletePageMutation.mutate(p.id);
-                          setConfirmState(prev => ({ ...prev, isOpen: false }));
-                        }
-                      })
-                    }
-                    className="ml-1 p-1 text-danger hover:bg-danger-soft rounded-lg cursor-pointer"
-                    title="Delete page"
+              <div key={p.id} className="inline-flex items-center shrink-0 gap-0.5">
+                {isRenaming ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (renamePageValue.trim()) {
+                        renamePageMutation.mutate({ pageId: p.id, name: renamePageValue.trim() });
+                      }
+                    }}
+                    className="inline-flex items-center gap-1"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <input
+                      type="text"
+                      value={renamePageValue}
+                      onChange={(e) => setRenamePageValue(e.target.value)}
+                      autoFocus
+                      maxLength={80}
+                      aria-label="Rename page"
+                      className="w-36 rounded-lg border border-accent bg-card-bg px-2 py-1 text-xs font-bold text-text-main focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!renamePageValue.trim() || renamePageMutation.isPending}
+                      className="p-1 rounded-lg bg-accent text-on-accent cursor-pointer disabled:opacity-50"
+                      title="Save page name"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenamingPageId(null);
+                        setRenamePageValue('');
+                      }}
+                      className="p-1 rounded-lg text-text-muted hover:text-text-main cursor-pointer"
+                      title="Cancel rename"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    ref={(el) => {
+                      pageTabRefs.current[p.id] = el;
+                    }}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => handleSelectPage(p)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
+                      active
+                        ? 'bg-accent text-on-accent border-accent shadow-xs'
+                        : 'bg-surface-subtle text-text-muted border-card-border hover:text-text-main hover:bg-surface-hover'
+                    }`}
+                  >
+                    {p.name}
+                    {p.isPublished === false && (
+                      <span className="ml-1.5 rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-warning-ink">
+                        Draft
+                      </span>
+                    )}
                   </button>
+                )}
+                {effectiveEditMode && active && !isRenaming && (
+                  <div className="inline-flex items-center gap-0.5 ml-0.5">
+                    {visiblePages.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={pageIdx === 0 || reorderPagesMutation.isPending}
+                          onClick={() => movePage(-1)}
+                          className="p-1 text-text-muted hover:text-text-main hover:bg-surface-subtle rounded-lg cursor-pointer disabled:opacity-30"
+                          title="Move page left"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pageIdx === visiblePages.length - 1 || reorderPagesMutation.isPending}
+                          onClick={() => movePage(1)}
+                          className="p-1 text-text-muted hover:text-text-main hover:bg-surface-subtle rounded-lg cursor-pointer disabled:opacity-30"
+                          title="Move page right"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenamingPageId(p.id);
+                        setRenamePageValue(p.name);
+                      }}
+                      className="p-1 text-text-muted hover:text-text-main hover:bg-surface-subtle rounded-lg cursor-pointer"
+                      title="Rename page"
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={duplicatePageMutation.isPending}
+                      onClick={() => duplicatePageMutation.mutate(p.id)}
+                      className="p-1 text-text-muted hover:text-accent hover:bg-surface-subtle rounded-lg cursor-pointer disabled:opacity-40"
+                      title="Duplicate page"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                    {visiblePages.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmState({
+                            isOpen: true,
+                            title: 'Delete Page',
+                            message: `Delete page "${p.name}" and all its widgets?`,
+                            onConfirm: () => {
+                              deletePageMutation.mutate(p.id);
+                              setConfirmState(prev => ({ ...prev, isOpen: false }));
+                            }
+                          })
+                        }
+                        className="p-1 text-danger hover:bg-danger-soft rounded-lg cursor-pointer"
+                        title="Delete page"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             );
@@ -1133,6 +1291,7 @@ export default function PowerBiCanvas({
             />}
 
             {activePage && <SlicerBar
+              key={activePage.id}
               dashboardId={dashboardId}
               pageId={activePage.id}
               slicers={slicers}
@@ -1206,6 +1365,98 @@ export default function PowerBiCanvas({
         onConfirm={confirmState.onConfirm}
         onCancel={() => setConfirmState(prev => ({ ...prev, isOpen: false }))}
       />
+
+      {inspectedWidget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim/60 backdrop-blur-xs">
+          <div className="bg-card-bg border border-card-border rounded-2xl w-full max-w-2xl shadow-2xl p-6 space-y-4 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between gap-3 border-b border-card-border pb-3">
+              <div>
+                <h3 className="text-base font-bold text-text-main flex items-center gap-2">
+                  <Code2 className="h-4 w-4 text-accent" />
+                  SQL &amp; Ruleset Trace: {inspectedWidget.title}
+                </h3>
+                <p className="text-xs text-text-muted mt-0.5">
+                  Compiled MySQL query and active DataSource ruleset guards applied for current filters.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedWidget(null)}
+                aria-label="Close SQL trace"
+                className="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-subtle cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-4 pr-1 text-xs">
+              {inspectSqlQuery.isPending ? (
+                <div className="py-10 text-center text-text-muted font-medium">Compiling SQL trace...</div>
+              ) : inspectSqlQuery.isError ? (
+                <div className="rounded-xl border border-danger-line bg-danger-soft p-3.5 text-danger-ink font-medium">
+                  {getApiErrorMessage(inspectSqlQuery.error, 'Could not inspect SQL for this widget.')}
+                </div>
+              ) : inspectSqlQuery.data ? (
+                <>
+                  {inspectSqlQuery.data.appliedRules.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-text-muted">
+                        Active Ruleset Guards on Touched Tables
+                      </div>
+                      <ul className="flex flex-wrap gap-1.5">
+                        {inspectSqlQuery.data.appliedRules.map((rule, i) => (
+                          <li
+                            key={i}
+                            className="rounded-lg border border-accent-line bg-accent-soft px-2.5 py-1 text-[11px] font-semibold text-accent-ink"
+                          >
+                            {rule}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {inspectSqlQuery.data.unappliedFilters.length > 0 && (
+                    <div className="rounded-xl border border-warning-line bg-warning-soft px-3.5 py-2 text-warning-ink font-semibold">
+                      Unapplied page filters: {inspectSqlQuery.data.unappliedFilters.join(', ')}
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-text-muted">
+                        {inspectSqlQuery.data.customSql ? 'Custom SQL Statement' : 'Compiled MySQL Query'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void navigator.clipboard?.writeText(inspectSqlQuery.data?.sql || '')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-card-border bg-surface-subtle px-2 py-1 text-[11px] font-bold text-text-main hover:bg-surface-hover cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" />
+                        Copy SQL
+                      </button>
+                    </div>
+                    <pre className="rounded-xl border border-card-border bg-surface-subtle p-3.5 font-mono text-[11px] text-text-main overflow-x-auto whitespace-pre-wrap">
+                      {inspectSqlQuery.data.sql}
+                    </pre>
+                  </div>
+
+                  {inspectSqlQuery.data.parameters.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-text-muted">
+                        Bound Parameters
+                      </div>
+                      <pre className="rounded-xl border border-card-border bg-surface-subtle p-3 font-mono text-[11px] text-text-muted overflow-x-auto">
+                        {JSON.stringify(inspectSqlQuery.data.parameters, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+                </>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

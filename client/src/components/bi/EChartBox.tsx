@@ -1,8 +1,12 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import * as echarts from 'echarts';
 import type { EChartsOption, ECElementEvent } from 'echarts';
+
+export interface EChartBoxHandle {
+  exportPngDataUrl: () => string | null;
+}
 
 interface EChartBoxProps {
   option: EChartsOption;
@@ -10,10 +14,28 @@ interface EChartBoxProps {
   onPointClick?: (params: ECElementEvent) => void;
 }
 
-export default function EChartBox({ option, height = 280, onPointClick }: EChartBoxProps) {
+const EChartBox = forwardRef<EChartBoxHandle, EChartBoxProps>(function EChartBox(
+  { option, height = 280, onPointClick }: EChartBoxProps,
+  ref
+) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const clickHandlerRef = useRef(onPointClick);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      exportPngDataUrl: () => {
+        if (!chartRef.current) return null;
+        return chartRef.current.getDataURL({
+          type: 'png',
+          pixelRatio: 2,
+          backgroundColor: '#ffffff'
+        });
+      }
+    }),
+    []
+  );
 
   useEffect(() => {
     clickHandlerRef.current = onPointClick;
@@ -53,4 +75,6 @@ export default function EChartBox({ option, height = 280, onPointClick }: EChart
       style={{ height: typeof height === 'number' ? `${height}px` : height, width: '100%' }}
     />
   );
-}
+});
+
+export default EChartBox;
