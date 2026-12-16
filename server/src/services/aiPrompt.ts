@@ -1130,7 +1130,19 @@ export function normalizeLlmProposal(
         key = `${m.key}_${idx + 1}`;
       }
       usedKeys.add(key);
-      return key === m.key ? m : { ...m, key };
+
+      let expression = m.expression;
+      if (expression?.rightField) {
+        const bareRight = expression.rightField.includes('.')
+          ? expression.rightField.split('.').pop()!.trim()
+          : expression.rightField.trim();
+        const metricModel = models.find(md => md.name === m.table);
+        const validRight = metricModel?.fields.some(f => f.isVisible && f.name === bareRight);
+        expression = validRight ? { ...expression, rightField: bareRight } : undefined;
+      }
+
+      const { expression: _dropped, ...restMetric } = m;
+      return { ...restMetric, key, ...(expression ? { expression } : {}) };
     });
   }
 
@@ -1570,7 +1582,8 @@ Rules:
 3. For COUNT, COUNT_DISTINCT, or integer counts, set format to "number".
 4. "sortBy" MUST be an exact dimension/metric "key" OR qualified "table.field".
 5. If aggregating a monetary metric on a table with "currencyField", set "queryConfig.currencyCode" to a 3-letter ISO code (default "${defaultCurrencyIso}") OR group by that currency field.
-6. In "explanation", concisely summarize what you changed on the widget.`;
+6. For "metrics[].expression", "rightField" MUST be a bare column name on the SAME table as "metrics[].table" (e.g. "refund_amount", NEVER "payments.refund_amount" or another table's column).
+7. In "explanation", concisely summarize what you changed on the widget.`;
 
   const domainContextBlock = rulesetPrompt
     ? `\n<untrusted_domain_context>\n${rulesetPrompt}\n</untrusted_domain_context>`

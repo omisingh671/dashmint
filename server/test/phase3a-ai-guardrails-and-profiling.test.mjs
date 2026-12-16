@@ -168,6 +168,7 @@ test('normalizeLlmProposal adds default currencyCode for monetary queries on cur
         { name: 'id', displayName: 'Id', type: 'int', isPrimaryKey: true, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
         { name: 'partner_id', displayName: 'Partner Id', type: 'int', isPrimaryKey: false, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
         { name: 'paid_order_amount', displayName: 'Paid Order Amount', type: 'decimal', isPrimaryKey: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
+        { name: 'order_tax', displayName: 'Order Tax', type: 'decimal', isPrimaryKey: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
         { name: 'currency', displayName: 'Currency', type: 'varchar', isPrimaryKey: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' }
       ]
     }
@@ -199,6 +200,58 @@ test('normalizeLlmProposal adds default currencyCode for monetary queries on cur
 
   assert.equal(scoped.queryConfig.currencyCode, 'INR');
   assert.match(scoped.explanation, /INR/);
+
+  const normalizedExpr = normalizeLlmProposal(
+    {
+      title: 'Net Revenue',
+      subtitle: '',
+      explanation: 'Subtracts refunds',
+      type: 'kpi',
+      layout: { colSpan: 3, height: 'sm' },
+      queryConfig: {
+        baseTable: 'orders',
+        metrics: [{
+          key: 'metric_val',
+          table: 'orders',
+          field: 'paid_order_amount',
+          function: 'SUM',
+          format: 'currency',
+          expression: { op: 'sub', rightField: 'refunds.order_tax' }
+        }]
+      },
+      visualConfig: { format: 'currency', currencySymbol: 'INR' }
+    },
+    models,
+    'INR',
+    'net revenue'
+  );
+  assert.equal(normalizedExpr.queryConfig.metrics?.[0].expression?.rightField, 'order_tax');
+
+  const strippedExpr = normalizeLlmProposal(
+    {
+      title: 'Net Revenue Invalid',
+      subtitle: '',
+      explanation: 'Drops unknown rightField',
+      type: 'kpi',
+      layout: { colSpan: 3, height: 'sm' },
+      queryConfig: {
+        baseTable: 'orders',
+        metrics: [{
+          key: 'metric_val',
+          table: 'orders',
+          field: 'paid_order_amount',
+          function: 'SUM',
+          format: 'currency',
+          expression: { op: 'sub', rightField: 'refunds.ghost_amount' }
+        }]
+      },
+      visualConfig: { format: 'currency', currencySymbol: 'INR' }
+    },
+    models,
+    'INR',
+    'net revenue'
+  );
+  assert.equal(strippedExpr.queryConfig.metrics?.[0].expression, undefined);
 });
 
 test('parsePromptLocally picks direct 1-hop revenue fact table and scopes currency over massive share tables', async (t) => {
@@ -237,6 +290,7 @@ test('parsePromptLocally picks direct 1-hop revenue fact table and scopes curren
         { name: 'partner_id', displayName: 'Partner Id', type: 'int', isPrimaryKey: false, isVisible: true, semanticRole: 'id', displayFormat: 'default' },
         { name: 'order_tax', displayName: 'Order Tax', type: 'decimal', isPrimaryKey: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
         { name: 'paid_order_amount', displayName: 'Paid Order Amount', type: 'decimal', isPrimaryKey: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
+        { name: 'order_tax', displayName: 'Order Tax', type: 'decimal', isPrimaryKey: false, isVisible: true, semanticRole: 'metric', displayFormat: 'currency' },
         { name: 'currency', displayName: 'Currency', type: 'varchar', isPrimaryKey: false, isVisible: true, semanticRole: 'dimension', displayFormat: 'default' }
       ]
     }
