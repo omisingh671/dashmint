@@ -6,6 +6,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   Check,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Copy,
+  ExternalLink,
   FileText,
   Plus,
   RefreshCw,
@@ -16,6 +21,7 @@ import {
   Wand2
 } from 'lucide-react';
 import { getApiErrorMessage } from '@/lib/types';
+import { useTechnicalMode } from '@/lib/technicalMode';
 import {
   loadDataSourceRuleset,
   measureListKey,
@@ -114,8 +120,13 @@ export default function RulesetManagerPanel({
   const [generateDraft, setGenerateDraft] = useState(false);
   const [selectedDashIds, setSelectedDashIds] = useState<string[] | null>(null);
 
+  const [technicalMode] = useTechnicalMode();
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [advancedOverride, setAdvancedOverride] = useState<boolean | null>(null);
+  const showAdvancedRules = advancedOverride ?? technicalMode;
+  const [showJsonBox, setShowJsonBox] = useState(false);
+  const [jsonImportText, setJsonImportText] = useState('');
   const [recalibrateResults, setRecalibrateResults] = useState<RecalibrateDashboardResult[] | null>(null);
 
   // New Active Filter quick-add row
@@ -427,11 +438,20 @@ export default function RulesetManagerPanel({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-bold text-text-main">Data Source Ruleset &amp; Dashboard Recalibration</h2>
+            <h2 className="font-bold text-text-main">Data Cleaning &amp; Accuracy Rules</h2>
             {payload?.name && (
-              <span className="rounded-full border border-card-border bg-surface-subtle px-2.5 py-0.5 text-[11px] font-semibold text-text-muted">
-                Source: {payload.name}
+              <span className="rounded-full border border-info-line bg-info-soft px-2.5 py-0.5 text-[11px] font-bold text-info-ink">
+                Data Source Scope: {payload.name}
+                {allDashboards.length > 0 ? ` (${allDashboards.length} dashboard${allDashboards.length === 1 ? '' : 's'})` : ''}
               </span>
+            )}
+            {scope === 'dashboard' && payload?.dataSourceId && (
+              <Link
+                href={`/super-admin/data-sources/${payload.dataSourceId}?tab=rulesets`}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-accent hover:underline"
+              >
+                Source View <ExternalLink className="h-3 w-3" />
+              </Link>
             )}
             {hasUnsavedDraft && (
               <span className="rounded-full border border-warning-line bg-warning-soft px-2.5 py-0.5 text-[11px] font-bold text-warning-ink">
@@ -440,7 +460,7 @@ export default function RulesetManagerPanel({
             )}
           </div>
           <p className="mt-1 text-sm text-text-muted">
-            Enforce active-record filters (including <code className="font-mono text-xs">LEFT JOIN ... ON</code> rules and historical exemptions), canonical vs. hidden columns, and AI domain context for every dashboard on this source.
+            Automatically exclude deleted or inactive rows, hide sensitive columns, and keep dashboards accurate across every dashboard on this source.
           </p>
         </div>
 
@@ -470,6 +490,18 @@ export default function RulesetManagerPanel({
 
           <button
             type="button"
+            className={secondaryBtnClass}
+            onClick={() => {
+              if (!showJsonBox) setJsonImportText(JSON.stringify(ruleset, null, 2));
+              setShowJsonBox(v => !v);
+            }}
+          >
+            <Code2 className="h-3.5 w-3.5" />
+            {showJsonBox ? 'Close JSON' : 'JSON Import / Export'}
+          </button>
+
+          <button
+            type="button"
             className={primaryBtnClass}
             disabled={saveMut.isPending}
             onClick={() => saveMut.mutate()}
@@ -479,6 +511,75 @@ export default function RulesetManagerPanel({
           </button>
         </div>
       </div>
+
+      {showJsonBox && (
+        <div className="space-y-3 rounded-xl border border-card-border bg-surface-subtle p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold text-text-main">Structured Ruleset JSON</h3>
+              <p className="text-[11px] text-text-muted">
+                Export rules for staging/production parity or paste a validated DataSourceRuleset JSON object into draft.
+              </p>
+            </div>
+            <button
+              type="button"
+              className={secondaryBtnClass}
+              onClick={() => {
+                void navigator.clipboard?.writeText(JSON.stringify(ruleset, null, 2));
+                setStatusMsg('Copied ruleset JSON to clipboard.');
+              }}
+            >
+              <Copy className="h-3.5 w-3.5" /> Copy Current JSON
+            </button>
+          </div>
+          <textarea
+            rows={8}
+            spellCheck={false}
+            value={jsonImportText}
+            onChange={e => setJsonImportText(e.target.value)}
+            aria-label="Structured ruleset JSON"
+            className="w-full rounded-xl border border-card-border bg-inverse p-3 font-mono text-xs text-on-inverse"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className={primaryBtnClass}
+              onClick={() => {
+                try {
+                  const parsed = JSON.parse(jsonImportText) as Partial<DataSourceRuleset>;
+                  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                    throw new Error('Root JSON value must be an object.');
+                  }
+                  const normalized: DataSourceRuleset = {
+                    activeFilters: Array.isArray(parsed.activeFilters) ? parsed.activeFilters : [],
+                    canonicalColumns: Array.isArray(parsed.canonicalColumns) ? parsed.canonicalColumns : [],
+                    hiddenColumns: Array.isArray(parsed.hiddenColumns) ? parsed.hiddenColumns : [],
+                    requiredGroupBy: Array.isArray(parsed.requiredGroupBy) ? parsed.requiredGroupBy : [],
+                    enumMappings: Array.isArray(parsed.enumMappings) ? parsed.enumMappings : [],
+                    existsRules: Array.isArray(parsed.existsRules) ? parsed.existsRules : []
+                  };
+                  setDraftRuleset(normalized);
+                  setErrorMsg('');
+                  setStatusMsg(
+                    `Loaded ruleset JSON into draft (${normalized.activeFilters.length} active filters, ${normalized.hiddenColumns.length} hidden fields). Click Save Ruleset to persist.`
+                  );
+                } catch (err) {
+                  setErrorMsg(err instanceof Error ? err.message : 'Invalid ruleset JSON.');
+                }
+              }}
+            >
+              Apply JSON to Draft
+            </button>
+            <button
+              type="button"
+              className={secondaryBtnClass}
+              onClick={() => setJsonImportText(JSON.stringify(ruleset, null, 2))}
+            >
+              Reset to Current Draft
+            </button>
+          </div>
+        </div>
+      )}
 
       {(errorMsg || query.isError) && (
         <div role="alert" className="flex items-center gap-2 rounded-xl border border-danger-line bg-danger-soft px-3.5 py-2.5 text-xs font-semibold text-danger-ink">
@@ -701,7 +802,32 @@ export default function RulesetManagerPanel({
         )}
       </div>
 
-      {/* 2. Canonical & Hidden Columns */}
+      {/* 2–5. Advanced Rules Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-card-border bg-surface-subtle/60 px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
+          <span className="font-semibold text-text-main">Rule Summary:</span>
+          <span>{ruleset.activeFilters.length} active-row</span>
+          <span>·</span>
+          <span>{ruleset.hiddenColumns.length} hidden fields</span>
+          <span>·</span>
+          <span>{ruleset.canonicalColumns.length} preferred metrics</span>
+          <span>·</span>
+          <span>{ruleset.enumMappings.length} phrase mappings</span>
+        </div>
+        <button
+          type="button"
+          aria-expanded={showAdvancedRules}
+          onClick={() => setAdvancedOverride(v => !(v ?? technicalMode))}
+          className={secondaryBtnClass}
+        >
+          {showAdvancedRules ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          {showAdvancedRules ? 'Hide Advanced Rules' : 'Show Advanced Rules & DB Context'}
+        </button>
+      </div>
+
+      {/* 2. Canonical & Hidden Columns (Advanced) */}
+      {showAdvancedRules && (
+      <div className="space-y-4">
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-3 rounded-xl border border-card-border bg-surface-subtle p-4">
           <h3 className="text-xs font-bold uppercase tracking-wider text-text-main">
@@ -960,6 +1086,8 @@ export default function RulesetManagerPanel({
           />
         </div>
       </div>
+      </div>
+      )}
 
       {/* Few-Click Recalibrate Box */}
       <div className="space-y-3 rounded-xl border border-accent-line bg-surface-subtle p-4">
@@ -987,6 +1115,7 @@ export default function RulesetManagerPanel({
           </button>
         </div>
 
+        {showAdvancedRules && (
         <div className="flex flex-wrap gap-4 text-xs text-text-main">
           <label className="inline-flex items-center gap-1.5 cursor-pointer">
             <input type="checkbox" checked={updateSavedAssets} onChange={e => setUpdateSavedAssets(e.target.checked)} />
@@ -1010,6 +1139,7 @@ export default function RulesetManagerPanel({
             Generate fresh Draft Dashboard
           </label>
         </div>
+        )}
 
         {scope === 'dataSource' && allDashboards.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-card-border text-xs">

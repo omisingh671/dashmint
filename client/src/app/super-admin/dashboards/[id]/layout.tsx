@@ -4,11 +4,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { ArrowLeft, Sparkles, ExternalLink, Loader2, Check, AlertCircle, Pencil, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Sparkles, ExternalLink, Loader2, Check, AlertCircle, Pencil, RotateCcw, Command, Terminal, Search, X } from 'lucide-react';
 import api from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/types';
 import ConfirmationModal from '@/components/ConfirmationModal';
 import { DashboardConfigContext, DashboardConfigResponse } from './DashboardConfigContext';
+import { useTechnicalMode } from '@/lib/technicalMode';
 
 interface DirtyEntry {
   dirty: boolean;
@@ -30,6 +31,23 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
   const [dirtyEntries, setDirtyEntries] = useState<Record<string, DirtyEntry>>({});
   const dirtyCallbacksRef = useRef<Record<string, (() => void) | undefined>>({});
   const [pendingHref, setPendingHref] = useState<string | null>(null);
+  const [technicalMode, setTechnicalMode] = useTechnicalMode();
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [jumpQuery, setJumpQuery] = useState('');
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setJumpQuery('');
+        setJumpOpen(v => !v);
+      } else if (e.key === 'Escape') {
+        setJumpOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const { data: dashboard, isLoading: dl, isError, refetch } = useQuery<DashboardConfigResponse>({
     queryKey: ['dashboard', dashboardId],
@@ -202,16 +220,16 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
   const isConnectionActive = !isDataModelActive && !isRecsActive && !isReportsActive && !isAccessActive;
 
   const sections = [
-    { id: 'connection', label: 'Connection', href: baseHref, active: isConnectionActive },
+    { id: 'connection', label: '1. Data Source', href: baseHref, active: isConnectionActive },
     {
       id: 'data-model',
-      label: `Data Model (${dashboard?.models?.length || 0})`,
+      label: `2. Tables & Rules (${dashboard?.models?.length || 0})`,
       href: dataModelHref,
       active: isDataModelActive
     },
-    { id: 'recommendations', label: 'AI Studio & Publish', href: recsHref, active: isRecsActive },
-    { id: 'reports', label: 'Report Builder', href: reportsHref, active: isReportsActive },
-    { id: 'access', label: 'Access & Sharing', href: accessHref, active: isAccessActive }
+    { id: 'recommendations', label: '3. AI Suggestions', href: recsHref, active: isRecsActive },
+    { id: 'reports', label: 'Reports', href: reportsHref, active: isReportsActive },
+    { id: 'access', label: '4. Team Access', href: accessHref, active: isAccessActive }
   ];
 
   return (
@@ -282,7 +300,37 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setTechnicalMode(v => !v)}
+              title="Keep SQL, JSON, and Advanced Rules expanded across screens"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer transition-colors ${
+                technicalMode
+                  ? 'border-accent bg-accent-soft text-accent-ink'
+                  : 'border-card-border bg-card-bg text-text-muted hover:text-text-main'
+              }`}
+            >
+              <Terminal className="h-3.5 w-3.5" />
+              Technical: {technicalMode ? 'On' : 'Off'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setJumpQuery('');
+                setJumpOpen(true);
+              }}
+              title="Quick jump between technical sections and Data Source settings (Ctrl+K)"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-card-border bg-card-bg px-3 py-2 text-xs font-bold text-text-main hover:bg-surface-subtle cursor-pointer"
+            >
+              <Command className="h-3.5 w-3.5 text-accent" />
+              Quick Jump
+              <kbd className="hidden sm:inline rounded border border-card-border bg-surface-subtle px-1.5 py-0.5 text-[10px] font-mono text-text-muted">
+                Ctrl+K
+              </kbd>
+            </button>
+
             <button
               type="button"
               disabled={autoGenerateMutation.isPending || !(dashboard?.models && dashboard.models.length > 0)}
@@ -294,7 +342,7 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
               ) : (
                 <Sparkles className="h-4 w-4" />
               )}
-              {autoGenerateMutation.isPending ? 'Generating Visuals...' : 'Auto-Generate Power BI Dashboard'}
+              {autoGenerateMutation.isPending ? 'Generating Visuals...' : 'Auto-Generate Dashboard'}
             </button>
 
             <Link
@@ -303,7 +351,7 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
               className="inline-flex items-center gap-2 rounded-xl bg-accent hover:bg-accent-hover px-4 py-2.5 text-xs font-bold text-on-accent shadow-md"
             >
               <ExternalLink className="h-4 w-4" />
-              Open Visual Dashboard
+              View Live Dashboard
             </Link>
           </div>
         </div>
@@ -346,6 +394,46 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
           </div>
         )}
 
+        {/* Guided 4-Step Quick-Start Bar for Non-Technical Admins */}
+        <div className="rounded-2xl border border-card-border bg-surface-subtle/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-text-main">Quick Setup:</span>
+            <Link
+              href={baseHref}
+              onClick={(e) => handleGuardedLinkClick(e, baseHref)}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold ${
+                dashboard?.dataSource ? 'bg-success-soft text-success-ink border border-success-line' : 'bg-card-bg border border-card-border text-text-muted'
+              }`}
+            >
+              {dashboard?.dataSource ? <Check className="h-3 w-3" /> : null}
+              1. Connect Data
+            </Link>
+            <span aria-hidden="true" className="text-text-muted">→</span>
+            <Link
+              href={`${dataModelHref}?section=measures`}
+              onClick={(e) => handleGuardedLinkClick(e, `${dataModelHref}?section=measures`)}
+              className="inline-flex items-center gap-1 rounded-lg bg-card-bg border border-card-border px-2.5 py-1 font-semibold text-text-main hover:border-accent-line"
+            >
+              2. Auto-Clean Rules
+            </Link>
+            <span aria-hidden="true" className="text-text-muted">→</span>
+            <span className="inline-flex items-center gap-1 rounded-lg bg-card-bg border border-card-border px-2.5 py-1 font-semibold text-text-main">
+              3. Auto-Generate Charts
+            </span>
+            <span aria-hidden="true" className="text-text-muted">→</span>
+            <Link
+              href={accessHref}
+              onClick={(e) => handleGuardedLinkClick(e, accessHref)}
+              className="inline-flex items-center gap-1 rounded-lg bg-card-bg border border-card-border px-2.5 py-1 font-semibold text-text-main hover:border-accent-line"
+            >
+              4. Invite Team
+            </Link>
+          </div>
+          <span className="text-[11px] text-text-muted">
+            Most dashboards work in 2 clicks: Auto-Clean Rules → Auto-Generate Dashboard.
+          </span>
+        </div>
+
         {/* URL-driven Section Navigation */}
         <nav aria-label="Dashboard settings sections" className="flex flex-wrap border-b border-card-border gap-6 select-none">
           {sections.map((section) => (
@@ -377,6 +465,82 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
           onConfirm={confirmLeaveWithDiscard}
           onCancel={() => setPendingHref(null)}
         />
+
+        {jumpOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-start justify-center pt-20 p-4 bg-scrim/50 backdrop-blur-xs"
+            onClick={() => setJumpOpen(false)}
+          >
+            <div
+              className="w-full max-w-lg rounded-2xl border border-card-border bg-card-bg shadow-2xl overflow-hidden"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="flex items-center gap-2.5 border-b border-card-border px-4 py-3 bg-surface-subtle">
+                <Search className="h-4 w-4 text-text-muted shrink-0" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={jumpQuery}
+                  onChange={e => setJumpQuery(e.target.value)}
+                  placeholder="Jump to Tables, Links, Rulesets, Restricted SQL, Custom SQL, AI Studio..."
+                  className="flex-1 bg-transparent text-sm text-text-main focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setJumpOpen(false)}
+                  aria-label="Close quick jump"
+                  className="p-1 rounded-lg text-text-muted hover:text-text-main cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="max-h-80 overflow-y-auto p-2 space-y-1">
+                {[
+                  { group: 'Dashboard', label: '1. Data Source & Connection', href: baseHref },
+                  { group: 'Data Model', label: `Visible Tables (${dashboard?.models?.length || 0})`, href: `${dataModelHref}?section=tables` },
+                  { group: 'Data Model', label: 'Table Links & Foreign Keys', href: `${dataModelHref}?section=relations` },
+                  { group: 'Data Model', label: 'Data Cleaning, Rulesets & KPIs', href: `${dataModelHref}?section=measures` },
+                  { group: 'Data Model', label: 'Import Schema (Prisma)', href: `${dataModelHref}?section=prisma` },
+                  { group: 'Studio', label: 'AI Suggestions & Draft Generation', href: recsHref },
+                  { group: 'Reports', label: 'Custom SQL Studio (New Draft)', href: `${reportsHref}?draft=new&mode=sql` },
+                  { group: 'Reports', label: 'Reports & Widget Inventory', href: reportsHref },
+                  { group: 'Access', label: 'Team Access & Row Security', href: accessHref },
+                  { group: 'Canvas', label: 'Live Visual Dashboard (Edit / SQL Trace)', href: `/admin/dashboard/${dashboardId}` },
+                  ...(dashboard?.dataSource?.id
+                    ? [
+                        { group: 'Data Source', label: 'Source: Discovered Relations & Sampler', href: `/super-admin/data-sources/${dashboard.dataSource.id}?tab=relations` },
+                        { group: 'Data Source', label: 'Source: Tables & Column Roles', href: `/super-admin/data-sources/${dashboard.dataSource.id}?tab=semantics` },
+                        { group: 'Data Source', label: 'Source: Rulesets & Multi-Dashboard Recalibrate', href: `/super-admin/data-sources/${dashboard.dataSource.id}?tab=rulesets` },
+                        { group: 'Data Source', label: 'Source: Restricted Custom SQL Policy', href: `/super-admin/data-sources/${dashboard.dataSource.id}?tab=sqlPolicy` }
+                      ]
+                    : [])
+                ]
+                  .filter(item => {
+                    const q = jumpQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return item.label.toLowerCase().includes(q) || item.group.toLowerCase().includes(q);
+                  })
+                  .map(item => (
+                    <button
+                      key={item.href}
+                      type="button"
+                      onClick={() => {
+                        setJumpOpen(false);
+                        if (hasUnsavedChanges) navigateWithDraftGuard(item.href);
+                        else router.push(item.href);
+                      }}
+                      className="w-full flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-xs hover:bg-accent-soft hover:text-accent-ink cursor-pointer"
+                    >
+                      <span className="font-semibold text-text-main">{item.label}</span>
+                      <span className="rounded border border-card-border bg-surface-subtle px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-text-muted">
+                        {item.group}
+                      </span>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </DashboardConfigContext.Provider>
   );

@@ -1,15 +1,19 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
-import { Plus, Trash2, Check, Sparkles, Search } from 'lucide-react';
+import { Plus, Trash2, Check, Sparkles, Search, ExternalLink } from 'lucide-react';
 import ConfirmationModal from '@/components/ConfirmationModal';
 import { getApiErrorMessage, type RelationSuggestionItem, type SchemaModelMeta, type TableRelationMeta } from '@/lib/types';
 
 interface RelationsTabProps {
   dashboardId: string;
-  dashboard?: { models?: SchemaModelMeta[] };
+  dashboard?: {
+    models?: SchemaModelMeta[];
+    dataSource?: { id: string; name: string; dashboards?: Array<{ id: string; name: string }> } | null;
+  };
 }
 
 export default function RelationsTab({ dashboardId, dashboard }: RelationsTabProps) {
@@ -145,20 +149,40 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
   return (
     <div className="space-y-6">
       <div className="bg-card-bg border border-card-border rounded-2xl p-6.5 shadow-md">
-        <div className="flex flex-wrap items-center justify-between gap-4 mb-1">
-          <h2 className="text-lg font-bold text-text-main">Add Manual logical relationship</h2>
-          <button
-            type="button"
-            onClick={() => {
-              setShowSuggestions(true);
-              refetchSuggestions();
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold border border-accent-line bg-accent-soft hover:bg-accent-subtle text-accent-ink rounded-xl transition-all cursor-pointer shadow-sm active:scale-95"
-          >
-            <Sparkles className="h-3.5 w-3.5" /> Auto-Suggest Relations
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-bold text-text-main">Add Manual logical relationship</h2>
+            {dashboard?.dataSource && (
+              <span className="rounded-full border border-info-line bg-info-soft px-2.5 py-0.5 text-[11px] font-bold text-info-ink">
+                Data Source Scope ({dashboard.dataSource.name}
+                {dashboard.dataSource.dashboards?.length
+                  ? ` · ${dashboard.dataSource.dashboards.length} dashboard${dashboard.dataSource.dashboards.length === 1 ? '' : 's'}`
+                  : ''})
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {dashboard?.dataSource?.id && (
+              <Link
+                href={`/super-admin/data-sources/${dashboard.dataSource.id}?tab=relations`}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold border border-card-border bg-surface-subtle hover:bg-surface-hover text-text-main rounded-xl transition-all"
+              >
+                Smart Data-Sample Finder <ExternalLink className="h-3.5 w-3.5" />
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowSuggestions(true);
+                refetchSuggestions();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold border border-accent-line bg-accent-soft hover:bg-accent-subtle text-accent-ink rounded-xl transition-all cursor-pointer shadow-sm active:scale-95"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Auto-Suggest Relations
+            </button>
+          </div>
         </div>
-        <p className="text-sm text-text-muted mt-1 mb-6">Overlay logical Joins between tables without creating physical foreign key constraints in the database.</p>
+        <p className="text-sm text-text-muted mt-1 mb-6">Overlay logical Joins between tables without creating physical foreign key constraints in the database. Saved links apply to the underlying Data Source.</p>
 
         {relationsSuccess && (
           <div className="bg-success-soft border border-success-line text-success-ink text-sm p-4 rounded-xl flex items-center gap-2.5 mb-5">

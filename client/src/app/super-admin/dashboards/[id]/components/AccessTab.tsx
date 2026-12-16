@@ -258,11 +258,11 @@ export default function AccessTab({ dashboardId }: { dashboardId: string }) {
             <table className="min-w-full divide-y divide-card-border text-xs">
               <thead>
                 <tr className="text-[10px] font-bold uppercase tracking-widest text-text-muted text-left">
-                  <th className="py-3 pr-4">Admin User</th>
-                  <th className="py-3 px-3 text-center">View Charts</th>
-                  <th className="py-3 px-3 text-center">Browse Tables &amp; Detail</th>
-                  <th className="py-3 px-3 text-center">Export CSV</th>
-                  <th className="py-3 pl-3 text-right">Access State</th>
+                  <th className="py-3 pr-4">Team Member</th>
+                  <th className="py-3 px-3 text-center">View Dashboard</th>
+                  <th className="py-3 px-3 text-center">Inspect Raw Rows</th>
+                  <th className="py-3 px-3 text-center">Download CSV</th>
+                  <th className="py-3 pl-3 text-right">Access Controls</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-card-border">
@@ -339,7 +339,7 @@ export default function AccessTab({ dashboardId }: { dashboardId: string }) {
                               className="inline-flex items-center gap-1 rounded-lg border border-card-border bg-card-bg px-2.5 py-1 text-[11px] font-bold text-text-main hover:bg-surface-subtle cursor-pointer"
                             >
                               <Filter className="h-3 w-3 text-accent" />
-                              Row Filters ({perms.rowFilters?.length ?? 0})
+                              Data Filters ({perms.rowFilters?.length ?? 0})
                             </button>
                             <button
                               type="button"
@@ -389,10 +389,10 @@ export default function AccessTab({ dashboardId }: { dashboardId: string }) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-bold text-text-main">
-                    Row-Level Security Filters for {admin.email}
+                    Data Visibility Rules for {admin.email}
                   </h3>
                   <p className="text-[11px] text-text-muted">
-                    Restrict every chart, drill-through, table browse, and CSV export on this dashboard to matching rows.
+                    Only show matching rows in every chart, table, and CSV download for this team member.
                   </p>
                 </div>
                 <button
@@ -411,7 +411,7 @@ export default function AccessTab({ dashboardId }: { dashboardId: string }) {
                       key={`${rf.table}.${rf.field}.${idx}`}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-card-border bg-card-bg px-2.5 py-1 font-mono text-[11px] text-text-main"
                     >
-                      {rf.table}.{rf.field} {rf.operator} {Array.isArray(rf.value) ? rf.value.join(', ') : rf.value}
+                      {rf.table}.{rf.field} {rf.operator === 'equals' ? 'is' : rf.operator === 'notEquals' ? 'is not' : 'is one of'} {Array.isArray(rf.value) ? rf.value.join(', ') : rf.value}
                       <button
                         type="button"
                         aria-label="Remove row filter"
@@ -459,9 +459,9 @@ export default function AccessTab({ dashboardId }: { dashboardId: string }) {
                     onChange={(e) => setRlsOperator(e.target.value as 'equals' | 'notEquals' | 'in')}
                     className="rounded-lg border border-card-border bg-card-bg px-2.5 py-1.5 text-xs"
                   >
-                    <option value="equals">equals</option>
-                    <option value="notEquals">notEquals</option>
-                    <option value="in">in (comma-separated)</option>
+                    <option value="equals">is</option>
+                    <option value="notEquals">is not</option>
+                    <option value="in">is one of (comma-separated)</option>
                   </select>
                   <input
                     type="text"

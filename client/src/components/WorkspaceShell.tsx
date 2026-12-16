@@ -96,7 +96,7 @@ function SidebarContent({ user, homeHref, isCollapsed, mobile = false, controlRe
           <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-rail-accent text-xs font-bold text-sidebar-bg">{user.email[0]?.toUpperCase() || 'D'}</span>
           <div className={isCollapsed ? 'sr-only' : 'min-w-0'}>
             <p className="truncate text-xs font-semibold text-rail-ink">{user.email}</p>
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-rail-accent">{user.globalRole === 'SUPER_ADMIN' ? 'Super Admin' : 'Admin'}</p>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-rail-accent">{user.globalRole === 'SUPER_ADMIN' ? 'Super Admin' : 'Viewer'}</p>
           </div>
         </div>
         <button type="button" title={isCollapsed ? 'Change Password' : undefined} aria-label="Change Password" onClick={onChangePassword} className={`flex min-h-9 w-full items-center gap-2 rounded-lg text-xs font-medium text-rail-muted hover:bg-rail-surface hover:text-rail-ink ${isCollapsed ? 'justify-center' : 'px-3'}`}>

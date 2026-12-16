@@ -133,7 +133,7 @@ export default function DashboardPortalHome() {
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-card-bg hover:bg-surface-subtle border border-card-border text-xs font-bold text-text-main shadow-xs cursor-pointer"
               >
                 <Table className="h-3.5 w-3.5 text-text-muted" />
-                Browse Tables ({visibleModels.length})
+                {isSuperAdmin ? `Data Explorer (${visibleModels.length})` : 'Data Explorer'}
               </button>}
               {isSuperAdmin && (
                 <Link
@@ -141,7 +141,7 @@ export default function DashboardPortalHome() {
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-card-bg hover:bg-surface-subtle border border-card-border text-xs font-bold text-text-main shadow-xs"
                 >
                   <Settings className="h-3.5 w-3.5 text-accent" />
-                  Advanced
+                  Dashboard Setup
                 </Link>
               )}
             </>
@@ -161,13 +161,13 @@ export default function DashboardPortalHome() {
           <div className="space-y-3">
             <div className="inline-flex items-center gap-2 px-3 py-1 bg-accent/20 text-rail-accent rounded-full border border-accent/30 text-xs font-bold font-mono">
               <Database className="h-3.5 w-3.5" />
-              Database Portal Active
+              Analytics Ready
             </div>
             <h1 className="text-3xl md:text-4xl font-black tracking-tight text-on-inverse leading-tight">
               {dashboard?.name}
             </h1>
             <p className="text-inverse-muted max-w-xl text-sm leading-relaxed font-medium">
-              {dashboard?.description || 'Auto-generate an interactive Power BI dashboard or browse database tables below.'}
+              {dashboard?.description || 'Auto-generate an interactive dashboard or explore the records below.'}
             </p>
           </div>
 

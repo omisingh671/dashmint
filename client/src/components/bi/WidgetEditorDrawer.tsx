@@ -3,11 +3,16 @@
 import { parseSqlParameterDraft } from '@/lib/sqlParameterDraft';
 
 import React, { useId, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { loadMeasureRevisions, measureListKey } from '@/lib/semanticMeasures';
 import {
   X,
   BarChart3,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ExternalLink,
   LineChart,
   PieChart,
   Hash,
@@ -40,6 +45,7 @@ import {
 import { SchemaFieldMeta, SchemaModelMeta, TableRelationMeta, getApiErrorMessage } from '@/lib/types';
 import SameLineFilterGroups from './SameLineFilterGroups';
 import WidgetFilterInspector from './WidgetFilterInspector';
+import { useTechnicalMode, writeWidgetSqlStudioHandoff } from '@/lib/technicalMode';
 
 interface WidgetEditorDrawerProps {
   isOpen: boolean;
@@ -265,6 +271,10 @@ export default function WidgetEditorDrawer({
   const hasQueryPanels = !!editingWidget && !isCustomSqlWidget;
   const [queryPanel, setQueryPanel] = useState<QueryPanel>('visual');
   const [focusedTab, setFocusedTab] = useState<QueryPanel>('visual');
+  const [technicalMode] = useTechnicalMode();
+  const [advancedOverride, setAdvancedOverride] = useState<boolean | null>(null);
+  const showAdvancedOptions = advancedOverride ?? technicalMode;
+  const [copiedSql, setCopiedSql] = useState(false);
   const [valueField, setValueField] = useState(initial.rawQueryConfig?.valueField || '');
   const [labelField, setLabelField] = useState(initial.rawQueryConfig?.labelField || '');
   const [currencyCode, setCurrencyCode] = useState(initialInheritedCurrency);
@@ -824,7 +834,7 @@ export default function WidgetEditorDrawer({
           <div
             role="tablist"
             aria-label="Widget editor views"
-            className="flex shrink-0 gap-3 overflow-x-auto border-b border-card-border bg-card-bg px-4 sm:px-6"
+            className="flex shrink-0 items-center justify-between gap-3 overflow-x-auto border-b border-card-border bg-card-bg px-4 sm:px-6"
             onBlur={event => {
               if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(queryPanel);
             }}
@@ -839,22 +849,37 @@ export default function WidgetEditorDrawer({
               tabs[next]?.focus();
             }}
           >
-            {QUERY_PANELS.filter(panel => panel.id !== 'sql' || type === 'kpi').map(panel => (
-              <button
-                key={panel.id}
-                id={`${queryPanelId}-tab-${panel.id}`}
-                type="button"
-                role="tab"
-                aria-selected={queryPanel === panel.id}
-                aria-controls={`${queryPanelId}-panel-${panel.id}`}
-                tabIndex={focusedTab === panel.id ? 0 : -1}
-                onFocus={() => setFocusedTab(panel.id)}
-                onClick={() => selectQueryPanel(panel.id)}
-                className="shrink-0 cursor-pointer whitespace-nowrap border-b-2 border-transparent px-1.5 py-3 text-sm font-semibold text-text-muted hover:bg-surface-subtle hover:text-text-main active:bg-accent-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus aria-selected:border-accent aria-selected:text-accent-ink"
-              >
-                {panel.label}
-              </button>
-            ))}
+            <div className="flex gap-3">
+              {QUERY_PANELS.filter(panel => panel.id === 'visual' || showAdvancedOptions).map(panel => (
+                <button
+                  key={panel.id}
+                  id={`${queryPanelId}-tab-${panel.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={queryPanel === panel.id}
+                  aria-controls={`${queryPanelId}-panel-${panel.id}`}
+                  tabIndex={focusedTab === panel.id ? 0 : -1}
+                  onFocus={() => setFocusedTab(panel.id)}
+                  onClick={() => selectQueryPanel(panel.id)}
+                  className="shrink-0 cursor-pointer whitespace-nowrap border-b-2 border-transparent px-1.5 py-3 text-sm font-semibold text-text-muted hover:bg-surface-subtle hover:text-text-main active:bg-accent-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus aria-selected:border-accent aria-selected:text-accent-ink"
+                >
+                  {panel.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              aria-expanded={showAdvancedOptions}
+              onClick={() => {
+                const next = !showAdvancedOptions;
+                if (!next && queryPanel !== 'visual') selectQueryPanel('visual');
+                setAdvancedOverride(next);
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-card-border bg-surface-subtle px-2.5 py-1 text-[11px] font-semibold text-text-muted hover:text-text-main cursor-pointer"
+            >
+              {showAdvancedOptions ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+              {showAdvancedOptions ? 'Hide SQL & Advanced' : 'SQL & Advanced'}
+            </button>
           </div>
         )}
 
@@ -1172,7 +1197,7 @@ export default function WidgetEditorDrawer({
                   ))}
                 </select>
               </div>
-              {!measureRevisionId && ['SUM', 'AVG', 'MIN', 'MAX'].includes(metricFn) && (
+              {showAdvancedOptions && !measureRevisionId && ['SUM', 'AVG', 'MIN', 'MAX'].includes(metricFn) && (
                 <div className="rounded-xl border border-card-border bg-surface-subtle p-3 space-y-2">
                   <div className="text-[11px] font-bold text-text-muted">
                     Net / Computed Field Expression (optional)
@@ -1240,7 +1265,7 @@ export default function WidgetEditorDrawer({
                 )}
               </select>
 
-              {(dimSpec.startsWith('joined:') || Boolean(widgetJoins?.length)) && (
+              {showAdvancedOptions && (dimSpec.startsWith('joined:') || Boolean(widgetJoins?.length)) && (
                 <label className="flex items-start gap-2 rounded-xl border border-card-border bg-surface-subtle px-3 py-2 text-xs text-text-main cursor-pointer">
                   <input
                     type="checkbox"
@@ -1393,7 +1418,7 @@ export default function WidgetEditorDrawer({
               </>
             )}
           </div>
-          {!isCustomSqlWidget && (
+          {showAdvancedOptions && !isCustomSqlWidget && (
             <SameLineFilterGroups
               groups={sameLineFilterGroups}
               onChange={groups => {
@@ -1467,7 +1492,7 @@ export default function WidgetEditorDrawer({
             </section>
           )}
 
-          {hasQueryPanels && type === 'kpi' && (
+          {hasQueryPanels && (
             <section
               id={`${queryPanelId}-panel-sql`}
               role="tabpanel"
@@ -1477,7 +1502,42 @@ export default function WidgetEditorDrawer({
               tabIndex={0}
               className="space-y-3 rounded-xl border border-card-border bg-surface-subtle p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
-              <h3 className="text-sm font-semibold text-text-main">Main KPI value query</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-text-main">
+                  {type === 'kpi' ? 'Main KPI value query' : 'Generated MySQL query'}
+                </h3>
+                {sqlPreview.data && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(sqlPreview.data?.sql || '');
+                        setCopiedSql(true);
+                        setTimeout(() => setCopiedSql(false), 1800);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-card-border bg-card-bg px-2.5 py-1 text-[11px] font-bold text-text-main hover:bg-surface-hover cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" />
+                      {copiedSql ? 'Copied' : 'Copy SQL'}
+                    </button>
+                    <Link
+                      href={`/super-admin/dashboards/${dashboardId}/reports?draft=new&mode=sql`}
+                      onClick={() => {
+                        if (sqlPreview.data) {
+                          writeWidgetSqlStudioHandoff(dashboardId, {
+                            title: title || 'Widget SQL',
+                            sql: sqlPreview.data.sql,
+                            parameters: sqlPreview.data.parameters
+                          });
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-accent-line bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-accent-ink hover:bg-accent-subtle"
+                    >
+                      Open in Custom SQL Studio <ExternalLink className="h-3 w-3" />
+                    </Link>
+                  </div>
+                )}
+              </div>
               {sqlPreview.isPending && (
                 <p className="flex items-center gap-2 text-sm text-text-muted">
                   <Loader2 aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" /> Generating SQL…

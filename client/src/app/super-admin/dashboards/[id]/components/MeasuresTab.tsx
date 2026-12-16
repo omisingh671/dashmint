@@ -2,10 +2,24 @@
 
 import { useCallback, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, ChevronRight, Loader2, Zap } from 'lucide-react';
 import api from '@/lib/api';
 import { getApiErrorMessage, type SchemaModelMeta } from '@/lib/types';
-import { loadMeasureRevisions, measureListKey, type MeasureDefinition, type MeasureRevision } from '@/lib/semanticMeasures';
+import {
+  discoverSemanticModel,
+  loadDataSourceRuleset,
+  loadMeasureRevisions,
+  measureListKey,
+  recalibrateDashboardsApi,
+  recommendationsKey,
+  rulesetQueryKey,
+  saveDataSourceRulesetApi,
+  semanticCatalogKey,
+  suggestDataSourceRulesetApi,
+  type DataSourceRuleset,
+  type MeasureDefinition,
+  type MeasureRevision
+} from '@/lib/semanticMeasures';
 import { snapshotLabel } from '@/lib/biTypes';
 import SemanticModelPanel from './SemanticModelPanel';
 import RulesetManagerPanel from '@/components/RulesetManagerPanel';
@@ -67,6 +81,9 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
   const [selectedTable, setTable] = useState('');
   const [rolling, setRolling] = useState(false);
   const [authoringError, setAuthoringError] = useState('');
+  const [pipelineStep, setPipelineStep] = useState('');
+  const [pipelineResult, setPipelineResult] = useState('');
+  const [pipelineError, setPipelineError] = useState('');
   const model = visibleModels.find(item => item.name === selectedTable) ?? visibleModels[0];
   const table = model?.name ?? '';
   const fields = (model?.fields ?? []).filter(field => field.isVisible);
@@ -91,41 +108,141 @@ export default function MeasuresTab({ dashboardId, models }: { dashboardId: stri
       ] }),
     onSuccess: () => cache.invalidateQueries({ queryKey: ['reports', dashboardId] })
   });
+  const runTechnicalPipeline = useMutation({
+    mutationFn: async () => {
+      setPipelineError('');
+      setPipelineResult('');
+      setPipelineStep('1/4 Auto-detecting & saving cleaning rules...');
+      const [currentPayload, suggested] = await Promise.all([
+        loadDataSourceRuleset('dashboard', dashboardId),
+        suggestDataSourceRulesetApi('dashboard', dashboardId)
+      ]);
+      const dedupe = <T,>(items: T[], keyFn: (item: T) => string) => {
+        const map = new Map<string, T>();
+        for (const item of items) map.set(keyFn(item), item);
+        return [...map.values()];
+      };
+      const cur = currentPayload.ruleset;
+      const inc = suggested.ruleset;
+      const mergedRuleset: DataSourceRuleset = {
+        activeFilters: dedupe([...cur.activeFilters, ...inc.activeFilters], r => `${r.table}.${r.field}:${r.operator}:${JSON.stringify(r.value ?? null)}`),
+        canonicalColumns: dedupe([...cur.canonicalColumns, ...inc.canonicalColumns], c => `${c.table}.${c.field}:${c.preferredOver ?? ''}`),
+        hiddenColumns: dedupe([...cur.hiddenColumns, ...inc.hiddenColumns], h => `${h.table}.${h.field}`),
+        requiredGroupBy: dedupe([...cur.requiredGroupBy, ...inc.requiredGroupBy], g => `${g.table}.${g.field}:${g.whenMetricField ?? ''}`),
+        enumMappings: dedupe([...cur.enumMappings, ...inc.enumMappings], e => `${e.table}.${e.field}:${e.exactValue}:${e.alias}`),
+        existsRules: dedupe([...(cur.existsRules ?? []), ...(inc.existsRules ?? [])], ex => `${ex.table}->${ex.targetTable}`)
+      };
+      const savedRules = await saveDataSourceRulesetApi('dashboard', dashboardId, {
+        domainContext: (currentPayload.domainContext || suggested.suggestedDomainContext || '').trim() || null,
+        ruleset: mergedRuleset,
+        applyHiddenColumns: true
+      });
+
+      setPipelineStep('2/4 Running database quality scan...');
+      const qualityRes = await api
+        .get<DataSourceQualitySummary>(`/analytics-model/${dashboardId}/quality-summary`, { params: { refresh: 'true' } })
+        .then(r => r.data);
+
+      setPipelineStep('3/4 Refreshing semantic KPIs & dimensions...');
+      const semantic = await discoverSemanticModel(dashboardId, true);
+      cache.setQueryData(semanticCatalogKey(dashboardId), semantic);
+
+      setPipelineStep('4/4 Recalibrating saved widgets & AI recommendations...');
+      const recalibrated = await recalibrateDashboardsApi('dashboard', dashboardId, {
+        applyHiddenColumns: true,
+        updateSavedAssets: true,
+        refreshSemantics: false,
+        regenerateRecommendations: true,
+        generateDraft: false,
+        useAi: true
+      });
+      return { savedRules, qualityRes, semantic, recalibrated };
+    },
+    onSuccess: ({ savedRules, qualityRes, semantic, recalibrated }) => {
+      setPipelineStep('');
+      cache.invalidateQueries({ queryKey: rulesetQueryKey('dashboard', dashboardId) });
+      cache.invalidateQueries({ queryKey: semanticCatalogKey(dashboardId) });
+      cache.invalidateQueries({ queryKey: recommendationsKey(dashboardId) });
+      cache.invalidateQueries({ queryKey: measureListKey(dashboardId) });
+      cache.invalidateQueries({ queryKey: ['dashboard', dashboardId] });
+      cache.invalidateQueries({ queryKey: ['dashboard-pages', dashboardId] });
+      cache.invalidateQueries({ queryKey: ['reports', dashboardId] });
+      const rec = recalibrated.results[0];
+      setPipelineResult(
+        `Pipeline complete: ${savedRules.ruleset.activeFilters.length} rules saved · ${qualityRes.profiledTableCount} tables scanned · ${semantic.measures.length} candidate KPIs · ${rec ? `${rec.widgetsValidated}/${rec.widgetsScanned} widgets valid` : 'recalibrated'}.`
+      );
+    },
+    onError: err => {
+      setPipelineStep('');
+      setPipelineError(getApiErrorMessage(err, 'Technical pipeline failed.'));
+    }
+  });
+
   const tableProfile = profile.variables === table ? profile.data : undefined;
 
   return (
     <div className="space-y-5">
       <MeasuresAssistantBar dashboardId={dashboardId} onSelectStep={setActiveStep} />
 
-      <div
-        role="tablist"
-        aria-label="Measures and profiling steps"
-        className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl border border-card-border bg-card-bg p-1.5 shadow-xs"
-      >
-        {[
-          { id: 'rulesets' as const, label: '1. Quality & Rulesets' },
-          { id: 'semantic' as const, label: '2. Semantic Model & Drafts' },
-          { id: 'publish' as const, label: `3. Published Measures (${measures.data?.length ?? 0})` }
-        ].map(step => {
-          const isCurrent = activeStep === step.id;
-          return (
-            <button
-              key={step.id}
-              role="tab"
-              type="button"
-              aria-selected={isCurrent}
-              onClick={() => setActiveStep(step.id)}
-              className={`rounded-xl px-4 py-2 text-xs font-bold transition-all cursor-pointer ${
-                isCurrent
-                  ? 'bg-accent text-on-accent shadow-xs'
-                  : 'text-text-muted hover:bg-surface-subtle hover:text-text-main'
-              }`}
-            >
-              {step.label}
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Measures and profiling steps"
+          className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl border border-card-border bg-card-bg p-1.5 shadow-xs"
+        >
+          {[
+            { id: 'rulesets' as const, label: '1. Data Cleaning & Health' },
+            { id: 'semantic' as const, label: '2. Suggested KPIs & Dimensions' },
+            { id: 'publish' as const, label: `3. Approved KPIs (${measures.data?.length ?? 0})` }
+          ].map(step => {
+            const isCurrent = activeStep === step.id;
+            return (
+              <button
+                key={step.id}
+                role="tab"
+                type="button"
+                aria-selected={isCurrent}
+                onClick={() => setActiveStep(step.id)}
+                className={`rounded-xl px-4 py-2 text-xs font-bold transition-all cursor-pointer ${
+                  isCurrent
+                    ? 'bg-accent text-on-accent shadow-xs'
+                    : 'text-text-muted hover:bg-surface-subtle hover:text-text-main'
+                }`}
+              >
+                {step.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          disabled={!visibleModels.length || runTechnicalPipeline.isPending}
+          onClick={() => runTechnicalPipeline.mutate()}
+          title="Runs Auto-Detect -> Save Ruleset -> Quality Scan -> Semantic Discovery -> Recalibrate in one click"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-accent-line bg-accent-soft px-3.5 py-2 text-xs font-bold text-accent-ink hover:bg-accent-subtle cursor-pointer disabled:opacity-50"
+        >
+          {runTechnicalPipeline.isPending ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Zap className="h-3.5 w-3.5" />
+          )}
+          {runTechnicalPipeline.isPending ? pipelineStep || 'Running Pipeline...' : 'Run Full Technical Pipeline'}
+        </button>
       </div>
+
+      {pipelineResult && (
+        <div role="status" className="flex items-center gap-2 rounded-xl border border-success-line bg-success-soft px-3.5 py-2.5 text-xs font-semibold text-success-ink">
+          <Check className="h-4 w-4 shrink-0" />
+          <span>{pipelineResult}</span>
+        </div>
+      )}
+      {pipelineError && (
+        <div role="alert" className="flex items-center gap-2 rounded-xl border border-danger-line bg-danger-soft px-3.5 py-2.5 text-xs font-semibold text-danger-ink">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{pipelineError}</span>
+        </div>
+      )}
 
       {activeStep === 'rulesets' && (
         <div className="space-y-5">

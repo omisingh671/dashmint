@@ -27,9 +27,11 @@ import {
   Copy,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   Printer,
   X
 } from 'lucide-react';
+import { writeWidgetSqlStudioHandoff } from '@/lib/technicalMode';
 import api from '@/lib/api';
 import {
   DashboardPageModel,
@@ -823,11 +825,11 @@ export default function PowerBiCanvas({
         <div>
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-accent mb-1">
             <BarChart3 className="h-3.5 w-3.5" />
-            <span>Interactive BI Dashboard</span>
-            {databaseName && (
+            <span>Analytics Dashboard</span>
+            {effectiveSuperAdmin && databaseName && (
               <span className="font-mono text-text-muted normal-case">· {databaseName}</span>
             )}
-            {syncLabel && (
+            {effectiveSuperAdmin && syncLabel && (
               <span
                 className="inline-flex items-center gap-1 rounded-full bg-surface-subtle border border-card-border px-2 py-0.5 text-[10px] font-semibold text-text-muted normal-case tracking-normal"
                 title={lastSyncedAt ? `Schema synced: ${new Date(lastSyncedAt).toLocaleString()}` : undefined}
@@ -1434,18 +1436,37 @@ export default function PowerBiCanvas({
                   )}
 
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-[10px] font-bold uppercase tracking-widest text-text-muted">
                         {inspectSqlQuery.data.customSql ? 'Custom SQL Statement' : 'Compiled MySQL Query'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => void navigator.clipboard?.writeText(inspectSqlQuery.data?.sql || '')}
-                        className="inline-flex items-center gap-1 rounded-lg border border-card-border bg-surface-subtle px-2 py-1 text-[11px] font-bold text-text-main hover:bg-surface-hover cursor-pointer"
-                      >
-                        <Copy className="h-3 w-3" />
-                        Copy SQL
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {isSuperAdmin && (
+                          <Link
+                            href={`/super-admin/dashboards/${dashboardId}/reports?draft=new&mode=sql`}
+                            onClick={() => {
+                              if (inspectSqlQuery.data) {
+                                writeWidgetSqlStudioHandoff(dashboardId, {
+                                  title: inspectedWidget.title,
+                                  sql: inspectSqlQuery.data.sql,
+                                  parameters: inspectSqlQuery.data.parameters
+                                });
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-accent-line bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-accent-ink hover:bg-accent-subtle"
+                          >
+                            Open in Custom SQL Studio <ExternalLink className="h-3 w-3" />
+                          </Link>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void navigator.clipboard?.writeText(inspectSqlQuery.data?.sql || '')}
+                          className="inline-flex items-center gap-1 rounded-lg border border-card-border bg-surface-subtle px-2 py-1 text-[11px] font-bold text-text-main hover:bg-surface-hover cursor-pointer"
+                        >
+                          <Copy className="h-3 w-3" />
+                          Copy SQL
+                        </button>
+                      </div>
                     </div>
                     <pre className="rounded-xl border border-card-border bg-surface-subtle p-3.5 font-mono text-[11px] text-text-main overflow-x-auto whitespace-pre-wrap">
                       {inspectSqlQuery.data.sql}

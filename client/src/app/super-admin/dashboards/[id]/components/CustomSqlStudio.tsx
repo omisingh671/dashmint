@@ -12,9 +12,11 @@ import {
   Loader2,
   Pin,
   Play,
+  Plus,
   Save,
   ShieldCheck,
-  Table as TableIcon
+  Table as TableIcon,
+  X
 } from 'lucide-react';
 import api from '@/lib/api';
 import { SchemaModelMeta, getApiErrorMessage } from '@/lib/types';
@@ -22,6 +24,21 @@ import TableCellValue from '@/components/TableCellValue';
 import { PinSourceSql } from './PinToDashboardModal';
 import { parseSqlParameterDraft } from '@/lib/sqlParameterDraft';
 import { useDashboardConfig } from '../DashboardConfigContext';
+import RestrictedSqlPolicyEditor from '@/components/RestrictedSqlPolicyEditor';
+import { useTechnicalMode } from '@/lib/technicalMode';
+
+function extractSqlParamNames(statement: string): string[] {
+  // Strip single-quoted string literals so time strings like '12:30:00' aren't mistaken for params
+  const stripped = statement.replace(/'(?:''|\\'|[^'])*'/g, "''");
+  const found = new Set<string>();
+  for (const m of stripped.matchAll(/(?:^|[^:]):([a-zA-Z_][a-zA-Z0-9_]*)\b/g)) {
+    found.add(m[1]);
+  }
+  for (const m of stripped.matchAll(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g)) {
+    found.add(m[1]);
+  }
+  return [...found];
+}
 
 interface SqlPreviewResult {
   columns: Array<{ name: string; displayName: string; type: string }>;
@@ -76,9 +93,11 @@ export default function CustomSqlStudio({
   onRequestPin,
   onCancel
 }: CustomSqlStudioProps) {
-  const { dashboard } = useDashboardConfig();
+  const { dashboard, refetch } = useDashboardConfig();
+  const [technicalMode] = useTechnicalMode();
   const dataSourceId = dashboard?.dataSource?.id;
   const restrictedSqlMissing = dashboard?.dataSource?.restrictedSqlConfigured === false;
+  const [policyDrawerOpen, setPolicyDrawerOpen] = useState(false);
   const visibleModels = useMemo(() => models.filter(m => m.isVisible), [models]);
   const defaultModel = visibleModels[0];
   const defaultSql = defaultModel ? `SELECT * FROM \`${defaultModel.name}\` LIMIT 25` : 'SELECT 1 AS value';
@@ -91,7 +110,7 @@ export default function CustomSqlStudio({
   const [templateSelection, setTemplateSelection] = useState('');
   const latestDraft = useRef({ sql, parameters, templateRevisionId });
   const editorId = useId();
-  const [showSchemaRef, setShowSchemaRef] = useState(false);
+  const [showSchemaRef, setShowSchemaRef] = useState(() => technicalMode);
   const [tableSearch, setTableSearch] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const cache = useQueryClient();
@@ -266,6 +285,44 @@ export default function CustomSqlStudio({
     }
   };
 
+  const detectedParamNames = useMemo(() => extractSqlParamNames(sql), [sql]);
+  const parsedParamsList = useMemo<SqlParameter[]>(() => {
+    try {
+      return parseSqlParameterDraft(parameters);
+    } catch {
+      return [];
+    }
+  }, [parameters]);
+  const missingDetectedParams = useMemo(() => {
+    const existing = new Set(parsedParamsList.map(p => p.name));
+    return detectedParamNames.filter(pName => !existing.has(pName));
+  }, [detectedParamNames, parsedParamsList]);
+
+  const updateParametersList = (nextList: SqlParameter[]) => {
+    const formatted = JSON.stringify(nextList, null, 2);
+    latestDraft.current = { ...latestDraft.current, parameters: formatted };
+    setParameters(formatted);
+    setErrorMsg('');
+  };
+
+  const syncDetectedParameters = () => {
+    if (missingDetectedParams.length === 0 || templateRevisionId) return;
+    const inferred: SqlParameter[] = missingDetectedParams.map(paramName => ({
+      name: paramName,
+      type: /date|from|to|start|end/i.test(paramName)
+        ? 'date'
+        : /limit|count|id|year|month|day/i.test(paramName)
+          ? 'integer'
+          : /amount|total|price|rate|pct/i.test(paramName)
+            ? 'decimal'
+            : /is_|has_|active|enabled/i.test(paramName)
+              ? 'boolean'
+              : 'text',
+      defaultValue: ''
+    }));
+    updateParametersList([...parsedParamsList, ...inferred]);
+  };
+
   return (
     <div className="bg-card-bg border border-card-border rounded-2xl p-5 sm:p-6.5 shadow-sm space-y-5">
       {/* Header */}
@@ -281,10 +338,28 @@ export default function CustomSqlStudio({
           </p>
         </div>
 
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-success-soft border border-success-line text-[11px] font-bold text-success-ink shrink-0 self-start">
-          <ShieldCheck className="h-3.5 w-3.5 text-success" />
-          Read-only SQL
-        </span>
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          {dataSourceId && (
+            <button
+              type="button"
+              onClick={() => setPolicyDrawerOpen(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-bold cursor-pointer ${
+                restrictedSqlMissing
+                  ? 'bg-warning-soft border-warning-line text-warning-ink hover:opacity-90'
+                  : 'bg-success-soft border-success-line text-success-ink hover:opacity-90'
+              }`}
+            >
+              <ShieldCheck className={`h-3.5 w-3.5 ${restrictedSqlMissing ? 'text-warning-ink' : 'text-success'}`} />
+              {restrictedSqlMissing ? 'Configure Restricted SQL' : 'Read-only SQL · Policy Active'}
+            </button>
+          )}
+          {!dataSourceId && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-success-soft border border-success-line text-[11px] font-bold text-success-ink shrink-0">
+              <ShieldCheck className="h-3.5 w-3.5 text-success" />
+              Read-only SQL
+            </span>
+          )}
+        </div>
       </div>
 
       {restrictedSqlMissing && (
@@ -294,12 +369,22 @@ export default function CustomSqlStudio({
             Custom SQL queries require a separate read-only MySQL account scoped to approved reporting views.
           </span>
           {dataSourceId && (
-            <Link
-              href={`/super-admin/data-sources/${dataSourceId}`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-warning-line bg-card-bg px-3 py-1.5 font-bold text-warning-ink hover:bg-surface-subtle shrink-0"
-            >
-              Configure Restricted SQL <ExternalLink className="h-3.5 w-3.5" />
-            </Link>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setPolicyDrawerOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 font-bold text-on-accent hover:bg-accent-hover cursor-pointer"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Configure Here
+              </button>
+              <Link
+                href={`/super-admin/data-sources/${dataSourceId}?tab=sqlPolicy`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-warning-line bg-card-bg px-3 py-1.5 font-bold text-warning-ink hover:bg-surface-subtle"
+              >
+                Open Source Policy <ExternalLink className="h-3.5 w-3.5" />
+              </Link>
+            </div>
           )}
         </div>
       )}
@@ -388,75 +473,140 @@ export default function CustomSqlStudio({
           </button>
         </div>
 
-        {showSchemaRef && (
-          <div className="p-3.5 rounded-xl bg-surface-subtle border border-card-border space-y-2.5">
-            <input
-              type="text"
-              value={tableSearch}
-              onChange={(e) => setTableSearch(e.target.value)}
-              placeholder="Filter tables or columns by name (click any table/column to insert)..."
-              className="w-full rounded-lg border border-card-border bg-card-bg px-3 py-1.5 text-xs"
+        <div className={showSchemaRef ? 'grid grid-cols-1 lg:grid-cols-12 gap-3 items-start' : 'space-y-2.5'}>
+          <div className={showSchemaRef ? 'lg:col-span-8' : ''}>
+            <textarea
+              id={editorId}
+              aria-label="SQL statement"
+              aria-describedby={`${editorId}-status`}
+              value={sql}
+              readOnly={Boolean(templateRevisionId)}
+              onChange={(e) => editSql(e.target.value)}
+              rows={showSchemaRef ? 10 : 5}
+              spellCheck={false}
+              placeholder="SELECT COUNT(*) AS total_orders FROM orders WHERE status = 'DELIVERED'"
+              className="w-full rounded-xl border border-card-border bg-inverse text-success-bright font-mono text-xs sm:text-sm p-4 leading-relaxed focus:outline-none focus:ring-2 focus:ring-focus/40"
             />
-            <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-              {filteredModels.map(m => (
-                <div key={m.id} className="bg-card-bg border border-card-border rounded-lg p-2 space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => editSql(`${sql}${sql.endsWith(' ') || !sql ? '' : ' '}\`${m.name}\``)}
-                    className="font-mono text-[11px] font-bold text-accent-ink hover:underline cursor-pointer text-left block truncate w-full"
-                    title={`Insert table ${m.name}`}
-                  >
-                    {m.name}
-                  </button>
-                  <div className="flex flex-wrap gap-1">
-                    {m.fields.filter(f => f.isVisible).slice(0, 6).map(f => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => editSql(`${sql}${sql.endsWith(' ') || !sql ? '' : ' '}\`${f.name}\``)}
-                        className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-hover hover:bg-accent-soft text-text-main cursor-pointer"
-                      >
-                        {f.name}
-                      </button>
-                    ))}
+          </div>
+
+          {showSchemaRef && (
+            <div className="lg:col-span-4 p-3 rounded-xl bg-surface-subtle border border-card-border space-y-2.5">
+              <input
+                type="text"
+                value={tableSearch}
+                onChange={(e) => setTableSearch(e.target.value)}
+                placeholder="Filter tables or columns..."
+                className="w-full rounded-lg border border-card-border bg-card-bg px-2.5 py-1.5 text-xs"
+              />
+              <div className="max-h-60 overflow-y-auto space-y-2 pr-0.5">
+                {filteredModels.map(m => (
+                  <div key={m.id} className="bg-card-bg border border-card-border rounded-lg p-2 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => editSql(`${sql}${sql.endsWith(' ') || !sql ? '' : ' '}\`${m.name}\``)}
+                      className="font-mono text-[11px] font-bold text-accent-ink hover:underline cursor-pointer text-left block truncate w-full"
+                      title={`Insert table ${m.name}`}
+                    >
+                      {m.name}
+                    </button>
+                    <div className="flex flex-wrap gap-1">
+                      {m.fields.filter(f => f.isVisible).slice(0, 8).map(f => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => editSql(`${sql}${sql.endsWith(' ') || !sql ? '' : ' '}\`${f.name}\``)}
+                          className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-hover hover:bg-accent-soft text-text-main cursor-pointer"
+                        >
+                          {f.name}
+                        </button>
+                      ))}
+                    </div>
                   </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <details className="text-sm rounded-xl border border-card-border bg-surface-subtle/40 p-3" open={(parameters.trim() !== '[]' || missingDetectedParams.length > 0) ? true : undefined}>
+        <summary className="cursor-pointer font-semibold flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Typed SQL parameters {parsedParamsList.length > 0 ? `(${parsedParamsList.length})` : ''}
+          </span>
+          {missingDetectedParams.length > 0 && !templateRevisionId && (
+            <span className="text-[11px] font-bold text-accent-ink">
+              {missingDetectedParams.length} undeclared placeholder(s) detected
+            </span>
+          )}
+        </summary>
+        <div className="mt-2.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p id={`${editorId}-parameter-help`} className="text-xs text-text-muted">
+              Place a named value such as <code>:status</code> in the SQL. Declare each name, type, and stored value below or in JSON.
+            </p>
+            {missingDetectedParams.length > 0 && !templateRevisionId && (
+              <button
+                type="button"
+                onClick={syncDetectedParameters}
+                className="inline-flex items-center gap-1 rounded-lg border border-accent-line bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-accent-ink hover:opacity-90 cursor-pointer shrink-0"
+              >
+                <Plus className="h-3 w-3" />
+                Sync Detected ({missingDetectedParams.map(p => `:${p}`).join(', ')})
+              </button>
+            )}
+          </div>
+          {parsedParamsList.length > 0 && !templateRevisionId && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              {parsedParamsList.map((param, idx) => (
+                <div key={`${param.name}-${idx}`} className="rounded-lg border border-card-border bg-card-bg p-2 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between gap-1">
+                    <code className="font-mono font-bold text-accent-ink">:{param.name}</code>
+                    <select
+                      aria-label={`Type for ${param.name}`}
+                      value={param.type}
+                      onChange={e => {
+                        const next = [...parsedParamsList];
+                        next[idx] = { ...param, type: e.target.value as SqlParameter['type'] };
+                        updateParametersList(next);
+                      }}
+                      className="rounded border border-card-border bg-surface-subtle px-1.5 py-0.5 text-[11px]"
+                    >
+                      <option value="text">text</option>
+                      <option value="date">date</option>
+                      <option value="integer">integer</option>
+                      <option value="decimal">decimal</option>
+                      <option value="boolean">boolean</option>
+                    </select>
+                  </div>
+                  <input
+                    type="text"
+                    aria-label={`Default value for ${param.name}`}
+                    value={param.defaultValue == null ? '' : String(param.defaultValue)}
+                    onChange={e => {
+                      const next = [...parsedParamsList];
+                      next[idx] = { ...param, defaultValue: e.target.value };
+                      updateParametersList(next);
+                    }}
+                    placeholder="Default value"
+                    className="w-full rounded border border-card-border bg-surface-subtle px-2 py-1 text-xs font-mono"
+                  />
                 </div>
               ))}
             </div>
-          </div>
-        )}
-
-        <textarea
-          id={editorId}
-          aria-label="SQL statement"
-          aria-describedby={`${editorId}-status`}
-          value={sql}
-          readOnly={Boolean(templateRevisionId)}
-          onChange={(e) => editSql(e.target.value)}
-          rows={5}
-          spellCheck={false}
-          placeholder="SELECT COUNT(*) AS total_orders FROM orders WHERE status = 'DELIVERED'"
-          className="w-full rounded-xl border border-card-border bg-inverse text-success-bright font-mono text-xs sm:text-sm p-4 leading-relaxed focus:outline-none focus:ring-2 focus:ring-focus/40"
-        />
-      </div>
-
-      <details className="text-sm" open={parameters.trim() !== '[]' ? true : undefined}>
-        <summary className="cursor-pointer font-semibold">Typed SQL parameters</summary>
-        <label htmlFor={`${editorId}-parameters`} className="mt-2 block">Parameter declarations</label>
-        <p id={`${editorId}-parameter-help`} className="text-xs text-text-muted">
-          Place a named value such as <code>:status</code> in the SQL. Declare each name, type, and stored value in the array.
-          Use strings for dates and exact numbers. Types are text, date, integer, decimal, and boolean.
-        </p>
-        <textarea id={`${editorId}-parameters`} name="sqlParameters" rows={3} spellCheck={false}
-          readOnly={Boolean(templateRevisionId)}
-          aria-describedby={`${editorId}-parameter-help`}
-          placeholder={'[{"name":"status","type":"text","defaultValue":"PAID"}]'}
-          className="mt-1 w-full rounded-lg border border-card-border bg-card-bg p-2 font-mono text-xs"
-          value={parameters} onChange={event => {
-            latestDraft.current = { ...latestDraft.current, parameters: event.target.value };
-            setParameters(event.target.value);
-            setErrorMsg('');
-          }} />
+          )}
+          <label htmlFor={`${editorId}-parameters`} className="block text-xs font-semibold text-text-muted">Parameter declarations (JSON)</label>
+          <textarea id={`${editorId}-parameters`} name="sqlParameters" rows={3} spellCheck={false}
+            readOnly={Boolean(templateRevisionId)}
+            aria-describedby={`${editorId}-parameter-help`}
+            placeholder={'[{"name":"status","type":"text","defaultValue":"PAID"}]'}
+            className="w-full rounded-lg border border-card-border bg-card-bg p-2 font-mono text-xs"
+            value={parameters} onChange={event => {
+              latestDraft.current = { ...latestDraft.current, parameters: event.target.value };
+              setParameters(event.target.value);
+              setErrorMsg('');
+            }} />
+        </div>
       </details>
 
       {/* Inline error */}
@@ -572,6 +722,54 @@ export default function CustomSqlStudio({
               </table>
             </div>
           )}
+        </div>
+      )}
+      {policyDrawerOpen && dataSourceId && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-scrim/50 backdrop-blur-xs">
+          <div className="bg-card-bg w-full max-w-xl h-full shadow-2xl border-l border-card-border flex flex-col">
+            <div className="px-6 py-4 border-b border-card-border flex items-center justify-between bg-surface-subtle">
+              <div>
+                <h2 className="text-base font-black text-text-main">Restricted SQL Policy</h2>
+                <p className="text-xs text-text-muted">
+                  Configure directly here without leaving Custom SQL Studio.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPolicyDrawerOpen(false)}
+                aria-label="Close Restricted SQL policy drawer"
+                className="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-hover cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto flex-1">
+              <RestrictedSqlPolicyEditor
+                dataSourceId={dataSourceId}
+                models={models}
+                primaryUsername={dashboard?.connection?.username}
+                compact
+                onSaved={() => {
+                  void refetch();
+                }}
+              />
+            </div>
+            <div className="px-6 py-3.5 border-t border-card-border bg-surface-subtle flex items-center justify-between text-xs">
+              <Link
+                href={`/super-admin/data-sources/${dataSourceId}?tab=sqlPolicy`}
+                className="inline-flex items-center gap-1 font-bold text-accent hover:underline"
+              >
+                Open full Data Source tab <ExternalLink className="h-3.5 w-3.5" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setPolicyDrawerOpen(false)}
+                className="px-4 py-1.5 rounded-lg border border-card-border bg-card-bg font-bold text-text-main cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

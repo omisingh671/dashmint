@@ -250,6 +250,18 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
     pageWidgetCount: number;
   } | null>(null);
 
+  useEffect(() => {
+    const onHandoff = (e: Event) => {
+      const targetId = (e as CustomEvent<string>).detail;
+      if (targetId === dashboardId) {
+        setStoredDraft(readStoredDraft(dashboardId));
+        setEditingWidgetEntry(null);
+      }
+    };
+    window.addEventListener('dashmint:report-draft-updated', onHandoff);
+    return () => window.removeEventListener('dashmint:report-draft-updated', onHandoff);
+  }, [dashboardId]);
+
   const [presetWarnings, setPresetWarnings] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
@@ -871,7 +883,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 }`}
               >
                 <Sliders className="h-3.5 w-3.5" />
-                Visual builder
+                Point &amp; Click Builder
               </button>
               <button
                 type="button"
@@ -884,7 +896,7 @@ export default function ReportsTab({ dashboardId, dashboard }: ReportsTabProps) 
                 }`}
               >
                 <Database className="h-3.5 w-3.5" />
-                SQL query
+                Custom SQL (Advanced)
               </button>
             </div>
           )}

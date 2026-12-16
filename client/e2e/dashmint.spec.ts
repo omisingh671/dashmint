@@ -304,13 +304,13 @@ test.describe('DashMint Live Browser E2E', () => {
     await exportCsvCheckbox.click();
     await expect(exportCsvCheckbox).toBeChecked();
 
-    await page.getByRole('button', { name: /Row Filters/i }).click();
+    await page.getByRole('button', { name: /Data Filters/i }).click();
     await page.getByLabel('RLS table').selectOption('subscriptions');
     await page.getByLabel('RLS field').selectOption('status');
     await page.getByLabel('RLS operator').selectOption('equals');
     await page.getByLabel('RLS value').fill('ACTIVE');
     await page.getByRole('button', { name: 'Add Rule' }).click();
-    await expect(page.getByText('subscriptions.status equals ACTIVE')).toBeVisible();
+    await expect(page.getByText('subscriptions.status is ACTIVE')).toBeVisible();
 
     const reportSection = page.locator('div.p-4').filter({ hasText: `PW Subscriptions RLS Report ${suffix}` }).last();
     const reportAssignCheckbox = reportSection.getByLabel(tempAdminEmail, { exact: true });
@@ -334,6 +334,7 @@ test.describe('DashMint Live Browser E2E', () => {
     await expect(page.getByText(/Edit Mode Active/i)).toBeVisible();
     await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
     await expect(page.getByText('AI Widget Assistant')).toBeVisible();
+    await expect(page.getByRole('button', { name: /SQL & Advanced/i })).toHaveAttribute('aria-expanded', 'false');
     const widgetAiInput = page.getByLabel('AI widget edit instruction');
     await widgetAiInput.fill('Switch to KPI');
     await widgetAiInput.locator('..').getByRole('button', { name: /Ask AI/i }).click();
@@ -365,7 +366,12 @@ test.describe('DashMint Live Browser E2E', () => {
     try {
       await uiLogin(viewerPage, tempAdminEmail, tempAdminInitialPass);
       await expect(viewerPage).toHaveURL(/\/admin$/);
+      await expect(viewerPage.getByText('Viewer', { exact: true }).first()).toBeVisible();
       await expect(viewerPage.getByText(`PW E2E Dashboard ${suffix}`)).toBeVisible();
+
+      await viewerPage.goto(`/admin/dashboard/${createdDashboardId}`);
+      await expect(viewerPage.getByText('Analytics Dashboard')).toBeVisible();
+      await expect(viewerPage.getByText(tempDbName)).toHaveCount(0);
 
       // Admin viewer sees strictly RLS-filtered report (3 ACTIVE rows, zero PAST_DUE/CANCELLED)
       await viewerPage.goto(`/admin/dashboard/${createdDashboardId}/report/${createdReportId}`);

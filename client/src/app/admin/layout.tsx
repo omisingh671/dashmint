@@ -61,7 +61,7 @@ function DashboardNavigation({ dashboard, reports, onNavigate, tableState, onTab
       {(dashboard.canManageDashboard || dashboard.canReadDetail !== false) && (
         <div className="space-y-1">
           <button type="button" aria-expanded={open} onClick={() => onTableStateChange({ dashboardId: dashboard.id, open: !open, filter })} className="flex min-h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-[11px] font-semibold uppercase tracking-wider text-rail-muted hover:text-rail-ink">
-            Database Tables ({visibleModels.length})
+            Data Explorer ({visibleModels.length})
             {open ? <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" /> : <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />}
           </button>
           {open && (
@@ -109,7 +109,7 @@ function AdminWorkspace({ user, children, onLogout }: { user: WorkspaceUser; chi
     <WorkspaceShell
       user={user}
       homeHref="/admin"
-      title={dashboard.data?.name || 'Admin Portal'}
+      title={dashboard.data?.name || 'Analytics Portal'}
       onLogout={onLogout}
       navigation={({ collapsed, onNavigate, expand }: SidebarNavigation) => (
         <>

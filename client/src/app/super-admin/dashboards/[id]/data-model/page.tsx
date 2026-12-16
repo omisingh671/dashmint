@@ -30,19 +30,19 @@ function DataModelContent() {
     },
     {
       id: 'relations',
-      label: `Relationships (${dashboard?.dataSource?.relations?.length || 0})`,
+      label: `Table Links (${dashboard?.dataSource?.relations?.length || 0})`,
       href: `${baseHref}?section=relations`,
       icon: <GitFork className="h-3.5 w-3.5" />
     },
     {
       id: 'measures',
-      label: 'Measures and profiling',
+      label: 'Data Cleaning & KPIs',
       href: `${baseHref}?section=measures`,
       icon: <Calculator className="h-3.5 w-3.5" />
     },
     {
       id: 'prisma',
-      label: 'Prisma Import',
+      label: 'Import Schema (Prisma)',
       href: `${baseHref}?section=prisma`,
       icon: <FileCode2 className="h-3.5 w-3.5" />
     }
