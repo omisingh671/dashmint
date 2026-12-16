@@ -21,6 +21,15 @@ interface JoinColumn extends RowDataPacket {
   uniqueColumn: string | null;
 }
 
+const EXACT_INTEGER_TYPES = new Set(['tinyint', 'smallint', 'mediumint', 'int', 'integer', 'bigint']);
+
+function areJoinColumnTypesComparable(from: JoinColumn | undefined, to: JoinColumn | undefined): boolean {
+  if (!from || !to) return false;
+  if (from.dataType === to.dataType && from.collationName === to.collationName) return true;
+  // Integer-to-integer widening (e.g. int FK -> bigint PK) is lossless in MySQL.
+  return EXACT_INTEGER_TYPES.has(from.dataType.toLowerCase()) && EXACT_INTEGER_TYPES.has(to.dataType.toLowerCase());
+}
+
 export class ReportGrainError extends Error {
   constructor(column: AggregateColumn, joinTable: string) {
     super(`The join with ${joinTable} can repeat rows used by ${column.function}(${column.table}.${column.field}). Remove that join or build the measure in a separate report.`);
@@ -75,8 +84,8 @@ export async function validateReportGrain(
         if (seen.has(other)) continue;
         const from = keys.get(`${join.fromTable}.${join.fromColumn}`);
         const to = keys.get(`${join.relatedTable}.${join.toColumn}`);
-        // Implicit conversions can make distinct key values compare as equal.
-        const comparable = from && to && from.dataType === to.dataType && from.collationName === to.collationName;
+        // Implicit conversions (e.g. string <-> int or mismatched collations) can make distinct values compare as equal.
+        const comparable = areJoinColumnTypesComparable(from, to);
         const targetIsUnique = forward
           ? Boolean(to?.uniqueColumn) || Boolean(preAggregatedTables?.has(join.relatedTable))
           : Boolean(from?.uniqueColumn);

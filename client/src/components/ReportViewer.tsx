@@ -37,6 +37,8 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [snapshotSelection, setSnapshotSelection] = useState<{ reportId: string; date: string; from?: string }>();
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
   const asOf = snapshotSelection?.reportId === reportId ? snapshotSelection.date : undefined;
   const snapshotFrom = snapshotSelection?.reportId === reportId ? snapshotSelection.from : undefined;
 
@@ -98,22 +100,42 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
     }
   };
 
-  const handleExportCSV = () => {
-    if (!canExport) return;
-    
-    // Construct download url with current search and sorting configurations
-    const url = new URL(`${API_BASE_URL}/reports/${reportId}/export`);
-    url.searchParams.set('csvFormat', 'spreadsheet');
-    if (queryData?.snapshot) url.searchParams.set('asOf', queryData.snapshot.asOfDate);
-    if (queryData?.snapshot?.fromDate) url.searchParams.set('snapshotFrom', queryData.snapshot.fromDate);
-    if (debouncedSearch) url.searchParams.append('search', debouncedSearch);
-    if (sortBy) {
-      url.searchParams.append('sortBy', sortBy);
-      url.searchParams.append('sortOrder', sortOrder);
-    }
+  const handleExportCSV = async () => {
+    if (!canExport || exporting) return;
+    setExportError('');
+    setExporting(true);
+    try {
+      const url = new URL(`${API_BASE_URL}/reports/${reportId}/export`);
+      url.searchParams.set('csvFormat', 'spreadsheet');
+      if (queryData?.snapshot) url.searchParams.set('asOf', queryData.snapshot.asOfDate);
+      if (queryData?.snapshot?.fromDate) url.searchParams.set('snapshotFrom', queryData.snapshot.fromDate);
+      if (debouncedSearch) url.searchParams.append('search', debouncedSearch);
+      if (sortBy) {
+        url.searchParams.append('sortBy', sortBy);
+        url.searchParams.append('sortOrder', sortOrder);
+      }
 
-    // Trigger browser download natively (this will send cookies automatically)
-    window.open(url.toString(), '_blank', 'noopener');
+      const res = await fetch(url.toString(), { credentials: 'include' });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(errBody?.error || `Export failed (HTTP ${res.status})`);
+      }
+
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const safeName = (report?.name || 'report').replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'report';
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `${safeName}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Failed to export CSV');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const loading = rl || ql || isFetching;
@@ -214,16 +236,23 @@ export default function ReportViewer({ reportId }: { reportId: string }) {
           {canExport && (
             <button
               type="button"
-              onClick={handleExportCSV}
-              disabled={rows.length === 0 || search !== debouncedSearch}
+              onClick={() => void handleExportCSV()}
+              disabled={exporting || rows.length === 0 || search !== debouncedSearch}
               className="flex items-center justify-center gap-2 rounded-xl bg-accent hover:bg-accent-hover active:scale-95 px-4 py-2 text-xs font-bold text-on-accent shadow-lg shadow-accent/10 border border-accent-line/10 disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer"
             >
               <Download className="h-4 w-4" />
-              Export CSV
+              {exporting ? 'Exporting...' : 'Export CSV'}
             </button>
           )}
         </div>
       </div>
+
+      {exportError && (
+        <div role="alert" className="rounded-xl border border-danger-line bg-danger-soft px-4 py-2.5 text-xs font-semibold text-danger-ink flex items-center gap-2 relative z-10">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{exportError}</span>
+        </div>
+      )}
 
       {queryData?.snapshot && (
         <form key={`${queryData.snapshot.fromDate}-${queryData.snapshot.asOfDate}`} className="flex flex-wrap items-end gap-3 text-sm" onSubmit={event => {

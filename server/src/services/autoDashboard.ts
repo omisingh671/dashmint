@@ -84,8 +84,26 @@ const SECONDARY_NOISE_PATTERNS = [
   '_mapping',
   '_mappings',
   '_event',
-  '_events'
+  '_events',
+  '_backup',
+  '_bak',
+  '_tmp',
+  '_old',
+  '_meta'
 ];
+
+const EXACT_INT_SQL_TYPES = new Set(['tinyint', 'smallint', 'mediumint', 'int', 'integer', 'bigint']);
+
+function sqlBaseType(type: string): string {
+  return type.toLowerCase().replace(/\(.*$/, '').trim();
+}
+
+function areAutoJoinTypesCompatible(fromType: string, toType: string): boolean {
+  const a = sqlBaseType(fromType);
+  const b = sqlBaseType(toType);
+  if (a === b) return true;
+  return EXACT_INT_SQL_TYPES.has(a) && EXACT_INT_SQL_TYPES.has(b);
+}
 
 const PREFERRED_DATE_NAMES = [
   'createdat',
@@ -111,7 +129,7 @@ function isSecondaryNoiseTable(tableName: string): boolean {
   if (SECONDARY_NOISE_PATTERNS.some(pat => ln.includes(pat))) return true;
   return (
     /(?:auditlog|auditlogs|outbox|changelog|verificationrequest|resettoken|refreshtoken|accesstoken|batchmapping|mappings?|migrations?)$/i.test(ln) ||
-    /(?:^|_)(?:audit|logs?|history|queue|outbox|sessions?|tokens?|mappings?)(?:_|$)/i.test(ln)
+    /(?:^|_)(?:audit|logs?|history|queue|outbox|sessions?|tokens?|mappings?|backup|bak|tmp|temp|old|legacy|archive|staging)(?:_|$)/i.test(ln)
   );
 }
 
@@ -183,14 +201,14 @@ function pickRankedMetrics(model: ModelNode): FieldNode[] {
       const ln = f.name.toLowerCase();
       let s = 0;
       if (f.displayFormat === 'currency') s += 10;
-      if (['finalamount', 'final_amount', 'grandtotal', 'grand_total', 'totalamount', 'total_amount', 'netamount', 'paidamount', 'paid_amount', 'line_total', 'linetotal', 'revenue', 'totalminor'].some(k => ln.includes(k))) {
+      if (['finalamount', 'final_amount', 'grandtotal', 'grand_total', 'totalamount', 'total_amount', 'netamount', 'paidamount', 'paid_amount', 'paidordertotal', 'paid_order_total', 'grossamount', 'gross_amount', 'principal_amount', 'principalamount', 'product_price', 'productprice', 'line_total', 'linetotal', 'revenue', 'totalminor'].some(k => ln.includes(k))) {
         s += 10;
       } else if (['amount', 'price', 'fee', 'income', 'fare', 'balance'].some(k => ln.includes(k))) {
         s += 6;
       } else if (ln.includes('subtotal')) {
         s += 4;
       }
-      if (['discount', 'tax', 'refund'].some(k => ln.includes(k))) s -= 5;
+      if (['discount', 'tax', 'refund', 'gst', 'cgst', 'sgst', 'igst', 'vat', 'tds', 'cess', 'roundoff', 'round_off', 'surcharge'].some(k => ln.includes(k))) s -= 6;
       if (['qty', 'quantity', 'nights', 'days', 'duration', 'score', 'count'].some(k => ln.includes(k))) s += 3;
       return s;
     };
@@ -198,21 +216,45 @@ function pickRankedMetrics(model: ModelNode): FieldNode[] {
   });
 }
 
-function pickHumanLabelField(model: ModelNode): FieldNode | null {
+interface ColumnHealthStat {
+  nonNullCount: number;
+  distinctCount: number;
+  totalRows: number;
+}
+
+type ColumnHealthMap = Map<string, ColumnHealthStat>;
+
+function isPopulatedLabel(modelName: string, fieldName: string, health?: ColumnHealthMap): boolean {
+  const stat = health?.get(`${modelName}.${fieldName}`);
+  if (!stat || stat.totalRows === 0) return true;
+  return stat.nonNullCount / stat.totalRows >= 0.25 && stat.distinctCount >= 2;
+}
+
+function pickHumanLabelField(model: ModelNode, health?: ColumnHealthMap): FieldNode | null {
   const candidates = model.fields.filter(
     f =>
       !f.isPrimaryKey &&
       f.semanticRole !== 'id' &&
       f.semanticRole !== 'date' &&
       f.semanticRole !== 'text' &&
-      !isBooleanField(f)
+      !isBooleanField(f) &&
+      !/(?:key|token|hash|secret|slug|uuid|guid)$/i.test(f.name)
   );
-  const priority = ['name', 'fullname', 'full_name', 'title', 'email', 'category', 'type', 'unitnumber', 'label', 'code'];
+  const priority = ['name', 'billing_name', 'fullname', 'full_name', 'title', 'email', 'billing_email', 'category', 'type', 'unitnumber', 'label', 'code'];
+  const ordered: FieldNode[] = [];
   for (const p of priority) {
-    const found = candidates.find(f => f.name.toLowerCase() === p || f.name.toLowerCase().includes(p));
-    if (found) return found;
+    for (const f of candidates) {
+      if ((f.name.toLowerCase() === p || f.name.toLowerCase().includes(p)) && !ordered.includes(f)) {
+        ordered.push(f);
+      }
+    }
   }
-  return candidates.find(f => ['varchar', 'char', 'string'].some(t => f.type.toLowerCase().includes(t))) || null;
+  for (const f of candidates) {
+    if (['varchar', 'char', 'string'].some(t => f.type.toLowerCase().includes(t)) && !ordered.includes(f)) {
+      ordered.push(f);
+    }
+  }
+  return ordered.find(f => isPopulatedLabel(model.name, f.name, health)) || ordered[0] || null;
 }
 
 const DOMAIN_CONFIG: Record<
@@ -283,10 +325,13 @@ function scoreFactTable(model: ModelNode, relations: RelationEdge[], domain: str
   if (domainBoost.some(kw => ln.includes(kw))) score += 6;
 
   if (isSecondaryNoiseTable(model.name)) score -= 25;
+  if (/^(?:emi_|cart_|temp_|test_)/.test(ln)) score -= 4;
 
   const rowCount = liveRowCounts?.get(model.name);
   if (rowCount === 0) score -= 8;
-  else if (typeof rowCount === 'number' && rowCount > 0) score += 3;
+  else if (typeof rowCount === 'number' && rowCount > 0) {
+    score += Math.min(8, Math.round(Math.log10(rowCount + 1) * 2));
+  }
 
   return score;
 }
@@ -298,10 +343,17 @@ function scoreFactTable(model: ModelNode, relations: RelationEdge[], domain: str
 function resolveDimensions(
   baseModel: ModelNode,
   modelsByName: Map<string, ModelNode>,
-  relations: RelationEdge[]
+  relations: RelationEdge[],
+  health?: ColumnHealthMap
 ): ResolvedDimension[] {
   const results: ResolvedDimension[] = [];
   const seen = new Set<string>();
+
+  const isUsefulCategorical = (tableName: string, fieldName: string): boolean => {
+    const stat = health?.get(`${tableName}.${fieldName}`);
+    if (!stat || stat.totalRows === 0) return true;
+    return stat.distinctCount >= 2 && stat.nonNullCount > 0;
+  };
 
   // 1. Direct categorical dimensions on baseModel
   const directDims = baseModel.fields.filter(
@@ -309,13 +361,15 @@ function resolveDimensions(
       !f.isPrimaryKey &&
       f.semanticRole === 'dimension' &&
       !isBooleanField(f) &&
-      !['email', 'phone', 'mobile', 'slug', 'sku'].some(kw => f.name.toLowerCase().includes(kw))
+      !['email', 'phone', 'mobile', 'slug', 'sku'].some(kw => f.name.toLowerCase().includes(kw)) &&
+      !/(?:key|token|hash|secret|path|url|meta|receipt|invoice_number|transaction_no|gst_number|utr_number)$/i.test(f.name) &&
+      isUsefulCategorical(baseModel.name, f.name)
   );
 
   for (const f of directDims) {
     const ln = f.name.toLowerCase();
     let score = 4;
-    if (['status', 'type', 'category', 'productname', 'channel', 'source', 'method', 'tier', 'grade'].some(kw => ln.includes(kw))) {
+    if (['status', 'type', 'category', 'productname', 'channel', 'source', 'method', 'tier', 'grade', 'mode', 'plan'].some(kw => ln.includes(kw))) {
       score += 5;
     }
     if (['city', 'country', 'state', 'region'].some(kw => ln.includes(kw))) {
@@ -334,13 +388,21 @@ function resolveDimensions(
     }
   }
 
+  const canSafelyJoin = (fromModel: ModelNode, fromColName: string, toModel: ModelNode, toColName: string): boolean => {
+    const fc = fromModel.fields.find(f => f.name === fromColName);
+    const tc = toModel.fields.find(f => f.name === toColName);
+    if (!fc || !tc) return false;
+    return (tc.isPrimaryKey || tc.isUnique) && areAutoJoinTypesCompatible(fc.type, tc.type);
+  };
+
   // 2. 1-hop joined dimensions from outgoing relations
   const hop1Rels = relations.filter(r => r.fromTable === baseModel.name);
   for (const rel1 of hop1Rels) {
     const target1 = modelsByName.get(rel1.toTable);
-    if (!target1) continue;
+    if (!target1 || isSecondaryNoiseTable(target1.name)) continue;
+    if (!canSafelyJoin(baseModel, rel1.fromColumn, target1, rel1.toColumn)) continue;
 
-    const label1 = pickHumanLabelField(target1);
+    const label1 = pickHumanLabelField(target1, health);
     if (label1) {
       const key = `${target1.name}.${label1.name}`;
       if (!seen.has(key)) {
@@ -370,8 +432,9 @@ function resolveDimensions(
     const hop2Rels = relations.filter(r => r.fromTable === target1.name && r.toTable !== baseModel.name);
     for (const rel2 of hop2Rels) {
       const target2 = modelsByName.get(rel2.toTable);
-      if (!target2) continue;
-      const label2 = pickHumanLabelField(target2);
+      if (!target2 || isSecondaryNoiseTable(target2.name)) continue;
+      if (!canSafelyJoin(target1, rel2.fromColumn, target2, rel2.toColumn)) continue;
+      const label2 = pickHumanLabelField(target2, health);
       if (!label2) continue;
 
       const key = `${target2.name}.${label2.name}`;
@@ -423,7 +486,8 @@ function buildWidgetsForFactPage(
   modelsByName: Map<string, ModelNode>,
   relations: RelationEdge[],
   lookupEntity: ModelNode | null,
-  currencySymbol = '$'
+  currencySymbol = '$',
+  columnHealth?: ColumnHealthMap
 ): {
   slicers: Array<{ id: string; type: 'dateRange' | 'dropdown'; table: string; field: string; label: string; defaultPreset?: string }>;
   widgets: GeneratedWidgetInput[];
@@ -436,7 +500,7 @@ function buildWidgetsForFactPage(
   const rankedMetrics = pickRankedMetrics(factModel);
   const primaryMetric = rankedMetrics[0] || null;
   const secondaryMetric = rankedMetrics[1] || null;
-  const resolvedDims = resolveDimensions(factModel, modelsByName, relations);
+  const resolvedDims = resolveDimensions(factModel, modelsByName, relations, columnHealth);
   const reasons: string[] = [];
   const defaultIsoCurrency = resolveIsoCurrency(currencySymbol);
   const hasRowCurrency = factModel.fields.some(f => f.isVisible && isCurrencyField(f.name));
@@ -681,6 +745,10 @@ function buildWidgetsForFactPage(
   }
 
   if (donutDim) {
+    const donutFilters: WidgetFilter[] = [
+      ...baseFilters,
+      { table: donutDim.table, field: donutDim.field, operator: 'isNotNull' }
+    ];
     widgets.push({
       title: `${chartMetric.label} by ${donutDim.label}`,
       subtitle: 'Click a slice to cross-filter',
@@ -690,7 +758,7 @@ function buildWidgetsForFactPage(
         baseTable: factModel.name,
         ...autoCurrencyScope(chartMetric.format === 'currency', donutDim.field),
         joins: donutDim.joins,
-        ...(baseFilters.length ? { filters: baseFilters } : {}),
+        filters: donutFilters,
         dimensions: [
           {
             key: 'category',
@@ -712,6 +780,10 @@ function buildWidgetsForFactPage(
 
   // Row 3: Top-N Bar Chart + Recent Records Table
   if (barDim) {
+    const barFilters: WidgetFilter[] = [
+      ...baseFilters,
+      { table: barDim.table, field: barDim.field, operator: 'isNotNull' }
+    ];
     widgets.push({
       title: `Top ${barDim.label} by ${chartMetric.label}`,
       subtitle: 'Click a bar to cross-filter',
@@ -721,7 +793,7 @@ function buildWidgetsForFactPage(
         baseTable: factModel.name,
         ...autoCurrencyScope(chartMetric.format === 'currency', barDim.field),
         joins: barDim.joins,
-        ...(baseFilters.length ? { filters: baseFilters } : {}),
+        filters: barFilters,
         dimensions: [
           {
             key: 'group_key',
@@ -925,6 +997,96 @@ async function probeFactTableQuality(dataSourceId: string, models: ModelNode[]):
   return notes;
 }
 
+async function fetchLiveTableRowCounts(dataSourceId: string): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  try {
+    const pool = await dbPoolManager.getPool(dataSourceId);
+    const [rows] = await pool.query<RowDataPacket[]>({
+      sql: 'SELECT /*+ MAX_EXECUTION_TIME(1500) */ TABLE_NAME AS tableName, TABLE_ROWS AS tableRows FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()',
+      timeout: 2000
+    });
+    for (const r of rows) {
+      if (typeof r.tableName === 'string' && r.tableRows !== null && r.tableRows !== undefined) {
+        counts.set(r.tableName, Number(r.tableRows) || 0);
+      }
+    }
+  } catch {
+    // Fallback to schema-only scoring if source DB is mocked or unavailable
+  }
+  return counts;
+}
+
+async function probeFactColumnHealth(
+  dataSourceId: string,
+  factModels: ModelNode[],
+  modelsByName: Map<string, ModelNode>,
+  relations: RelationEdge[]
+): Promise<ColumnHealthMap> {
+  const health: ColumnHealthMap = new Map();
+  const tableFields = new Map<string, Set<string>>();
+  const addProbe = (table: string, field: string) => {
+    let set = tableFields.get(table);
+    if (!set) {
+      set = new Set();
+      tableFields.set(table, set);
+    }
+    if (set.size < 8) set.add(field);
+  };
+
+  for (const fact of factModels) {
+    for (const f of fact.fields) {
+      if (!f.isPrimaryKey && f.semanticRole === 'dimension' && !isBooleanField(f)) {
+        addProbe(fact.name, f.name);
+      }
+    }
+    for (const rel of relations.filter(r => r.fromTable === fact.name)) {
+      const target = modelsByName.get(rel.toTable);
+      if (!target || isSecondaryNoiseTable(target.name)) continue;
+      for (const f of target.fields) {
+        if (!f.isPrimaryKey && f.semanticRole !== 'id' && f.semanticRole !== 'date' && f.semanticRole !== 'text' && !isBooleanField(f)) {
+          if (/name|title|email|label|code|category|type/i.test(f.name)) {
+            addProbe(target.name, f.name);
+          }
+        }
+      }
+    }
+  }
+
+  try {
+    const pool = await dbPoolManager.getPool(dataSourceId);
+    for (const [tableName, cols] of [...tableFields.entries()].slice(0, 8)) {
+      const fieldList = [...cols];
+      if (!fieldList.length) continue;
+      const selectExprs = ['COUNT(*) AS __total'];
+      fieldList.forEach((col, i) => {
+        const colId = escapeId(col, true);
+        selectExprs.push(`COUNT(${colId}) AS __nn_${i}`, `COUNT(DISTINCT ${colId}) AS __dc_${i}`);
+      });
+      try {
+        const [rows] = await pool.query<RowDataPacket[]>({
+          sql: `SELECT /*+ MAX_EXECUTION_TIME(1500) */ ${selectExprs.join(', ')} FROM ${escapeId(tableName, true)}`,
+          timeout: 2000
+        });
+        const row = rows[0];
+        if (!row) continue;
+        const totalRows = Number(row.__total ?? 0);
+        fieldList.forEach((col, i) => {
+          health.set(`${tableName}.${col}`, {
+            totalRows,
+            nonNullCount: Number(row[`__nn_${i}`] ?? 0),
+            distinctCount: Number(row[`__dc_${i}`] ?? 0)
+          });
+        });
+      } catch {
+        // Ignore single-table timeout/permission issue and continue probing others
+      }
+    }
+  } catch {
+    // Gracefully skip live probing if pool is unavailable
+  }
+  return health;
+}
+
 /**
  * Automatically analyzes a dashboard's DataSource schema & relations and generates
  * multi-page Power BI visual dashboards (KPIs, trend charts, breakdowns, tables, slicers).
@@ -969,21 +1131,31 @@ export async function generateAutoDashboard(
   const domainCfg = DOMAIN_CONFIG[domain] || DOMAIN_CONFIG.general;
   const currencySymbol = dashboard.dataSource.currencySymbol || '$';
 
-  // Rank tables by domain-aware activity/fact richness
+  const liveRowCounts = await fetchLiveTableRowCounts(dashboard.dataSourceId!);
+
+  // Rank tables by domain-aware activity/fact richness + live row counts
   const rankedModels = [...models].sort(
-    (a, b) => scoreFactTable(b, relations, domain) - scoreFactTable(a, relations, domain)
+    (a, b) => scoreFactTable(b, relations, domain, liveRowCounts) - scoreFactTable(a, relations, domain, liveRowCounts)
   );
 
   const primaryFact = rankedModels[0];
   const secondaryFacts = rankedModels
     .slice(1)
-    .filter(m => scoreFactTable(m, relations, domain) >= 5 && !isSecondaryNoiseTable(m.name))
+    .filter(m => scoreFactTable(m, relations, domain, liveRowCounts) >= 5 && !isSecondaryNoiseTable(m.name))
     .slice(0, 2);
+
+  const columnHealth = await probeFactColumnHealth(
+    dashboard.dataSourceId!,
+    [primaryFact, ...secondaryFacts],
+    modelsByName,
+    relations
+  );
 
   const lookupCandidate =
     models.find(
       m =>
         m.name !== primaryFact.name &&
+        !isSecondaryNoiseTable(m.name) &&
         domainCfg.preferredEntities.some(pe => m.name.toLowerCase().includes(pe))
     ) ||
     rankedModels.find(
@@ -1006,7 +1178,8 @@ export async function generateAutoDashboard(
     modelsByName,
     relations,
     lookupCandidate,
-    currencySymbol
+    currencySymbol,
+    columnHealth
   );
   pageSpecs.push({
     name: domainCfg.overviewTitle,
@@ -1019,7 +1192,8 @@ export async function generateAutoDashboard(
       modelsByName,
       relations,
       primaryFact,
-      currencySymbol
+      currencySymbol,
+      columnHealth
     );
     pageSpecs.push({
       name: secFact.displayName,

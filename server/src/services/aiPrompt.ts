@@ -101,8 +101,8 @@ function pickSoftDeleteField(model: SchemaModelNode): SchemaFieldNode | null {
 function isAuditOrNoiseModelName(name: string): boolean {
   const ln = name.toLowerCase();
   return (
-    /(?:_audit|_log|_logs|_history|_outbox|_token|_session|_queue|auditlog|auditlogs|outbox|changelog)$/i.test(ln) ||
-    /(?:^|_)(?:audit|logs?|history|queue|outbox|sessions?|tokens?)(?:_|$)/i.test(ln)
+    /(?:_audit|_log|_logs|_history|_outbox|_token|_session|_queue|_backup|_bak|_tmp|_old|auditlog|auditlogs|outbox|changelog)$/i.test(ln) ||
+    /(?:^|_)(?:audit|logs?|history|queue|outbox|sessions?|tokens?|backup|bak|tmp|temp|old|legacy|archive|staging|migrations?)(?:_|$)/i.test(ln)
   );
 }
 
@@ -1688,28 +1688,39 @@ export async function getStarterPromptsForDashboard(dashboardId: string): Promis
   const nonNoiseModels = models.filter(m => !isAuditOrNoiseModelName(m.name));
   const pool = nonNoiseModels.length > 0 ? nonNoiseModels : models;
 
-  const fact =
-    pool.find(m => m.fields.some(f => f.semanticRole === 'metric' && f.displayFormat === 'currency')) ||
-    pool.find(m => m.fields.some(f => f.semanticRole === 'date')) ||
-    pool[0];
-
-  if (!fact) return [];
-
   const nonCounterMetric = (f: SchemaFieldNode) =>
     f.semanticRole === 'metric' &&
-    !/(?:sequence|order|version|revision|attempts?)$/i.test(f.name);
+    !/(?:sequence|order|version|revision|attempts?|gst|cgst|sgst|igst|tax|discount|refund|round_?off)$/i.test(f.name);
+
+  const scoreModelForPrompt = (m: SchemaModelNode): number => {
+    const ln = m.name.toLowerCase();
+    let score = 0;
+    if (m.fields.some(f => nonCounterMetric(f) && f.displayFormat === 'currency')) score += 10;
+    else if (m.fields.some(nonCounterMetric)) score += 4;
+    if (m.fields.some(f => f.semanticRole === 'date' && !/deleted|updated|archived/i.test(f.name))) score += 4;
+    score += Math.min(relations.filter(r => r.fromTable === m.name).length, 4) * 2;
+    if (/(?:orders?|payments?|invoices?|enrollments?|subscriptions?|bookings?|sales|transactions?)/.test(ln)) score += 6;
+    if (/^(?:emi_|cart_|temp_|test_)/.test(ln)) score -= 4;
+    return score;
+  };
+
+  const fact = [...pool].sort((a, b) => scoreModelForPrompt(b) - scoreModelForPrompt(a))[0];
+
+  if (!fact) return [];
 
   const metric =
     fact.fields.find(f => nonCounterMetric(f) && f.displayFormat === 'currency') ||
     fact.fields.find(nonCounterMetric);
   const dateCol = fact.fields.find(f => f.semanticRole === 'date' && !/deleted|updated|archived/i.test(f.name)) ||
     fact.fields.find(f => f.semanticRole === 'date');
+  const isTechnicalCol = (name: string) =>
+    /(?:key|token|hash|secret|path|url|meta|slug|uuid|guid|receipt|invoice_number|transaction_no|email|phone|pincode|address|note)/i.test(name);
   const dimCol =
-    fact.fields.find(f => f.semanticRole === 'dimension' && !f.isPrimaryKey && !isBooleanField(f) &&
-      (/status|source|type|category|channel|method|role|tier|grade/i.test(f.name) || f.type.toLowerCase() === 'enum')) ||
-    fact.fields.find(f => f.semanticRole === 'dimension' && !f.isPrimaryKey && !isBooleanField(f) && !/slug|code|name|title/i.test(f.name)) ||
-    fact.fields.find(f => f.semanticRole === 'dimension' && !f.isPrimaryKey);
-  const rel = relations.find(r => r.fromTable === fact.name);
+    fact.fields.find(f => f.semanticRole === 'dimension' && !f.isPrimaryKey && !isBooleanField(f) && !isTechnicalCol(f.name) &&
+      (/status|source|type|category|channel|method|mode|role|tier|grade|country|region/i.test(f.name) || f.type.toLowerCase() === 'enum')) ||
+    fact.fields.find(f => f.semanticRole === 'dimension' && !f.isPrimaryKey && !isBooleanField(f) && !isTechnicalCol(f.name) && !/slug|code|name|title/i.test(f.name)) ||
+    fact.fields.find(f => f.semanticRole === 'dimension' && !f.isPrimaryKey && !isTechnicalCol(f.name));
+  const rel = relations.find(r => r.fromTable === fact.name && !isAuditOrNoiseModelName(r.toTable));
   const targetModel = rel ? models.find(m => m.name === rel.toTable) : null;
 
   const prompts: string[] = [];

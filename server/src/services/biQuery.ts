@@ -898,6 +898,7 @@ async function runWidgetQuery(
   // 2. Validate & construct SELECT + GROUP BY clauses
   const selectParts: string[] = [];
   const groupByParts: string[] = [];
+  const timeGrainGuards: string[] = [];
   const columnsMeta: WidgetColumnMeta[] = [];
   const aliasToExpr = new Map<string, string>();
   const usedKeys = new Set<string>();
@@ -920,6 +921,10 @@ async function runWidgetQuery(
     const grain: TimeGrain = dim.timeGrain || 'none';
     const expr = dim === dailyDimension ? `${escapeId(dim.table, true)}.${escapeId(dim.field, true)}` :
       buildTimeGrainExpression(dim.table, dim.field, grain, dim.fiscalStartMonth);
+    if (grain !== 'none' && dim !== dailyDimension) {
+      const qualifiedDateCol = `${escapeId(dim.table, true)}.${escapeId(dim.field, true)}`;
+      timeGrainGuards.push(`${qualifiedDateCol} IS NOT NULL AND YEAR(${qualifiedDateCol}) > 0`);
+    }
     selectParts.push(`${expr} AS \`${safeKey}\``);
     aliasToExpr.set(safeKey, expr);
 
@@ -1237,7 +1242,7 @@ async function runWidgetQuery(
   const { conditions: builtConditions, params: builtParams, applied: appliedDirectFilters } = buildWhereParts(directFilters, validFieldKeys, fieldTypeMap);
   const currencyConditions = [...currencyFilters.values()].map(filter => filter.sql);
   const currencyParams = [...currencyFilters.values()].map(filter => filter.code);
-  const conditions = [...builtConditions, ...existsConditions, ...currencyConditions];
+  const conditions = [...builtConditions, ...existsConditions, ...currencyConditions, ...timeGrainGuards];
   const params = [...(rolling?.values ?? []), ...joinParams, ...builtParams, ...existsParams, ...currencyParams];
   const rowsStage = rolling ? 'snapshotRows' : 'rows';
   if (!csv) {

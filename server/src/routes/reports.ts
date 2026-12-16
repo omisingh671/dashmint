@@ -403,6 +403,9 @@ router.post('/', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Authen
   } catch (error: any) {
     if (sqlReviewResponse(error, 422, true, res)) return;
     if (isReportReviewRequired(error)) return res.status(422).json(reportReviewResponse(error, true));
+    if (error instanceof ReportSourceUnavailable) {
+      return res.status(400).json({ code: 'REPORT_SOURCE_UNAVAILABLE', error: error.message });
+    }
     if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     console.error('Create report error:', error);
     return res.status(error.message?.includes('Only') || error.message?.includes('Unsafe') ? 400 : 500).json({
@@ -460,6 +463,9 @@ router.put('/:id', requireGlobalRole([GlobalRole.SUPER_ADMIN]), async (req: Auth
   } catch (error) {
     if (sqlReviewResponse(error, 422, true, res)) return;
     if (isReportReviewRequired(error)) return res.status(422).json(reportReviewResponse(error, true));
+    if (error instanceof ReportSourceUnavailable) {
+      return res.status(400).json({ code: 'REPORT_SOURCE_UNAVAILABLE', error: error.message });
+    }
     if (error instanceof ReportGrainError || error instanceof CurrencyScopeError) return res.status(422).json({ error: error.message });
     console.error('Update report error:', error);
     return res.status(500).json({ error: 'Internal server error' });

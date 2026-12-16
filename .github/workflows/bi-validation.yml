@@ -71,3 +71,13 @@ jobs:
             tail -n 80 /tmp/dashmint-api.log
             exit 1
           fi
+      - name: Install Playwright Chromium for E2E
+        run: npx --workspace=client playwright install chromium --with-deps
+      - name: Run Playwright browser E2E suite
+        run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-e2e-artifacts
+          path: client/test-results/
+          retention-days: 7

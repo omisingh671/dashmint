@@ -64,7 +64,8 @@ async function main() {
         stdio: 'pipe',
         env: {
           ...process.env,
-          NEXT_PUBLIC_API_URL: `${API_ORIGIN}/api`
+          NEXT_PUBLIC_API_URL: `${API_ORIGIN}/api`,
+          NEXT_DIST_DIR: '.next-e2e'
         }
       }
     );
