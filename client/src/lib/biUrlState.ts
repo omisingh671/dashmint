@@ -1,7 +1,7 @@
 import { DatePreset, TimeGrain } from '@/lib/biTypes';
 import type { CrossFilterState, DateRangeState } from '@/store/biFilterStore';
 
-const VALID_DATE_PRESETS = new Set<DatePreset>(['all', '7d', '30d', '90d', 'ytd', 'custom']);
+const VALID_DATE_PRESETS = new Set<DatePreset>(['all', '7d', '30d', '90d', 'ytd', 'fy', 'custom']);
 const VALID_TIME_GRAINS = new Set<TimeGrain>(['day', 'week', 'month']);
 const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const HISTORY_KEY = /^[\da-f]{32}$/i;

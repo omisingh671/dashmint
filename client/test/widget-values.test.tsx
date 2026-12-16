@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import KpiCardWidget from '../src/components/bi/KpiCardWidget';
-import { formatBiValue, type DashboardWidgetModel, type WidgetQueryResult } from '../src/lib/biTypes';
+import { computeDatePresetRange, formatBiValue, type DashboardWidgetModel, type WidgetQueryResult } from '../src/lib/biTypes';
 
 const widget: DashboardWidgetModel = {
   id: 'sales',
@@ -49,4 +49,30 @@ test('KPI comparison renders the rounded percentage without converting exact str
   assert.match(render(0.1), /\+0\.1%/);
   assert.match(render(0), /0%/);
   assert.doesNotMatch(render(null), /vs prior period/);
+});
+
+test('INR currency values format in Crores with full Indian value in KPI title', () => {
+  assert.equal(formatBiValue('1215274168.24', 'currency', 'INR '), 'INR 121.53 Cr');
+  assert.equal(formatBiValue('1215274168.24', 'currency', 'INR ', 'full'), 'INR 1,21,52,74,168.24');
+  assert.equal(formatBiValue('44020.51', 'currency', 'INR '), 'INR 44,020.51');
+
+  const inrWidget: DashboardWidgetModel = {
+    ...widget,
+    visualConfigJson: '{"format":"currency","currencySymbol":"INR ","numberScale":"crore"}'
+  };
+  const result: WidgetQueryResult = {
+    data: [{ amount: '1215274168.24' }],
+    columns: [{ key: 'amount', name: 'payments.final_amount', displayName: 'Net Amount', type: 'decimal', function: 'SUM', role: 'metric', currencyCode: 'INR' }],
+    totalCount: 1
+  };
+  const html = renderToStaticMarkup(<KpiCardWidget widget={inrWidget} result={result} isLoading={false} currencySymbol="INR" />);
+  assert.match(html, /INR 121\.53 Cr/);
+  assert.match(html, /title="INR 1,21,52,74,168\.24"/);
+});
+
+test('FY date preset spans April 1 to March 31', () => {
+  const { from, to } = computeDatePresetRange('fy');
+  assert.match(from, /^\d{4}-04-01$/);
+  assert.match(to, /^\d{4}-03-31$/);
+  assert.equal(Number(to.slice(0, 4)), Number(from.slice(0, 4)) + 1);
 });

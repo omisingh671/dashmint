@@ -25,9 +25,13 @@ export default function KpiCardWidget({ widget, result, isLoading, currencySymbo
   const rawValue = primaryMetricCol ? result?.data?.[0]?.[primaryMetricCol.key] : null;
   const code = primaryMetricCol?.currencyCode;
   const format = code ? 'currency' : visual.format || primaryMetricCol?.format || 'number';
+  const prefix = code ? `${code} ` : visual.currencySymbol || currencySymbol;
   const formattedValue = result?.data.length === 0 ? 'No data'
     : rawValue == null ? 'Unavailable'
-    : formatBiValue(rawValue, format, code ? `${code} ` : visual.currencySymbol || currencySymbol);
+    : formatBiValue(rawValue, format, prefix, visual.numberScale);
+  const fullTitleValue = result?.data.length === 0 ? 'No data'
+    : rawValue == null ? 'Unavailable'
+    : formatBiValue(rawValue, format, prefix, 'full');
   const delta = result?.comparison?.deltaPercent ?? null;
   const deltaText = delta === null ? null : String(delta);
 
@@ -66,7 +70,7 @@ export default function KpiCardWidget({ widget, result, isLoading, currencySymbo
         );
       })() : (
         <div className="mt-3 space-y-2">
-          <div className="text-3xl font-black text-text-main tracking-tight truncate" title={formattedValue}>
+          <div className="text-3xl font-black text-text-main tracking-tight truncate" title={fullTitleValue}>
             {formattedValue}
           </div>
 

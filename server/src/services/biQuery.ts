@@ -338,8 +338,17 @@ function buildWhereParts(
         break;
       case 'in': {
         const vals = Array.isArray(filter.value) ? filter.value : [filter.value];
-        const cleanVals = vals.filter(v => v !== undefined && v !== '');
-        if (cleanVals.length > 0) {
+        const hasNull = vals.some(v => v === null);
+        const cleanVals = vals.filter(v => v !== undefined && v !== null && v !== '');
+        if (hasNull && cleanVals.length > 0) {
+          const placeholders = cleanVals.map(() => '?').join(', ');
+          conditions.push(`(${colExpr} IS NULL OR ${colExpr} IN (${placeholders}))`);
+          params.push(...cleanVals);
+          effective = { ...filter, value: [null, ...cleanVals] };
+        } else if (hasNull) {
+          conditions.push(`${colExpr} IS NULL`);
+          effective = { ...filter, value: [null] };
+        } else if (cleanVals.length > 0) {
           const placeholders = cleanVals.map(() => '?').join(', ');
           conditions.push(`${colExpr} IN (${placeholders})`);
           params.push(...cleanVals);

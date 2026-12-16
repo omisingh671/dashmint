@@ -12,7 +12,7 @@ export type FilterOperator =
   | 'isNotNull';
 
 export type WidgetType = 'kpi' | 'bar' | 'line' | 'area' | 'donut' | 'table';
-export type DatePreset = 'all' | '7d' | '30d' | '90d' | 'ytd' | 'custom';
+export type DatePreset = 'all' | '7d' | '30d' | '90d' | 'ytd' | 'fy' | 'custom';
 
 export interface WidgetJoin {
   type: 'LEFT' | 'INNER';
@@ -122,9 +122,12 @@ export interface WidgetLayoutConfig {
   order: number;
 }
 
+export type NumberScale = 'auto' | 'crore' | 'full';
+
 export interface WidgetVisualConfig {
   format?: 'default' | 'number' | 'currency' | 'percent' | 'date';
   currencySymbol?: string;
+  numberScale?: NumberScale;
   showLegend?: boolean;
   orientation?: 'vertical' | 'horizontal';
   allowTimeGrainToggle?: boolean;
@@ -230,10 +233,15 @@ export function safeParseJson<T>(raw: string | null | undefined, fallback: T): T
   }
 }
 
+function isIndianCurrencySymbol(currencySymbol: string): boolean {
+  return /^(?:₹|INR|RS\.?)$/i.test(currencySymbol.trim());
+}
+
 export function formatBiValue(
   val: unknown,
   format = 'default',
-  currencySymbol = '$'
+  currencySymbol = '$',
+  numberScale: NumberScale = 'auto'
 ): string {
   if (val === null || val === undefined || val === '') return '—';
 
@@ -244,21 +252,41 @@ export function formatBiValue(
     }
   }
 
+  const indianCurrency = format === 'currency' && isIndianCurrencySymbol(currencySymbol);
+
+  if (format === 'currency' && numberScale !== 'full' && (numberScale === 'crore' || indianCurrency)) {
+    const num = typeof val === 'number' ? val : Number(val);
+    const threshold = numberScale === 'crore' ? 100_000 : 10_000_000;
+    if (Number.isFinite(num) && Math.abs(num) >= threshold) {
+      const crores = num / 10_000_000;
+      const formattedCr = new Intl.NumberFormat('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      }).format(crores);
+      return `${currencySymbol}${formattedCr} Cr`;
+    }
+  }
+
   if (typeof val === 'string' && /^-?\d+(?:\.\d+)?$/.test(val)) {
     const [integer, fractional = ''] = val.split('.');
-    const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const grouped = indianCurrency
+      ? new Intl.NumberFormat('en-IN').format(Number(integer))
+      : integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const safeGrouped = Number.isSafeInteger(Number(integer))
+      ? grouped
+      : integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     const decimal = fractional.replace(/0+$/, '');
     if (format === 'currency') {
-      return decimal ? `${currencySymbol}${grouped}.${decimal.padEnd(2, '0')}` : `${currencySymbol}${grouped}`;
+      return decimal ? `${currencySymbol}${safeGrouped}.${decimal.padEnd(2, '0')}` : `${currencySymbol}${safeGrouped}`;
     }
-    if (format === 'number') return decimal ? `${grouped}.${decimal}` : grouped;
+    if (format === 'number') return decimal ? `${safeGrouped}.${decimal}` : safeGrouped;
     if (format === 'percent' && !Number.isSafeInteger(Number(integer))) return `${val}%`;
   }
 
   const num = typeof val === 'number' ? val : Number(val);
   if (!Number.isNaN(num) && typeof val !== 'boolean') {
     if (format === 'currency') {
-      const formatted = new Intl.NumberFormat('en-US', {
+      const formatted = new Intl.NumberFormat(indianCurrency ? 'en-IN' : 'en-US', {
         minimumFractionDigits: Number.isInteger(num) ? 0 : 2,
         maximumFractionDigits: 2
       }).format(num);
@@ -292,6 +320,12 @@ export function computeDatePresetRange(preset: DatePreset): { from: string; to: 
   }
   if (preset === 'ytd') {
     return { from: `${now.getFullYear()}-01-01`, to };
+  }
+  if (preset === 'fy') {
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth() + 1;
+    const fyStartYear = currentMonth >= 4 ? currentYear : currentYear - 1;
+    return { from: `${fyStartYear}-04-01`, to: `${fyStartYear + 1}-03-31` };
   }
   const days = preset === '7d' ? 7 : preset === '30d' ? 30 : 90;
   const fromDate = new Date(now.getTime() - days * 86400000);

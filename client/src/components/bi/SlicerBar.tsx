@@ -226,6 +226,7 @@ const DATE_PRESETS: Array<{ value: DatePreset; label: string }> = [
   { value: '30d', label: '30D' },
   { value: '90d', label: '90D' },
   { value: 'ytd', label: 'YTD' },
+  { value: 'fy', label: 'FY' },
   { value: 'custom', label: 'Custom' }
 ];
 

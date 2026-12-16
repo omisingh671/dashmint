@@ -490,7 +490,7 @@ router.post(
 
 const savedViewStateSchema = z.object({
   dateRange: z.object({
-    preset: z.enum(['all', '7d', '30d', '90d', 'ytd', 'custom']),
+    preset: z.enum(['all', '7d', '30d', '90d', 'ytd', 'fy', 'custom']),
     from: z.string().optional(),
     to: z.string().optional()
   }),
