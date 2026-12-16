@@ -25,8 +25,16 @@ import {
   autoLinkHighConfidenceRelations
 } from '../services/relationDiscovery.js';
 import { dbPoolManager } from '../services/query.js';
+import { authorizedQueryCache } from '../services/queryCache.js';
 import { SourceCompatibilityError } from '../services/sourceCompatibility.js';
 import { verifyCustomSqlSource } from '../services/customSql.js';
+import {
+  clearRestrictedSqlPolicy,
+  getRestrictedSqlPolicyStatus,
+  RestrictedSqlError,
+  saveRestrictedSqlPolicy,
+  saveRestrictedSqlPolicyInputSchema
+} from '../services/restrictedSql.js';
 import {
   getDataSourceRulesetPayload,
   parseRulesetConfigTextForSource,
@@ -401,10 +409,28 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> 
   }
 });
 
+const updateDataSourceSchema = z.object({
+  name: z.string().trim().min(1, 'Data source name cannot be empty').max(120).optional(),
+  description: z.string().max(500).nullable().optional(),
+  host: z.string().trim().min(1).optional(),
+  port: z.coerce.number().int().min(1).max(65535).optional(),
+  username: z.string().trim().min(1).optional(),
+  password: z.string().optional(),
+  database: z.string().trim().min(1).optional(),
+  sslEnabled: z.boolean().optional(),
+  domainHint: z.string().trim().min(1).max(40).optional(),
+  currencySymbol: z.string().trim().min(1, 'Currency cannot be empty').max(6).optional(),
+  aiExternalConsent: z.boolean().optional()
+});
+
 // PUT /api/data-sources/:id - Update data source settings
 router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
-  const { name, description, host, port, username, password, database, sslEnabled, domainHint, currencySymbol, aiExternalConsent } = req.body;
+  const parsedBody = updateDataSourceSchema.safeParse(req.body);
+  if (!parsedBody.success) {
+    return res.status(400).json({ error: parsedBody.error.issues[0]?.message || 'Invalid data source update payload' });
+  }
+  const { name, description, host, port, username, password, database, sslEnabled, domainHint, currencySymbol, aiExternalConsent } = parsedBody.data;
 
   try {
     const existing = await prisma.dataSource.findUnique({ where: { id } });
@@ -413,7 +439,7 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
     }
 
     const nextHost = host !== undefined ? host : existing.host;
-    const nextPort = port !== undefined ? parseInt(port, 10) : existing.port;
+    const nextPort = port !== undefined ? port : existing.port;
     const nextUsername = username !== undefined ? username : existing.username;
     const nextDatabase = database !== undefined ? database : existing.database;
     const nextSsl = sslEnabled !== undefined ? !!sslEnabled : existing.sslEnabled;
@@ -496,6 +522,7 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any
       `Super admin updated data source: ${updated.name}`,
       req.ip
     );
+    authorizedQueryCache.invalidateDataSource(id);
 
     return res.json(updated);
   } catch (error) {
@@ -737,6 +764,64 @@ router.post('/:id/recalibrate', async (req: AuthenticatedRequest, res: Response)
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Failed to recalibrate dashboards';
     return res.status(/not found/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+// GET /api/data-sources/:id/restricted-sql - Read Restricted SQL connection & approved views status
+router.get('/:id/restricted-sql', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  try {
+    const ds = await prisma.dataSource.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    if (!ds) return res.status(404).json({ error: 'Data source not found' });
+    const status = await getRestrictedSqlPolicyStatus(req.params.id);
+    return res.json(status);
+  } catch (error) {
+    console.error('Fetch restricted SQL policy error:', error);
+    return res.status(500).json({ error: 'Failed to load restricted SQL configuration' });
+  }
+});
+
+// PUT /api/data-sources/:id/restricted-sql - Validate live & save encrypted Restricted SQL account + view allowlist
+router.put('/:id/restricted-sql', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  const parsed = saveRestrictedSqlPolicyInputSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Provide a restricted SQL username and approved views map.' });
+  }
+  try {
+    const status = await saveRestrictedSqlPolicy(req.params.id, parsed.data);
+    await createAuditLog(
+      req.user!.id,
+      'UPDATE_RESTRICTED_SQL_POLICY',
+      `Super admin configured restricted SQL views (${Object.keys(parsed.data.views).join(', ')}) for data source ${req.params.id}`,
+      req.ip
+    );
+    authorizedQueryCache.invalidateDataSource(req.params.id);
+    return res.json(status);
+  } catch (error) {
+    if (error instanceof RestrictedSqlError) {
+      return res.status(422).json({ error: error.message });
+    }
+    const msg = error instanceof Error ? error.message : 'Could not save restricted SQL policy.';
+    return res.status(/not found/i.test(msg) ? 404 : 422).json({ error: msg });
+  }
+});
+
+// DELETE /api/data-sources/:id/restricted-sql - Clear saved Restricted SQL DB policy
+router.delete('/:id/restricted-sql', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  try {
+    const ds = await prisma.dataSource.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    if (!ds) return res.status(404).json({ error: 'Data source not found' });
+    const status = await clearRestrictedSqlPolicy(req.params.id);
+    await createAuditLog(
+      req.user!.id,
+      'CLEAR_RESTRICTED_SQL_POLICY',
+      `Super admin cleared DB restricted SQL policy for data source ${req.params.id}`,
+      req.ip
+    );
+    authorizedQueryCache.invalidateDataSource(req.params.id);
+    return res.json(status);
+  } catch (error) {
+    console.error('Clear restricted SQL policy error:', error);
+    return res.status(500).json({ error: 'Failed to clear restricted SQL configuration' });
   }
 });
 

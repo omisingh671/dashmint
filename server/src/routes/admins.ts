@@ -1,11 +1,22 @@
 import { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
+import { z } from 'zod';
 import prisma from '../lib/prisma.js';
 import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
 import { GlobalRole } from '@prisma/client';
 
 const router = Router();
+
+const createAdminSchema = z.object({
+  email: z.string().trim().email('Provide a valid email address'),
+  password: z.string().min(8, 'Password must be at least 8 characters long').max(128)
+});
+
+const updateAdminSchema = z.object({
+  email: z.string().trim().email('Provide a valid email address').optional(),
+  password: z.string().min(8, 'Password must be at least 8 characters long').max(128).optional()
+});
 
 // Apply SUPER_ADMIN protection to all admin routes
 router.use(authenticateToken);
@@ -45,11 +56,12 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<any> =
 
 // Create new ADMIN
 router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
-  const { email, password } = req.body;
-
-  if (!email || !password) {
-    return res.status(400).json({ error: 'Email and password are required' });
+  const parsed = createAdminSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Valid email and password (min 8 chars) are required' });
   }
+  const email = parsed.data.email.toLowerCase();
+  const { password } = parsed.data;
 
   try {
     const existing = await prisma.user.findUnique({
@@ -92,7 +104,15 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> 
 // Update ADMIN
 router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
   const { id } = req.params;
-  const { email, password } = req.body;
+  const rawBody = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+  if (rawBody.password === '') delete rawBody.password;
+
+  const parsed = updateAdminSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Provide a valid email or password (min 8 chars)' });
+  }
+  const email = parsed.data.email?.toLowerCase();
+  const { password } = parsed.data;
 
   try {
     const user = await prisma.user.findUnique({

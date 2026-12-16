@@ -3,13 +3,45 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
-import { Plus, Edit2, Trash2, Shield, X, Check, Database, Search } from 'lucide-react';
+import { Plus, Edit2, Trash2, Shield, X, Database, Search } from 'lucide-react';
 import ConfirmationModal from '@/components/ConfirmationModal';
+import { getApiErrorMessage } from '@/lib/types';
+
+interface AdminDashboardAssignment {
+  dashboardId: string;
+  dashboard: { name: string };
+}
+
+interface AdminUserItem {
+  id: string;
+  email: string;
+  createdAt: string;
+  assignments?: AdminDashboardAssignment[];
+}
+
+interface AssignmentRecordItem {
+  id: string;
+  userId: string;
+  dashboardId: string;
+  permissionsJson: string;
+  dashboard: { id?: string; name: string };
+}
+
+interface DashboardListItem {
+  id: string;
+  name: string;
+}
+
+interface ParsedPermissions {
+  read?: boolean;
+  export?: boolean;
+  detail?: boolean;
+}
 
 export default function AdminsManagement() {
   const queryClient = useQueryClient();
   const [activeModal, setActiveModal] = useState<'create' | 'edit' | 'assign' | null>(null);
-  const [selectedAdmin, setSelectedAdmin] = useState<any>(null);
+  const [selectedAdmin, setSelectedAdmin] = useState<AdminUserItem | null>(null);
 
   // Form states
   const [email, setEmail] = useState('');
@@ -40,42 +72,42 @@ export default function AdminsManagement() {
   });
 
   // Queries
-  const { data: admins, isLoading: al } = useQuery({
+  const { data: admins, isLoading: al } = useQuery<AdminUserItem[]>({
     queryKey: ['admins'],
-    queryFn: () => api.get('/admins').then(res => res.data)
+    queryFn: () => api.get<AdminUserItem[]>('/admins').then(res => res.data)
   });
 
-  const { data: dashboards } = useQuery({
+  const { data: dashboards } = useQuery<DashboardListItem[]>({
     queryKey: ['dashboards'],
-    queryFn: () => api.get('/dashboards').then(res => res.data)
+    queryFn: () => api.get<DashboardListItem[]>('/dashboards').then(res => res.data)
   });
 
-  const { data: assignments } = useQuery({
+  const { data: assignments } = useQuery<AssignmentRecordItem[]>({
     queryKey: ['assignments'],
-    queryFn: () => api.get('/assignments').then(res => res.data),
+    queryFn: () => api.get<AssignmentRecordItem[]>('/assignments').then(res => res.data),
     enabled: activeModal === 'assign'
   });
 
   // Mutations
   const createMutation = useMutation({
-    mutationFn: (newAdmin: any) => api.post('/admins', newAdmin),
+    mutationFn: (newAdmin: { email: string; password: string }) => api.post('/admins', newAdmin),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admins'] });
       closeModal();
     },
-    onError: (err: any) => {
-      setError(err.response?.data?.error || 'Failed to create admin account');
+    onError: (err: unknown) => {
+      setError(getApiErrorMessage(err, 'Failed to create admin account'));
     }
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }: any) => api.put(`/admins/${id}`, data),
+    mutationFn: ({ id, data }: { id: string; data: { email: string; password?: string } }) => api.put(`/admins/${id}`, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admins'] });
       closeModal();
     },
-    onError: (err: any) => {
-      setError(err.response?.data?.error || 'Failed to update admin account');
+    onError: (err: unknown) => {
+      setError(getApiErrorMessage(err, 'Failed to update admin account'));
     }
   });
 
@@ -87,7 +119,8 @@ export default function AdminsManagement() {
   });
 
   const assignMutation = useMutation({
-    mutationFn: (newAssignment: any) => api.post('/assignments', newAssignment),
+    mutationFn: (newAssignment: { userId: string; dashboardId: string; permissions: ParsedPermissions }) =>
+      api.post('/assignments', newAssignment),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['assignments'] });
       queryClient.invalidateQueries({ queryKey: ['admins'] });
@@ -96,8 +129,8 @@ export default function AdminsManagement() {
       setCanReadDetail(false);
       setCanExport(false);
     },
-    onError: (err: any) => {
-      setError(err.response?.data?.error || 'Failed to assign dashboard');
+    onError: (err: unknown) => {
+      setError(getApiErrorMessage(err, 'Failed to assign dashboard'));
     }
   });
 
@@ -116,7 +149,7 @@ export default function AdminsManagement() {
     setActiveModal('create');
   };
 
-  const openEditModal = (admin: any) => {
+  const openEditModal = (admin: AdminUserItem) => {
     setError('');
     setSelectedAdmin(admin);
     setEmail(admin.email);
@@ -124,7 +157,7 @@ export default function AdminsManagement() {
     setActiveModal('edit');
   };
 
-  const openAssignModal = (admin: any) => {
+  const openAssignModal = (admin: AdminUserItem) => {
     setError('');
     setSelectedAdmin(admin);
     setDashboardId('');
@@ -149,12 +182,13 @@ export default function AdminsManagement() {
 
   const handleEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedAdmin) return;
     updateMutation.mutate({ id: selectedAdmin.id, data: { email, password: password || undefined } });
   };
 
   const handleAssignSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!dashboardId) return;
+    if (!dashboardId || !selectedAdmin) return;
     assignMutation.mutate({
       userId: selectedAdmin.id,
       dashboardId,
@@ -171,7 +205,7 @@ export default function AdminsManagement() {
   }
 
   // Filter assignments for selected admin
-  const adminAssignments = assignments?.filter((asm: any) => asm.userId === selectedAdmin?.id) || [];
+  const adminAssignments = assignments?.filter(asm => asm.userId === selectedAdmin?.id) || [];
 
   return (
     <div className="space-y-8">
@@ -228,7 +262,7 @@ export default function AdminsManagement() {
                     </tr>
                   );
                 }
-                return filtered.map((admin: any) => (
+                return filtered.map((admin) => (
                   <tr key={admin.id} className="hover:bg-surface-subtle transition-all duration-150">
                     <td className="whitespace-nowrap px-6 py-4.5 text-sm font-bold text-text-main">
                       {admin.email}
@@ -236,7 +270,7 @@ export default function AdminsManagement() {
                     <td className="px-6 py-4.5 text-sm text-text-muted font-medium">
                       {admin.assignments && admin.assignments.length > 0 ? (
                         <div className="flex flex-wrap gap-2">
-                          {admin.assignments.map((asm: any, idx: number) => (
+                          {admin.assignments.map((asm, idx) => (
                             <span
                               key={idx}
                               className="inline-flex items-center rounded-lg bg-accent-soft border border-accent-line px-2.5 py-1 text-xs font-bold text-accent-ink"
@@ -383,11 +417,13 @@ export default function AdminsManagement() {
               <h3 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-2.5">Assigned Dashboards</h3>
               <div className="border border-card-border bg-surface-subtle rounded-2xl overflow-hidden divide-y divide-card-border">
                 {adminAssignments.length > 0 ? (
-                  adminAssignments.map((asm: any) => {
-                    let perms: any = {};
+                  adminAssignments.map((asm) => {
+                    let perms: ParsedPermissions = {};
                     try {
-                      perms = JSON.parse(asm.permissionsJson);
-                    } catch (e) {}
+                      perms = JSON.parse(asm.permissionsJson) as ParsedPermissions;
+                    } catch {
+                      perms = {};
+                    }
 
                     return (
                       <div key={asm.id} className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
@@ -452,9 +488,9 @@ export default function AdminsManagement() {
                     className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-3.5 text-text-main focus:border-accent sm:text-sm"
                   >
                     <option value="">-- Choose Dashboard --</option>
-                    {dashboards?.map((db: any) => {
+                    {dashboards?.map((db) => {
                       // Filter out dashboards that are already assigned
-                      const isAssigned = adminAssignments.some((asm: any) => asm.dashboardId === db.id);
+                      const isAssigned = adminAssignments.some(asm => asm.dashboardId === db.id);
                       if (isAssigned) return null;
                       return (
                         <option key={db.id} value={db.id}>{db.name}</option>

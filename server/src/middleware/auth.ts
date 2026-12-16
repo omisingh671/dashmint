@@ -1,5 +1,6 @@
 import { Response, NextFunction, Request } from 'express';
 import jwt from 'jsonwebtoken';
+import { z } from 'zod';
 import prisma from '../lib/prisma.js';
 import { GlobalRole } from '@prisma/client';
 import { getSecret } from '../lib/secrets.js';
@@ -58,14 +59,48 @@ export function requireGlobalRole(roles: GlobalRole[]) {
 
 type DashboardAction = 'read' | 'export' | 'detail';
 
-export function readDashboardPermissions(permissionsJson: string): Record<DashboardAction, boolean> | null {
+export const rowFilterPolicySchema = z.object({
+  table: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_]+$/),
+  field: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_]+$/),
+  operator: z.enum(['equals', 'notEquals', 'in']),
+  value: z.union([z.string().min(1).max(200), z.array(z.string().min(1).max(200)).min(1).max(50)])
+}).strict();
+
+export type RowFilterPolicy = z.infer<typeof rowFilterPolicySchema>;
+
+export function readDashboardPermissions(permissionsJson: string): (Record<DashboardAction, boolean> & { rowFilters: RowFilterPolicy[] }) | null {
   try {
     const permissions = JSON.parse(permissionsJson);
     const read = permissions?.read === true;
-    return { read, export: permissions?.export === true, detail: read && (!Object.hasOwn(permissions, 'detail') || permissions.detail === true) };
+    const rawFilters = Array.isArray(permissions?.rowFilters) ? permissions.rowFilters : [];
+    const rowFilters: RowFilterPolicy[] = [];
+    for (const candidate of rawFilters) {
+      const parsed = rowFilterPolicySchema.safeParse(candidate);
+      if (parsed.success) rowFilters.push(parsed.data);
+    }
+    return {
+      read,
+      export: permissions?.export === true,
+      detail: read && (!Object.hasOwn(permissions, 'detail') || permissions.detail === true),
+      rowFilters
+    };
   } catch {
     return null;
   }
+}
+
+export async function getDashboardRowFiltersForUser(
+  userId: string,
+  globalRole: GlobalRole,
+  dashboardId: string
+): Promise<RowFilterPolicy[]> {
+  if (globalRole === GlobalRole.SUPER_ADMIN) return [];
+  const assignment = await prisma.dashboardAssignment.findUnique({
+    where: { userId_dashboardId: { userId, dashboardId } },
+    select: { permissionsJson: true }
+  });
+  if (!assignment) return [];
+  return readDashboardPermissions(assignment.permissionsJson)?.rowFilters ?? [];
 }
 
 export function requireDashboardAccess(action: DashboardAction, ...additionalActions: DashboardAction[]) {

@@ -3,9 +3,16 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { Check, AlertCircle, Shield, Users, FileSpreadsheet, Trash2, Search } from 'lucide-react';
+import { Check, AlertCircle, Shield, Users, FileSpreadsheet, Trash2, Search, Filter, Plus } from 'lucide-react';
 import api from '@/lib/api';
-import { getApiErrorMessage } from '@/lib/types';
+import { getApiErrorMessage, type SchemaModelMeta } from '@/lib/types';
+
+interface RowFilterPolicyItem {
+  table: string;
+  field: string;
+  operator: 'equals' | 'notEquals' | 'in';
+  value: string | string[];
+}
 
 interface AdminUserRow {
   id: string;
@@ -24,6 +31,7 @@ interface DashboardPermissions {
   read: boolean;
   detail: boolean;
   export: boolean;
+  rowFilters?: RowFilterPolicyItem[];
 }
 
 interface ReportSummaryRow {
@@ -47,7 +55,8 @@ function parsePerms(raw: string | undefined): DashboardPermissions {
     return {
       read,
       detail: read && !!parsed.detail,
-      export: read && !!parsed.export
+      export: read && !!parsed.export,
+      rowFilters: Array.isArray(parsed.rowFilters) ? parsed.rowFilters : []
     };
   } catch {
     return { read: false, detail: false, export: false };
@@ -59,6 +68,17 @@ export default function AccessTab({ dashboardId }: { dashboardId: string }) {
   const [search, setSearch] = useState('');
   const [bannerMsg, setBannerMsg] = useState('');
   const [bannerErr, setBannerErr] = useState('');
+  const [rlsAdminId, setRlsAdminId] = useState<string | null>(null);
+  const [rlsTable, setRlsTable] = useState('');
+  const [rlsField, setRlsField] = useState('');
+  const [rlsOperator, setRlsOperator] = useState<'equals' | 'notEquals' | 'in'>('equals');
+  const [rlsValue, setRlsValue] = useState('');
+
+  const { data: dashMeta } = useQuery<{ models?: SchemaModelMeta[] }>({
+    queryKey: ['dashboard', dashboardId],
+    queryFn: () => api.get<{ models?: SchemaModelMeta[] }>(`/dashboards/${dashboardId}`).then(r => r.data)
+  });
+  const visibleModels = useMemo(() => (dashMeta?.models ?? []).filter(m => m.isVisible), [dashMeta?.models]);
 
   const { data: admins = [], isLoading: loadingAdmins } = useQuery<AdminUserRow[]>({
     queryKey: ['admins'],
@@ -264,7 +284,7 @@ export default function AccessTab({ dashboardId }: { dashboardId: string }) {
                             if (e.target.checked) {
                               saveDashAccessMutation.mutate({
                                 userId: admin.id,
-                                permissions: { read: true, detail: perms.detail, export: perms.export }
+                                permissions: { read: true, detail: perms.detail, export: perms.export, rowFilters: perms.rowFilters }
                               });
                             } else if (asm) {
                               revokeDashAccessMutation.mutate(asm.id);
@@ -282,7 +302,7 @@ export default function AccessTab({ dashboardId }: { dashboardId: string }) {
                           onChange={(e) =>
                             saveDashAccessMutation.mutate({
                               userId: admin.id,
-                              permissions: { read: true, detail: e.target.checked, export: perms.export }
+                              permissions: { read: true, detail: e.target.checked, export: perms.export, rowFilters: perms.rowFilters }
                             })
                           }
                           className="h-4 w-4 rounded border-card-border text-accent cursor-pointer disabled:opacity-40"
@@ -297,23 +317,40 @@ export default function AccessTab({ dashboardId }: { dashboardId: string }) {
                           onChange={(e) =>
                             saveDashAccessMutation.mutate({
                               userId: admin.id,
-                              permissions: { read: true, detail: perms.detail, export: e.target.checked }
+                              permissions: { read: true, detail: perms.detail, export: e.target.checked, rowFilters: perms.rowFilters }
                             })
                           }
                           className="h-4 w-4 rounded border-card-border text-accent cursor-pointer disabled:opacity-40"
                         />
                       </td>
-                      <td className="py-3.5 pl-3 text-right">
+                      <td className="py-3.5 pl-3 text-right space-x-2">
                         {assigned && asm ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => revokeDashAccessMutation.mutate(asm.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-danger-line bg-card-bg px-2.5 py-1 text-[11px] font-bold text-danger-ink hover:bg-danger-soft cursor-pointer disabled:opacity-50"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            Revoke
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextOpen = rlsAdminId === admin.id ? null : admin.id;
+                                setRlsAdminId(nextOpen);
+                                if (nextOpen && !rlsTable && visibleModels[0]) {
+                                  setRlsTable(visibleModels[0].name);
+                                  setRlsField(visibleModels[0].fields.find(f => f.isVisible)?.name || '');
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-card-border bg-card-bg px-2.5 py-1 text-[11px] font-bold text-text-main hover:bg-surface-subtle cursor-pointer"
+                            >
+                              <Filter className="h-3 w-3 text-accent" />
+                              Row Filters ({perms.rowFilters?.length ?? 0})
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => revokeDashAccessMutation.mutate(asm.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-danger-line bg-card-bg px-2.5 py-1 text-[11px] font-bold text-danger-ink hover:bg-danger-soft cursor-pointer disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Revoke
+                            </button>
+                          </>
                         ) : (
                           <button
                             type="button"
@@ -337,6 +374,133 @@ export default function AccessTab({ dashboardId }: { dashboardId: string }) {
             </table>
           </div>
         )}
+        {rlsAdminId && (() => {
+          const admin = admins.find(a => a.id === rlsAdminId);
+          const asm = dashAssignmentByUser.get(rlsAdminId);
+          if (!admin || !asm) return null;
+          const perms = parsePerms(asm.permissionsJson);
+          const currentFilters = perms.rowFilters ?? [];
+          const activeTable = rlsTable || visibleModels[0]?.name || '';
+          const tableFields = (visibleModels.find(m => m.name === activeTable)?.fields ?? []).filter(f => f.isVisible);
+          const activeField = tableFields.some(f => f.name === rlsField) ? rlsField : (tableFields[0]?.name || '');
+
+          return (
+            <div className="rounded-xl border border-accent-line bg-surface-subtle p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold text-text-main">
+                    Row-Level Security Filters for {admin.email}
+                  </h3>
+                  <p className="text-[11px] text-text-muted">
+                    Restrict every chart, drill-through, table browse, and CSV export on this dashboard to matching rows.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRlsAdminId(null)}
+                  className="text-xs font-semibold text-text-muted hover:text-text-main cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+
+              {currentFilters.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {currentFilters.map((rf, idx) => (
+                    <span
+                      key={`${rf.table}.${rf.field}.${idx}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-card-border bg-card-bg px-2.5 py-1 font-mono text-[11px] text-text-main"
+                    >
+                      {rf.table}.{rf.field} {rf.operator} {Array.isArray(rf.value) ? rf.value.join(', ') : rf.value}
+                      <button
+                        type="button"
+                        aria-label="Remove row filter"
+                        onClick={() => {
+                          const next = currentFilters.filter((_, i) => i !== idx);
+                          saveDashAccessMutation.mutate({
+                            userId: admin.id,
+                            permissions: { ...perms, read: true, rowFilters: next }
+                          });
+                        }}
+                        className="text-text-muted hover:text-danger-ink cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {visibleModels.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                  <select
+                    aria-label="RLS table"
+                    value={activeTable}
+                    onChange={(e) => {
+                      const t = e.target.value;
+                      setRlsTable(t);
+                      setRlsField((visibleModels.find(m => m.name === t)?.fields ?? []).find(f => f.isVisible)?.name || '');
+                    }}
+                    className="rounded-lg border border-card-border bg-card-bg px-2.5 py-1.5 text-xs"
+                  >
+                    {visibleModels.map(m => <option key={m.name} value={m.name}>{m.name}</option>)}
+                  </select>
+                  <select
+                    aria-label="RLS field"
+                    value={activeField}
+                    onChange={(e) => setRlsField(e.target.value)}
+                    className="rounded-lg border border-card-border bg-card-bg px-2.5 py-1.5 text-xs"
+                  >
+                    {tableFields.map(f => <option key={f.name} value={f.name}>{f.name}</option>)}
+                  </select>
+                  <select
+                    aria-label="RLS operator"
+                    value={rlsOperator}
+                    onChange={(e) => setRlsOperator(e.target.value as 'equals' | 'notEquals' | 'in')}
+                    className="rounded-lg border border-card-border bg-card-bg px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="equals">equals</option>
+                    <option value="notEquals">notEquals</option>
+                    <option value="in">in (comma-separated)</option>
+                  </select>
+                  <input
+                    type="text"
+                    aria-label="RLS value"
+                    value={rlsValue}
+                    onChange={(e) => setRlsValue(e.target.value)}
+                    placeholder={rlsOperator === 'in' ? 'val1, val2' : 'Exact value'}
+                    className="rounded-lg border border-card-border bg-card-bg px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !activeTable || !activeField || !rlsValue.trim()}
+                    onClick={() => {
+                      const parsedVal = rlsOperator === 'in'
+                        ? rlsValue.split(',').map(v => v.trim()).filter(Boolean)
+                        : rlsValue.trim();
+                      if (Array.isArray(parsedVal) && parsedVal.length === 0) return;
+                      saveDashAccessMutation.mutate({
+                        userId: admin.id,
+                        permissions: {
+                          ...perms,
+                          read: true,
+                          rowFilters: [
+                            ...currentFilters,
+                            { table: activeTable, field: activeField, operator: rlsOperator, value: parsedVal }
+                          ]
+                        }
+                      });
+                      setRlsValue('');
+                    }}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-on-accent hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Add Rule
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       <div className="rounded-2xl border border-card-border bg-card-bg p-6 shadow-xs space-y-4">

@@ -37,10 +37,11 @@ model DataSource {
   sslEnabled     Boolean         @default(false)
   domainHint        String?         @default("auto")
   currencySymbol    String          @default("$")
-  aiExternalConsent Boolean         @default(false)
-  domainContext     String?         @db.LongText
-  rulesetJson       Json?
-  lastSyncedAt      DateTime?
+  aiExternalConsent       Boolean         @default(false)
+  domainContext           String?         @db.LongText
+  rulesetJson             Json?
+  restrictedSqlPolicyJson String?         @db.LongText
+  lastSyncedAt            DateTime?
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
   dashboards   Dashboard[]
@@ -160,8 +161,25 @@ model Dashboard {
   pages           DashboardPage[]
   revisions       DashboardRevision[]
   recommendations DashboardRecommendation[]
+  savedViews      DashboardSavedView[]
 
   @@map("dashboards")
+}
+
+model DashboardSavedView {
+  id          String    @id @default(uuid())
+  dashboardId String
+  dashboard   Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  pageId      String
+  name        String    @db.VarChar(80)
+  stateJson   Json
+  isShared    Boolean   @default(false)
+  createdById String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([dashboardId, pageId, createdById, name])
+  @@map("dashboard_saved_views")
 }
 
 model DashboardAssignment {

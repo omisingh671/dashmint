@@ -142,6 +142,7 @@ export interface WidgetRuntimeParams {
   sortOrder?: 'ASC' | 'DESC';
   slicers?: WidgetFilter[];
   crossFilters?: WidgetFilter[];
+  rowFilters?: WidgetFilter[];
   includeTotal?: boolean;
   includeComparison?: boolean;
   widgetType?: string;
@@ -441,8 +442,9 @@ async function runWidgetQuery(
         format: definition.currencyCode && !definition.denominator ? 'currency' : 'number' }]
     };
   }
-  let runtimeFilters = [...(runtime.slicers || []), ...(runtime.crossFilters || [])];
-  const systemRulesetFilters = new Set<WidgetFilter>();
+  const rowFilterEntries: WidgetFilter[] = (runtime.rowFilters ?? []).map(rf => ({ ...rf }));
+  let runtimeFilters = [...(runtime.slicers || []), ...(runtime.crossFilters || []), ...rowFilterEntries];
+  const systemRulesetFilters = new Set<WidgetFilter>(rowFilterEntries);
   const filterContext: WidgetFilterContext = { authoredSql: Boolean(config.customSql?.trim()), entries: [] };
   const sourceFor = (filter: WidgetFilter): WidgetFilterTrace['source'] => {
     if (systemRulesetFilters.has(filter)) return 'system';

@@ -488,4 +488,105 @@ router.post(
   }
 );
 
+const savedViewStateSchema = z.object({
+  dateRange: z.object({
+    preset: z.enum(['all', '7d', '30d', '90d', 'ytd', 'custom']),
+    from: z.string().optional(),
+    to: z.string().optional()
+  }),
+  roleDateRanges: z.record(z.string(), z.object({ from: z.string(), to: z.string() })).default({}),
+  dropdownSelections: z.record(z.string(), z.array(z.string())).default({})
+}).strict();
+
+// GET /api/pages/views/:dashboardId/:pageId - Load personal + shared saved filter views
+router.get(
+  '/views/:dashboardId/:pageId',
+  requireDashboardAccess('read'),
+  async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+    const { dashboardId, pageId } = req.params;
+    try {
+      const views = await prisma.dashboardSavedView.findMany({
+        where: {
+          dashboardId,
+          pageId,
+          OR: [{ createdById: req.user!.id }, { isShared: true }]
+        },
+        orderBy: [{ isShared: 'desc' }, { updatedAt: 'desc' }]
+      });
+      return res.json(views);
+    } catch (error) {
+      console.error('Fetch saved views error:', error);
+      return res.status(500).json({ error: 'Failed to load saved views' });
+    }
+  }
+);
+
+// POST /api/pages/views - Save or update a personal or shared filter view
+router.post(
+  '/views',
+  requireDashboardAccess('read'),
+  async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+    const schema = z.object({
+      dashboardId: z.string().min(1),
+      pageId: z.string().min(1),
+      name: z.string().trim().min(1).max(80),
+      state: savedViewStateSchema,
+      isShared: z.boolean().optional()
+    }).strict();
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Provide a valid saved view name and filter state.' });
+    }
+    const { dashboardId, pageId, name, state, isShared } = parsed.data;
+    const shareView = Boolean(isShared && req.user!.globalRole === GlobalRole.SUPER_ADMIN);
+    try {
+      const page = await prisma.dashboardPage.findFirst({ where: { id: pageId, dashboardId } });
+      if (!page) return res.status(404).json({ error: 'Dashboard page not found' });
+
+      const saved = await prisma.dashboardSavedView.upsert({
+        where: {
+          dashboardId_pageId_createdById_name: {
+            dashboardId,
+            pageId,
+            createdById: req.user!.id,
+            name
+          }
+        },
+        update: {
+          stateJson: state,
+          isShared: shareView
+        },
+        create: {
+          dashboardId,
+          pageId,
+          name,
+          stateJson: state,
+          isShared: shareView,
+          createdById: req.user!.id
+        }
+      });
+      return res.status(201).json(saved);
+    } catch (error) {
+      console.error('Save filter view error:', error);
+      return res.status(500).json({ error: 'Failed to save filter view' });
+    }
+  }
+);
+
+// DELETE /api/pages/views/:viewId - Delete a saved filter view (owner or SUPER_ADMIN)
+router.delete('/views/:viewId', async (req: AuthenticatedRequest, res: Response): Promise<any> => {
+  try {
+    const view = await prisma.dashboardSavedView.findUnique({ where: { id: req.params.viewId } });
+    if (!view) return res.status(404).json({ error: 'Saved view not found' });
+    if (view.createdById !== req.user!.id && req.user!.globalRole !== GlobalRole.SUPER_ADMIN) {
+      return res.status(403).json({ error: 'You can only delete your own saved views.' });
+    }
+    await prisma.dashboardSavedView.delete({ where: { id: view.id } });
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('Delete saved view error:', error);
+    return res.status(500).json({ error: 'Failed to delete saved view' });
+  }
+});
+
 export default router;

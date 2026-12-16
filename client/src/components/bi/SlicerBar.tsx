@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import {
   Bookmark,
@@ -171,9 +171,22 @@ function DropdownSlicer({ dashboardId, pageId, slicer }: DropdownSlicerProps) {
 interface FilterBookmark {
   id: string;
   name: string;
+  isShared?: boolean;
+  serverSynced?: boolean;
   dateRange: DateRangeState;
   roleDateRanges: Record<string, { from: string; to: string }>;
   dropdownSelections: Record<string, string[]>;
+}
+
+interface ServerSavedViewRow {
+  id: string;
+  name: string;
+  isShared: boolean;
+  stateJson: {
+    dateRange: DateRangeState;
+    roleDateRanges: Record<string, { from: string; to: string }>;
+    dropdownSelections: Record<string, string[]>;
+  };
 }
 
 function readSavedBookmarks(storageKey: string): FilterBookmark[] {
@@ -201,6 +214,7 @@ interface SlicerBarProps {
   pageId: string;
   slicers: SlicerConfig[];
   hasPageCrossFilter: boolean;
+  isSuperAdmin?: boolean;
   filterNotice?: string | null;
   onDismissNotice?: () => void;
   onResetNotice?: (message: string) => void;
@@ -220,6 +234,7 @@ export default function SlicerBar({
   pageId,
   slicers,
   hasPageCrossFilter,
+  isSuperAdmin = false,
   filterNotice,
   onDismissNotice,
   onResetNotice
@@ -236,12 +251,69 @@ export default function SlicerBar({
   const clearCrossFilter = useBiFilterStore((s) => s.clearCrossFilter);
   const resetAllFilters = useBiFilterStore((s) => s.resetAllFilters);
 
+  const queryClient = useQueryClient();
   const storageKey = `dashmint:bookmarks:${dashboardId}:${pageId}`;
-  const [bookmarks, setBookmarks] = useState<FilterBookmark[]>(() => readSavedBookmarks(storageKey));
+  const [localBookmarks, setLocalBookmarks] = useState<FilterBookmark[]>(() => readSavedBookmarks(storageKey));
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [bookmarkName, setBookmarkName] = useState('');
+  const [shareWithTeam, setShareWithTeam] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const bookmarkRef = useRef<HTMLDivElement | null>(null);
+
+  const serverViewsQuery = useQuery<ServerSavedViewRow[]>({
+    queryKey: ['saved-views', dashboardId, pageId],
+    queryFn: () => api.get<ServerSavedViewRow[]>(`/pages/views/${dashboardId}/${pageId}`).then(res => res.data),
+    staleTime: 60_000,
+    retry: false
+  });
+
+  const serverBookmarks: FilterBookmark[] = (serverViewsQuery.data ?? []).map(row => ({
+    id: row.id,
+    name: row.name,
+    isShared: row.isShared,
+    serverSynced: true,
+    dateRange: row.stateJson?.dateRange ?? { preset: 'all' },
+    roleDateRanges: row.stateJson?.roleDateRanges ?? {},
+    dropdownSelections: row.stateJson?.dropdownSelections ?? {}
+  }));
+  const serverNames = new Set(serverBookmarks.map(b => b.name.toLowerCase()));
+  const bookmarks: FilterBookmark[] = [
+    ...serverBookmarks,
+    ...localBookmarks.filter(b => !serverNames.has(b.name.toLowerCase()))
+  ];
+
+  const saveViewMutation = useMutation({
+    mutationFn: (payload: { name: string; isShared: boolean }) =>
+      api.post<ServerSavedViewRow>('/pages/views', {
+        dashboardId,
+        pageId,
+        name: payload.name,
+        isShared: payload.isShared,
+        state: {
+          dateRange,
+          roleDateRanges,
+          dropdownSelections
+        }
+      }).then(res => res.data),
+    onSuccess: (saved) => {
+      queryClient.invalidateQueries({ queryKey: ['saved-views', dashboardId, pageId] });
+      const filteredLocal = localBookmarks.filter(b => b.name.toLowerCase() !== saved.name.toLowerCase());
+      if (filteredLocal.length !== localBookmarks.length) {
+        setLocalBookmarks(filteredLocal);
+        writeSavedBookmarks(storageKey, filteredLocal);
+      }
+      setBookmarkName('');
+      setShareWithTeam(false);
+      onResetNotice?.(`Saved view "${saved.name}"${saved.isShared ? ' (shared with team)' : ''}.`);
+    }
+  });
+
+  const deleteViewMutation = useMutation({
+    mutationFn: (viewId: string) => api.delete(`/pages/views/${viewId}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['saved-views', dashboardId, pageId] });
+    }
+  });
 
   useEffect(() => {
     if (!bookmarksOpen) return;
@@ -278,19 +350,26 @@ export default function SlicerBar({
     e.preventDefault();
     const label = bookmarkName.trim();
     if (!label) return;
-    const next: FilterBookmark[] = [
-      ...bookmarks.filter(b => b.name.toLowerCase() !== label.toLowerCase()),
+    saveViewMutation.mutate(
+      { name: label, isShared: isSuperAdmin && shareWithTeam },
       {
-        id: `${Date.now()}`,
-        name: label,
-        dateRange,
-        roleDateRanges,
-        dropdownSelections
+        onError: () => {
+          const next: FilterBookmark[] = [
+            ...localBookmarks.filter(b => b.name.toLowerCase() !== label.toLowerCase()),
+            {
+              id: `${Date.now()}`,
+              name: label,
+              dateRange,
+              roleDateRanges,
+              dropdownSelections
+            }
+          ];
+          setLocalBookmarks(next);
+          writeSavedBookmarks(storageKey, next);
+          setBookmarkName('');
+        }
       }
-    ];
-    setBookmarks(next);
-    writeSavedBookmarks(storageKey, next);
-    setBookmarkName('');
+    );
   };
 
   const handleApplyBookmark = (bm: FilterBookmark) => {
@@ -310,9 +389,13 @@ export default function SlicerBar({
     onResetNotice?.(`Applied saved view "${bm.name}".`);
   };
 
-  const handleDeleteBookmark = (id: string) => {
-    const next = bookmarks.filter(b => b.id !== id);
-    setBookmarks(next);
+  const handleDeleteBookmark = (bm: FilterBookmark) => {
+    if (bm.serverSynced) {
+      deleteViewMutation.mutate(bm.id);
+      return;
+    }
+    const next = localBookmarks.filter(b => b.id !== bm.id);
+    setLocalBookmarks(next);
     writeSavedBookmarks(storageKey, next);
   };
 
@@ -451,13 +534,18 @@ export default function SlicerBar({
                           <button
                             type="button"
                             onClick={() => handleApplyBookmark(bm)}
-                            className="flex-1 text-left font-bold text-text-main hover:text-accent truncate cursor-pointer"
+                            className="flex-1 text-left font-bold text-text-main hover:text-accent truncate cursor-pointer flex items-center gap-1.5"
                           >
-                            {bm.name}
+                            <span className="truncate">{bm.name}</span>
+                            {bm.isShared && (
+                              <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[9px] font-bold uppercase text-accent-ink shrink-0">
+                                Shared
+                              </span>
+                            )}
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDeleteBookmark(bm.id)}
+                            onClick={() => handleDeleteBookmark(bm)}
                             aria-label={`Delete view ${bm.name}`}
                             className="p-1 text-text-muted hover:text-danger cursor-pointer"
                           >
@@ -467,22 +555,35 @@ export default function SlicerBar({
                       ))}
                     </ul>
                   )}
-                  <form onSubmit={handleSaveBookmark} className="flex gap-1.5 border-t border-card-border pt-2.5">
-                    <input
-                      type="text"
-                      value={bookmarkName}
-                      onChange={(e) => setBookmarkName(e.target.value)}
-                      placeholder="Name current filters..."
-                      maxLength={40}
-                      className="flex-1 rounded-lg border border-card-border bg-surface-subtle px-2.5 py-1.5 text-xs text-text-main"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!bookmarkName.trim()}
-                      className="rounded-lg bg-accent px-2.5 py-1.5 text-xs font-bold text-on-accent disabled:opacity-50 cursor-pointer"
-                    >
-                      Save
-                    </button>
+                  <form onSubmit={handleSaveBookmark} className="space-y-2 border-t border-card-border pt-2.5">
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={bookmarkName}
+                        onChange={(e) => setBookmarkName(e.target.value)}
+                        placeholder="Name current filters..."
+                        maxLength={40}
+                        className="flex-1 rounded-lg border border-card-border bg-surface-subtle px-2.5 py-1.5 text-xs text-text-main"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!bookmarkName.trim() || saveViewMutation.isPending}
+                        className="rounded-lg bg-accent px-2.5 py-1.5 text-xs font-bold text-on-accent disabled:opacity-50 cursor-pointer"
+                      >
+                        {saveViewMutation.isPending ? 'Saving...' : 'Save'}
+                      </button>
+                    </div>
+                    {isSuperAdmin && (
+                      <label className="flex items-center gap-1.5 text-[11px] font-medium text-text-muted cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={shareWithTeam}
+                          onChange={(e) => setShareWithTeam(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-card-border text-accent"
+                        />
+                        Share with all dashboard viewers
+                      </label>
+                    )}
                   </form>
                 </div>
               )}

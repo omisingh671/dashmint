@@ -1,9 +1,17 @@
 import { Router, Response } from 'express';
+import { z } from 'zod';
 import prisma from '../lib/prisma.js';
-import { authenticateToken, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
+import { authenticateToken, requireGlobalRole, rowFilterPolicySchema, AuthenticatedRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/audit.js';
 import { GlobalRole } from '@prisma/client';
 import { authorizedQueryCache } from '../services/queryCache.js';
+
+const assignmentPermissionsSchema = z.object({
+  read: z.boolean().default(true),
+  export: z.boolean().default(false),
+  detail: z.boolean().default(true),
+  rowFilters: z.array(rowFilterPolicySchema).max(20).optional()
+});
 
 const router = Router();
 
@@ -46,8 +54,18 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<any> 
     return res.status(400).json({ error: 'userId and dashboardId are required' });
   }
 
-  // permissions should be like { read: true, export: false }
-  const permissionsJson = JSON.stringify(permissions || { read: true, export: false });
+  let normalizedPermissions: z.infer<typeof assignmentPermissionsSchema>;
+  if (permissions !== undefined) {
+    const parsed = assignmentPermissionsSchema.safeParse(permissions);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid permissions payload' });
+    }
+    normalizedPermissions = parsed.data;
+  } else {
+    normalizedPermissions = { read: true, export: false, detail: true };
+  }
+
+  const permissionsJson = JSON.stringify(normalizedPermissions);
 
   try {
     // Verify target user is an ADMIN

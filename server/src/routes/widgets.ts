@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import { GlobalRole } from '@prisma/client';
 import { z } from 'zod';
-import { authenticateToken, requireDashboardAccess, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
+import { authenticateToken, getDashboardRowFiltersForUser, requireDashboardAccess, requireGlobalRole, AuthenticatedRequest } from '../middleware/auth.js';
 import prisma from '../lib/prisma.js';
 import {
   executeWidgetQuery, getSlicerDistinctValues, loadDashboardWidgetMetadata, prepareWidgetCsv, previewWidgetSql, WidgetFilterApplicabilityError,
@@ -190,14 +190,15 @@ router.post('/query', requireDashboardAccess('read'), async (req: AuthenticatedR
   const abort = attachRequestAbort(res);
   try {
     const { dashboardId, pageId, widgetId, runtime } = parsed.data;
-    const [pageObj, metadata, permissionsKey] = await Promise.all([
+    const [pageObj, metadata, permissionsKey, rowFilters] = await Promise.all([
       loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN),
       loadDashboardWidgetMetadata(dashboardId),
-      resolvePrincipalPolicyKey(req, dashboardId)
+      resolvePrincipalPolicyKey(req, dashboardId),
+      getDashboardRowFiltersForUser(req.user!.id, req.user!.globalRole, dashboardId)
     ]);
     const saved = resolveSavedWidget(pageObj, widgetId, runtime);
     const result = await executeCachedSavedWidget(
-      req, dashboardId, pageId, widgetId, permissionsKey, metadata, saved.queryConfig, { ...saved.runtime, signal: abort.signal }
+      req, dashboardId, pageId, widgetId, permissionsKey, metadata, saved.queryConfig, { ...saved.runtime, rowFilters, signal: abort.signal }
     );
     return res.set('Cache-Control', 'no-store').json(result);
   } catch (error) {
@@ -216,15 +217,16 @@ router.post('/query-batch', requireDashboardAccess('read'), async (req: Authenti
   const { dashboardId, pageId, widgets, runtime } = parsed.data;
   const abort = attachRequestAbort(res);
   try {
-    const [page, metadata, permissionsKey] = await Promise.all([
+    const [page, metadata, permissionsKey, rowFilters] = await Promise.all([
       loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN),
       loadDashboardWidgetMetadata(dashboardId),
-      resolvePrincipalPolicyKey(req, dashboardId)
+      resolvePrincipalPolicyKey(req, dashboardId),
+      getDashboardRowFiltersForUser(req.user!.id, req.user!.globalRole, dashboardId)
     ]);
     const results = await executeBatch(req, widgets, widget => {
       const saved = resolveSavedWidget(page, widget.id, { ...runtime, ...widget.runtime });
       return executeCachedSavedWidget(
-        req, dashboardId, pageId, widget.id, permissionsKey, metadata, saved.queryConfig, { ...saved.runtime, signal: abort.signal }
+        req, dashboardId, pageId, widget.id, permissionsKey, metadata, saved.queryConfig, { ...saved.runtime, rowFilters, signal: abort.signal }
       );
     });
     if (abort.signal.aborted && (res.writableEnded || res.destroyed)) return;
@@ -258,12 +260,12 @@ router.post('/export', requireDashboardAccess('export', 'read'), async (req: Aut
   if (!parsed.success) return res.status(400).json({ error: 'Supply a dashboard, page and saved widget ID.' });
   try {
     const { dashboardId, pageId, widgetId, runtime } = parsed.data;
-    const saved = resolveSavedWidget(
-      await loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN),
-      widgetId,
-      runtime
-    );
-    await exportWidget(req, res, dashboardId, saved.title, saved.queryConfig, saved.runtime);
+    const [savedPageObj, rowFilters] = await Promise.all([
+      loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN),
+      getDashboardRowFiltersForUser(req.user!.id, req.user!.globalRole, dashboardId)
+    ]);
+    const saved = resolveSavedWidget(savedPageObj, widgetId, runtime);
+    await exportWidget(req, res, dashboardId, saved.title, saved.queryConfig, { ...saved.runtime, rowFilters });
   } catch (error) {
     return failure(req, res, error, 'Could not export this saved widget. Try refreshing the dashboard.');
   }
@@ -278,11 +280,15 @@ router.post('/drill-through', requireDashboardAccess('detail', 'read'), async (r
   if (!parsed.success) return res.status(400).json({ error: 'Supply a dashboard, page, and saved widget ID for drill-through.' });
   try {
     const { dashboardId, pageId, widgetId, runtime, clickedValue, page: pageNum, limit } = parsed.data;
-    const savedPageObj = await loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN);
+    const [savedPageObj, rowFilters] = await Promise.all([
+      loadSavedWidgetPage(dashboardId, pageId, req.user?.globalRole === GlobalRole.SUPER_ADMIN),
+      getDashboardRowFiltersForUser(req.user!.id, req.user!.globalRole, dashboardId)
+    ]);
     const saved = resolveSavedWidget(savedPageObj, widgetId, runtime);
     const detailConfig = await buildDrillThroughDetailConfig(dashboardId, saved.queryConfig, clickedValue);
     const result = await executeVisibleWidget(req, dashboardId, detailConfig, {
       ...saved.runtime,
+      rowFilters,
       widgetType: 'table',
       page: pageNum,
       limit,

@@ -13,6 +13,13 @@ import { relationKey } from './filterPaths.js';
 import { buildRuleSqlCondition, parseDataSourceRuleset, resolveExistsRulesForQuery, resolveRulesetForQuery, validateRequiredGroupBy, type ActiveFilterRule } from './dataSourceRuleset.js';
 
 
+interface RowFilterInput {
+  table: string;
+  field: string;
+  operator: 'equals' | 'notEquals' | 'in';
+  value: string | string[];
+}
+
 interface QueryParams {
   asOf?: string;
   snapshotFrom?: string;
@@ -21,6 +28,7 @@ interface QueryParams {
   search?: string;
   sortBy?: string;
   sortOrder?: 'ASC' | 'DESC';
+  rowFilters?: RowFilterInput[];
 }
 
 class ConnectionPoolManager {
@@ -197,9 +205,32 @@ export async function prepareTableRecords(
   }
   const orderByClause = order.length ? `ORDER BY ${order.join(', ')}` : '';
 
-  // 3. Construct search query safely using parameterized criteria
-  let whereClause = '';
+  // 3. Construct search + row-level security query safely using parameterized criteria
+  const whereParts: string[] = [];
   const queryParams: unknown[] = [];
+
+  for (const rf of params.rowFilters ?? []) {
+    if (rf.table !== tableName) continue;
+    if (!allowedColumns.includes(rf.field)) {
+      throw new Error(`Row-level security column '${rf.table}.${rf.field}' is unavailable`);
+    }
+    const colSql = escapeId(rf.field, true);
+    if (rf.operator === 'in') {
+      const vals = Array.isArray(rf.value) ? rf.value : [rf.value];
+      if (vals.length === 0) {
+        whereParts.push('1 = 0');
+      } else {
+        whereParts.push(`${colSql} IN (${vals.map(() => '?').join(', ')})`);
+        queryParams.push(...vals);
+      }
+    } else if (rf.operator === 'notEquals') {
+      whereParts.push(`(${colSql} IS NULL OR ${colSql} <> ?)`);
+      queryParams.push(Array.isArray(rf.value) ? rf.value[0] : rf.value);
+    } else {
+      whereParts.push(`${colSql} = ?`);
+      queryParams.push(Array.isArray(rf.value) ? rf.value[0] : rf.value);
+    }
+  }
 
   if (search) {
     // Search across all visible text/string fields in the model
@@ -217,9 +248,11 @@ export async function prepareTableRecords(
     }
 
     if (searchConditions.length > 0) {
-      whereClause = `WHERE ${searchConditions.join(' OR ')}`;
+      whereParts.push(`(${searchConditions.join(' OR ')})`);
     }
   }
+
+  const whereClause = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
 
   // 4. Retrieve total count
   const countSql = `SELECT COUNT(*) as total FROM \`${tableName}\` ${whereClause}`;
@@ -566,6 +599,17 @@ export async function prepareReportRecords(report: StructuredReport, params: Que
     if (!built) continue;
     whereConditions.push(built.sql);
     queryParams.push(...built.params);
+  }
+  for (const rf of params.rowFilters ?? []) {
+    if (!joinedTables.has(rf.table)) continue;
+    if (!queryFieldKeys.has(`${rf.table}.${rf.field}`)) {
+      throw new ReportFilterReviewRequired(`Row-level security column '${rf.table}.${rf.field}' is unavailable.`);
+    }
+    const built = buildRuleSqlCondition(rf as ActiveFilterRule);
+    if (built) {
+      whereConditions.push(built.sql);
+      queryParams.push(...built.params);
+    }
   }
   for (const ex of existsPlan.whereExists) {
     whereConditions.push(ex.sql);

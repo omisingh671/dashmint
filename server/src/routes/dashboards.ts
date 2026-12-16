@@ -20,6 +20,7 @@ import { generateAutoDashboard, generateReviewedKpi, listDashboardRevisions, res
 import { dbPoolManager } from '../services/query.js';
 import { encrypt } from '../lib/crypto.js';
 import { checkSourceReplacement, SourceCompatibilityError } from '../services/sourceCompatibility.js';
+import { getRestrictedSqlPolicyStatus } from '../services/restrictedSql.js';
 
 const router = Router();
 
@@ -257,6 +258,9 @@ router.get('/:dashboardId', requireDashboardAccess('read'), async (req: Authenti
       parsedRuleset.requiredGroupBy.length +
       parsedRuleset.enumMappings.length +
       (parsedRuleset.existsRules?.length || 0);
+    const restrictedSqlStatus = dashboard.dataSource
+      ? await getRestrictedSqlPolicyStatus(dashboard.dataSource.id)
+      : { configured: false };
     const safeDataSource = dashboard.dataSource
       ? {
           id: dashboard.dataSource.id,
@@ -270,6 +274,7 @@ router.get('/:dashboardId', requireDashboardAccess('read'), async (req: Authenti
           domainHint: dashboard.dataSource.domainHint,
           currencySymbol: dashboard.dataSource.currencySymbol,
           aiExternalConsent: dashboard.dataSource.aiExternalConsent,
+          restrictedSqlConfigured: restrictedSqlStatus.configured,
           lastSyncedAt: dashboard.dataSource.lastSyncedAt,
           dashboards: dashboard.dataSource.dashboards,
           models: dashboard.dataSource.models,

@@ -27,6 +27,7 @@ import {
   Copy,
   ChevronLeft,
   ChevronRight,
+  Printer,
   X
 } from 'lucide-react';
 import api from '@/lib/api';
@@ -888,10 +889,19 @@ export default function PowerBiCanvas({
               void queryClient.invalidateQueries({ queryKey: ['widget-table-sort', dashboardId] });
             }}
             title="Refresh dashboard data"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-card-bg hover:bg-surface-subtle border border-card-border text-xs font-bold text-text-main shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-card-bg hover:bg-surface-subtle border border-card-border text-xs font-bold text-text-main shadow-xs cursor-pointer print:hidden"
           >
             <RefreshCw className={`h-3.5 w-3.5 text-accent ${isFetching ? 'animate-spin' : ''}`} />
             Refresh
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            title="Print or export visual dashboard as PDF"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-card-bg hover:bg-surface-subtle border border-card-border text-xs font-bold text-text-main shadow-xs cursor-pointer print:hidden"
+          >
+            <Printer className="h-3.5 w-3.5 text-text-muted" />
+            Export PDF
           </button>
         </div>
       </div>
@@ -1296,6 +1306,7 @@ export default function PowerBiCanvas({
               pageId={activePage.id}
               slicers={slicers}
               hasPageCrossFilter={runtimeCrossFilters.length > 0}
+              isSuperAdmin={effectiveSuperAdmin}
               filterNotice={missingPageNotice || filterNotice || privateFilterNotice}
               onDismissNotice={!missingPageNotice && filterNotice ? () => setFilterNotice(null) : undefined}
               onResetNotice={(msg) => setFilterNotice(msg)}

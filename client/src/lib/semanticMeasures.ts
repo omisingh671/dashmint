@@ -199,7 +199,7 @@ export interface DashboardRecommendationItem {
   calculation: string;
   assumptions?: string | null;
   confidence: number;
-  specJson: Record<string, any>;
+  specJson: Record<string, unknown>;
   validationStatus: 'unverified' | 'passed' | 'failed';
   validationNote?: string | null;
   updatedAt: string;

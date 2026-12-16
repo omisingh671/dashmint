@@ -13,6 +13,7 @@ export interface DashboardConfigResponse {
     database: string;
     currencySymbol?: string;
     aiExternalConsent?: boolean;
+    restrictedSqlConfigured?: boolean;
     lastSyncedAt?: string | null;
     dashboards?: Array<{ id: string; name: string }>;
     relations?: TableRelationMeta[];

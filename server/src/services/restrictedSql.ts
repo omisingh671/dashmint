@@ -1,9 +1,14 @@
 import { escapeId, type Pool, type PoolConnection, type RowDataPacket } from 'mysql2';
 import { z } from 'zod';
 import prisma from '../lib/prisma.js';
+import { decrypt, encrypt } from '../lib/crypto.js';
 import { createReadOnlyCustomerPool } from '../lib/customerMysql.js';
 
 const identifier = z.string().regex(/^[A-Za-z0-9_]+$/);
+const policyViewsSchema = z
+  .record(identifier, z.array(identifier).nonempty())
+  .refine(views => Object.keys(views).length > 0, 'At least one approved SQL view with columns is required.');
+
 const policySchema = z.object({
   host: z.string().min(1),
   port: z.number().int().min(1).max(65535),
@@ -11,7 +16,13 @@ const policySchema = z.object({
   sslEnabled: z.boolean(),
   username: z.string().min(1),
   password: z.string().min(1),
-  views: z.record(identifier, z.array(identifier).nonempty()).refine(views => Object.keys(views).length > 0)
+  views: policyViewsSchema
+}).strict();
+
+const dbStoredPolicySchema = z.object({
+  username: z.string().min(1),
+  password: z.string().min(1),
+  views: policyViewsSchema
 }).strict();
 
 type Policy = z.infer<typeof policySchema>;
@@ -35,7 +46,7 @@ export function restrictedSqlError(error: unknown) {
 let policies: Record<string, Policy> | undefined;
 const pools = new Map<string, Pool>();
 
-function getPolicy(sourceId: string) {
+function readEnvPolicies(): Record<string, Policy> {
   if (!policies) {
     try {
       policies = z.record(z.string().uuid(), policySchema).parse(JSON.parse(process.env.DASHMINT_RESTRICTED_SQL_SOURCES ?? '{}'));
@@ -43,9 +54,46 @@ function getPolicy(sourceId: string) {
       throw new RestrictedSqlError('Restricted SQL source configuration is invalid. Ask a super admin to review it.');
     }
   }
-  const policy = policies[sourceId];
-  if (!policy) throw new RestrictedSqlError('This source has no approved SQL connection. Ask a super admin to configure one.');
-  return policy;
+  return policies;
+}
+
+async function readDbPolicy(sourceId: string): Promise<Policy | undefined> {
+  const source = await prisma.dataSource.findUnique({
+    where: { id: sourceId },
+    select: { host: true, port: true, database: true, sslEnabled: true, restrictedSqlPolicyJson: true }
+  });
+  if (!source?.restrictedSqlPolicyJson) return undefined;
+  try {
+    const raw = JSON.parse(decrypt(source.restrictedSqlPolicyJson));
+    const parsed = dbStoredPolicySchema.parse(raw);
+    return policySchema.parse({
+      host: source.host,
+      port: source.port,
+      database: source.database,
+      sslEnabled: source.sslEnabled,
+      username: parsed.username,
+      password: parsed.password,
+      views: parsed.views
+    });
+  } catch {
+    throw new RestrictedSqlError('Saved restricted SQL policy could not be decoded. Ask a super admin to reconfigure it.');
+  }
+}
+
+async function getPolicy(sourceId: string): Promise<Policy> {
+  const envPolicy = readEnvPolicies()[sourceId];
+  if (envPolicy) return envPolicy;
+  const dbPolicy = await readDbPolicy(sourceId);
+  if (dbPolicy) return dbPolicy;
+  throw new RestrictedSqlError('This source has no approved SQL connection. Ask a super admin to configure one.');
+}
+
+async function closeCachedPool(sourceId: string) {
+  const existing = pools.get(sourceId);
+  if (existing) {
+    pools.delete(sourceId);
+    await new Promise<void>(resolve => existing.end(() => resolve()));
+  }
 }
 
 async function validateConnection(connection: PoolConnection, sourceId: string, policy: Policy) {
@@ -86,7 +134,7 @@ async function validateConnection(connection: PoolConnection, sourceId: string, 
 }
 
 export async function acquireRestrictedSqlConnection(sourceId: string, proposed?: SqlSourceLocation) {
-  const policy = getPolicy(sourceId);
+  const policy = await getPolicy(sourceId);
   const source = proposed ?? await prisma.dataSource.findUnique({
     where: { id: sourceId },
     select: { host: true, port: true, database: true, sslEnabled: true, username: true }
@@ -112,6 +160,128 @@ export async function acquireRestrictedSqlConnection(sourceId: string, proposed?
     connection?.destroy();
     throw restrictedSqlError(error) ?? new RestrictedSqlError('The approved SQL connection could not be verified.');
   }
+}
+
+export async function getRestrictedSqlPolicyStatus(sourceId: string) {
+  let envPolicy: Policy | undefined;
+  try {
+    envPolicy = readEnvPolicies()[sourceId];
+  } catch {
+    envPolicy = undefined;
+  }
+  if (envPolicy) {
+    return {
+      configured: true,
+      source: 'env' as const,
+      envLocked: true,
+      username: envPolicy.username,
+      views: envPolicy.views
+    };
+  }
+  try {
+    const dbPolicy = await readDbPolicy(sourceId);
+    if (dbPolicy) {
+      return {
+        configured: true,
+        source: 'database' as const,
+        envLocked: false,
+        username: dbPolicy.username,
+        views: dbPolicy.views
+      };
+    }
+  } catch {
+    return {
+      configured: false,
+      source: 'none' as const,
+      envLocked: false,
+      views: {} as Record<string, string[]>
+    };
+  }
+  return {
+    configured: false,
+    source: 'none' as const,
+    envLocked: false,
+    views: {} as Record<string, string[]>
+  };
+}
+
+export const saveRestrictedSqlPolicyInputSchema = z.object({
+  username: z.string().trim().min(1, 'Restricted SQL MySQL username is required'),
+  password: z.string().optional(),
+  views: policyViewsSchema
+}).strict();
+
+export async function saveRestrictedSqlPolicy(
+  sourceId: string,
+  input: z.infer<typeof saveRestrictedSqlPolicyInputSchema>
+) {
+  const source = await prisma.dataSource.findUnique({
+    where: { id: sourceId },
+    select: { host: true, port: true, database: true, sslEnabled: true, username: true, restrictedSqlPolicyJson: true }
+  });
+  if (!source) throw new Error('Data source not found.');
+  if (input.username === source.username) {
+    throw new RestrictedSqlError('The approved SQL connection must use a separate MySQL account from the main source user.');
+  }
+
+  let effectivePassword = input.password?.trim() ? input.password : '';
+  if (!effectivePassword && source.restrictedSqlPolicyJson) {
+    try {
+      const existing = dbStoredPolicySchema.parse(JSON.parse(decrypt(source.restrictedSqlPolicyJson)));
+      effectivePassword = existing.password;
+    } catch {
+      effectivePassword = '';
+    }
+  }
+  if (!effectivePassword) {
+    throw new RestrictedSqlError('Password is required for the restricted SQL account.');
+  }
+
+  const candidatePolicy = policySchema.parse({
+    host: source.host,
+    port: source.port,
+    database: source.database,
+    sslEnabled: source.sslEnabled,
+    username: input.username,
+    password: effectivePassword,
+    views: input.views
+  });
+
+  const testPool = createReadOnlyCustomerPool({ ...candidatePolicy, user: candidatePolicy.username });
+  let connection: PoolConnection | undefined;
+  try {
+    connection = await new Promise<PoolConnection>((resolve, reject) => {
+      testPool.getConnection((error, acquired) => (error ? reject(error) : resolve(acquired)));
+    });
+    await validateConnection(connection, sourceId, candidatePolicy);
+  } catch (error) {
+    throw restrictedSqlError(error) ?? new RestrictedSqlError(error instanceof Error ? error.message : 'Restricted SQL connection verification failed.');
+  } finally {
+    connection?.destroy();
+    await new Promise<void>(resolve => testPool.end(() => resolve()));
+  }
+
+  await closeCachedPool(sourceId);
+  const encrypted = encrypt(JSON.stringify({
+    username: candidatePolicy.username,
+    password: candidatePolicy.password,
+    views: candidatePolicy.views
+  }));
+  await prisma.dataSource.update({
+    where: { id: sourceId },
+    data: { restrictedSqlPolicyJson: encrypted }
+  });
+
+  return getRestrictedSqlPolicyStatus(sourceId);
+}
+
+export async function clearRestrictedSqlPolicy(sourceId: string) {
+  await closeCachedPool(sourceId);
+  await prisma.dataSource.update({
+    where: { id: sourceId },
+    data: { restrictedSqlPolicyJson: null }
+  });
+  return getRestrictedSqlPolicyStatus(sourceId);
 }
 
 export async function withRestrictedSql<T>(sourceId: string, execute: (connection: ReturnType<PoolConnection['promise']>) => Promise<T>, proposed?: SqlSourceLocation) {

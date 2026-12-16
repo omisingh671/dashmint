@@ -11,6 +11,7 @@
     "prisma:db-push": "prisma db push",
     "prisma:studio": "prisma studio",
     "db:seed": "tsx src/seed.ts",
+    "test": "node --env-file=.env --test --test-concurrency=1 test/dashboard-recovery.test.mjs test/datasource-ruleset-recalibration.test.mjs test/non-monetary-and-soft-delete.test.mjs test/phase2-schema-and-parser.test.mjs test/phase3a-ai-guardrails-and-profiling.test.mjs test/phase3b-semantic-understanding.test.mjs test/phase3c-recommendations-and-drafts.test.mjs test/phase3d-drilldown-and-unseen-schemas.test.mjs test/phase4-scale-and-readiness.test.mjs test/production-startup.test.mjs",
     "test:reports": "node --test test/report-workflows.test.mjs"
   },
   "dependencies": {

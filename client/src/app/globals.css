@@ -2,9 +2,9 @@
 @import "./themes.css";
 
 @theme inline {
-  --font-sans: var(--font-plus-jakarta-sans), system-ui, sans-serif;
-  --font-display: var(--font-plus-jakarta-sans), system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+  --font-sans: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --color-surface-subtle: var(--surface-subtle);
   --color-surface-hover: var(--surface-hover);
   --color-line-strong: var(--line-strong);

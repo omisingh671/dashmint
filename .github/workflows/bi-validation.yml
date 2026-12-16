@@ -39,6 +39,8 @@ jobs:
       - run: npm run build --workspace=server
       - run: npm exec --workspace=client -- tsc --noEmit --incremental false
       - run: npm run check:tailwind --workspace=client
+      - run: npm run lint --workspace=client
+      - run: npm run build --workspace=client
       - name: Seed the disposable database
         run: |
           node --input-type=module <<'JS'
@@ -54,6 +56,7 @@ jobs:
           JS
           npm run prisma:db-push --workspace=server
           npm run db:seed --workspace=server
+      - run: npm test --workspace=server
       - name: Run the MySQL report workflow
         run: |
           export DASHMINT_RESTRICTED_SQL_SOURCES="$(node server/test/restricted-sql-fixture.mjs 13389)"

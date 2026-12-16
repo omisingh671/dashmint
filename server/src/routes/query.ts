@@ -1,5 +1,5 @@
 import { Router, Response } from 'express';
-import { authenticateToken, requireDashboardAccess, AuthenticatedRequest } from '../middleware/auth.js';
+import { authenticateToken, getDashboardRowFiltersForUser, requireDashboardAccess, AuthenticatedRequest } from '../middleware/auth.js';
 import { getTableRecords, prepareTableRecords } from '../services/query.js';
 import { createAuditLog } from '../services/audit.js';
 import { sendCsv } from '../services/csv.js';
@@ -15,12 +15,14 @@ router.get('/:dashboardId/:tableName', requireDashboardAccess('detail'), async (
   const { page, limit, search, sortBy, sortOrder } = req.query;
 
   try {
+    const rowFilters = await getDashboardRowFiltersForUser(req.user!.id, req.user!.globalRole, dashboardId);
     const results = await getTableRecords(dashboardId, tableName, {
       page: page ? parseInt(page as string) : undefined,
       limit: limit ? parseInt(limit as string) : undefined,
       search: search as string,
       sortBy: sortBy as string,
-      sortOrder: sortOrder as 'ASC' | 'DESC'
+      sortOrder: sortOrder as 'ASC' | 'DESC',
+      rowFilters
     });
 
     return res.json(results);
@@ -36,10 +38,12 @@ router.get('/:dashboardId/:tableName/export', requireDashboardAccess('export', '
   const { search, sortBy, sortOrder } = req.query;
 
   try {
+    const rowFilters = await getDashboardRowFiltersForUser(req.user!.id, req.user!.globalRole, dashboardId);
     const query = await prepareTableRecords(dashboardId, tableName, {
       search: search as string,
       sortBy: sortBy as string,
-      sortOrder: sortOrder as 'ASC' | 'DESC'
+      sortOrder: sortOrder as 'ASC' | 'DESC',
+      rowFilters
     });
     if (!query?.columns.length) {
       return res.status(400).json({ error: 'No columns available to export' });

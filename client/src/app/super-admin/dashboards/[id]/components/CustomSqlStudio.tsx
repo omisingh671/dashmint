@@ -1,12 +1,14 @@
 'use client';
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SqlParameter } from '@/lib/biTypes';
 import {
   AlertCircle,
   CheckCircle2,
   Database,
+  ExternalLink,
   Loader2,
   Pin,
   Play,
@@ -19,6 +21,7 @@ import { SchemaModelMeta, getApiErrorMessage } from '@/lib/types';
 import TableCellValue from '@/components/TableCellValue';
 import { PinSourceSql } from './PinToDashboardModal';
 import { parseSqlParameterDraft } from '@/lib/sqlParameterDraft';
+import { useDashboardConfig } from '../DashboardConfigContext';
 
 interface SqlPreviewResult {
   columns: Array<{ name: string; displayName: string; type: string }>;
@@ -73,6 +76,9 @@ export default function CustomSqlStudio({
   onRequestPin,
   onCancel
 }: CustomSqlStudioProps) {
+  const { dashboard } = useDashboardConfig();
+  const dataSourceId = dashboard?.dataSource?.id;
+  const restrictedSqlMissing = dashboard?.dataSource?.restrictedSqlConfigured === false;
   const visibleModels = useMemo(() => models.filter(m => m.isVisible), [models]);
   const defaultModel = visibleModels[0];
   const defaultSql = defaultModel ? `SELECT * FROM \`${defaultModel.name}\` LIMIT 25` : 'SELECT 1 AS value';
@@ -280,6 +286,23 @@ export default function CustomSqlStudio({
           Read-only SQL
         </span>
       </div>
+
+      {restrictedSqlMissing && (
+        <div className="rounded-xl border border-warning-line bg-warning-soft p-3.5 text-xs text-warning-ink flex flex-wrap items-center justify-between gap-3">
+          <span>
+            <strong className="font-bold">Restricted SQL connection not configured yet.</strong>{' '}
+            Custom SQL queries require a separate read-only MySQL account scoped to approved reporting views.
+          </span>
+          {dataSourceId && (
+            <Link
+              href={`/super-admin/data-sources/${dataSourceId}`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-warning-line bg-card-bg px-3 py-1.5 font-bold text-warning-ink hover:bg-surface-subtle shrink-0"
+            >
+              Configure Restricted SQL <ExternalLink className="h-3.5 w-3.5" />
+            </Link>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-end gap-3 text-sm">
         <div>

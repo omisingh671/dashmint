@@ -5,10 +5,11 @@ import { useQuery, useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { Plus, Trash2, Check, Sparkles, Search } from 'lucide-react';
 import ConfirmationModal from '@/components/ConfirmationModal';
+import { getApiErrorMessage, type RelationSuggestionItem, type SchemaModelMeta, type TableRelationMeta } from '@/lib/types';
 
 interface RelationsTabProps {
   dashboardId: string;
-  dashboard: any;
+  dashboard?: { models?: SchemaModelMeta[] };
 }
 
 export default function RelationsTab({ dashboardId, dashboard }: RelationsTabProps) {
@@ -26,24 +27,25 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
   const [selectedSuggestions, setSelectedSuggestions] = useState<Record<number, boolean>>({});
 
   // Fetch Suggestions Query
-  const { data: suggestions, isLoading: loadingSuggestions, refetch: refetchSuggestions } = useQuery<any[]>({
+  const { data: suggestions, isLoading: loadingSuggestions, refetch: refetchSuggestions } = useQuery<RelationSuggestionItem[]>({
     queryKey: ['relation-suggestions', dashboardId],
-    queryFn: () => api.get(`/relations/${dashboardId}/suggestions`).then(res => res.data),
+    queryFn: () => api.get<RelationSuggestionItem[]>(`/relations/${dashboardId}/suggestions`).then(res => res.data),
     enabled: showSuggestions
   });
 
   // Bulk Create Mutation
   const bulkCreateRelationsMutation = useMutation({
-    mutationFn: (relsToCreate: any[]) => api.post(`/relations/${dashboardId}/bulk`, { relations: relsToCreate }),
-    onSuccess: (res: any) => {
+    mutationFn: (relsToCreate: RelationSuggestionItem[]) =>
+      api.post<{ createdCount?: number }>(`/relations/${dashboardId}/bulk`, { relations: relsToCreate }),
+    onSuccess: (res) => {
       refetchRelations();
       setShowSuggestions(false);
       setSelectedSuggestions({});
       setRelationsSuccess(`Successfully created ${res.data?.createdCount || 0} relationships.`);
       setRelationsError('');
     },
-    onError: (err: any) => {
-      setRelationsError(err.response?.data?.error || 'Failed to bulk create relationships');
+    onError: (err: unknown) => {
+      setRelationsError(getApiErrorMessage(err, 'Failed to bulk create relationships'));
       setRelationsSuccess('');
     }
   });
@@ -93,13 +95,14 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
   });
 
   // Fetch Relations
-  const { data: relations, refetch: refetchRelations } = useQuery({
+  const { data: relations, refetch: refetchRelations } = useQuery<TableRelationMeta[]>({
     queryKey: ['relations', dashboardId],
-    queryFn: () => api.get(`/relations/${dashboardId}`).then(res => res.data)
+    queryFn: () => api.get<TableRelationMeta[]>(`/relations/${dashboardId}`).then(res => res.data)
   });
 
   const createRelationMutation = useMutation({
-    mutationFn: (newRel: any) => api.post(`/relations/${dashboardId}`, newRel),
+    mutationFn: (newRel: { fromTable: string; fromColumn: string; toTable: string; toColumn: string }) =>
+      api.post(`/relations/${dashboardId}`, newRel),
     onSuccess: () => {
       refetchRelations();
       setFromTable('');
@@ -109,8 +112,8 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
       setRelationsSuccess('Relation added successfully.');
       setRelationsError('');
     },
-    onError: (err: any) => {
-      setRelationsError(err.response?.data?.error || 'Failed to create relation');
+    onError: (err: unknown) => {
+      setRelationsError(getApiErrorMessage(err, 'Failed to create relation'));
       setRelationsSuccess('');
     }
   });
@@ -122,8 +125,8 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
       setRelationsSuccess('Relation deleted successfully.');
       setRelationsError('');
     },
-    onError: (err: any) => {
-      setRelationsError(err.response?.data?.error || 'Failed to delete relation');
+    onError: (err: unknown) => {
+      setRelationsError(getApiErrorMessage(err, 'Failed to delete relation'));
       setRelationsSuccess('');
     }
   });
@@ -182,7 +185,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
               className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-4 text-text-main sm:text-sm"
             >
               <option value="">Select Table</option>
-              {dashboard?.models?.filter((m: any) => m.isVisible).map((model: any) => (
+              {dashboard?.models?.filter(m => m.isVisible).map(model => (
                 <option key={model.id} value={model.name}>{model.displayName} ({model.name})</option>
               ))}
             </select>
@@ -199,9 +202,9 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
             >
               <option value="">Select Column</option>
               {dashboard?.models
-                ?.find((m: any) => m.name === fromTable)
-                ?.fields?.filter((f: any) => f.isVisible)
-                .map((field: any) => (
+                ?.find(m => m.name === fromTable)
+                ?.fields?.filter(f => f.isVisible)
+                .map(field => (
                   <option key={field.id} value={field.name}>{field.displayName} ({field.name})</option>
                 ))}
             </select>
@@ -219,7 +222,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
               className="block w-full rounded-xl border border-card-border bg-card-bg py-2.5 px-4 text-text-main sm:text-sm"
             >
               <option value="">Select Table</option>
-              {dashboard?.models?.filter((m: any) => m.isVisible).map((model: any) => (
+              {dashboard?.models?.filter(m => m.isVisible).map(model => (
                 <option key={model.id} value={model.name}>{model.displayName} ({model.name})</option>
               ))}
             </select>
@@ -236,9 +239,9 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
             >
               <option value="">Select Column</option>
               {dashboard?.models
-                ?.find((m: any) => m.name === toTable)
-                ?.fields?.filter((f: any) => f.isVisible)
-                .map((field: any) => (
+                ?.find(m => m.name === toTable)
+                ?.fields?.filter(f => f.isVisible)
+                .map(field => (
                   <option key={field.id} value={field.name}>{field.displayName} ({field.name})</option>
                 ))}
             </select>
@@ -299,7 +302,7 @@ export default function RelationsTab({ dashboardId, dashboard }: RelationsTabPro
                 </tr>
               </thead>
               <tbody className="divide-y divide-card-border font-medium">
-                {filteredRelations.map((rel: any) => (
+                {filteredRelations.map((rel) => (
                   <tr key={rel.id} className="hover:bg-surface-subtle transition-colors">
                     <td className="py-3.5 font-mono text-xs">
                       <span className="text-text-main font-bold">{rel.fromTable}</span>
