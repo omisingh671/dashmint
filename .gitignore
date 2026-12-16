@@ -4,6 +4,8 @@ node_modules/
 # Next.js build output
 .next/
 out/
+playwright-report/
+test-results/
 
 # Server build output
 dist/

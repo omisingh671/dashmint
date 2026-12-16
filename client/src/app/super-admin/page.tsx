@@ -425,6 +425,14 @@ export default function SuperAdminMainHub() {
               <Download className="h-3.5 w-3.5 text-accent" />
               {exportingLogs ? 'Exporting...' : 'Export CSV'}
             </button>
+
+            <Link
+              href="/super-admin/audit-logs"
+              className="inline-flex items-center gap-1 rounded-xl border border-accent-line bg-accent-soft px-3 py-2 text-xs font-bold text-accent-ink hover:bg-accent hover:text-on-accent transition-colors"
+            >
+              View All Logs
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </div>
         </div>
 

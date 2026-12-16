@@ -131,3 +131,12 @@ h1, h2, h3 {
     outline-color: Highlight;
   }
 }
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

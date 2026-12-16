@@ -1,13 +1,14 @@
 'use client';
 
-import { Database, LayoutDashboard, PanelsTopLeft, Server, Users } from 'lucide-react';
+import { Database, LayoutDashboard, PanelsTopLeft, ScrollText, Server, Users } from 'lucide-react';
 import { SidebarLink } from './WorkspaceShell';
 
 const PLATFORM_LINKS = [
   { label: 'Main Hub', href: '/super-admin', icon: LayoutDashboard },
   { label: 'Data Sources', href: '/super-admin/data-sources', icon: Server },
   { label: 'Dashboards', href: '/super-admin/dashboards', icon: Database },
-  { label: 'Admin Users', href: '/super-admin/admins', icon: Users }
+  { label: 'Admin Users', href: '/super-admin/admins', icon: Users },
+  { label: 'Audit Logs', href: '/super-admin/audit-logs', icon: ScrollText }
 ];
 
 export function SuperAdminPlatformLinks({

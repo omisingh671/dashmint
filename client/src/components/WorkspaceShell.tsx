@@ -2,8 +2,9 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import Link from 'next/link';
-import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, X, type LucideIcon } from 'lucide-react';
+import { KeyRound, LogOut, Menu, PanelLeftClose, PanelLeftOpen, X, type LucideIcon } from 'lucide-react';
 import ThemePicker from './ThemePicker';
+import ChangePasswordModal from './ChangePasswordModal';
 
 export interface WorkspaceUser {
   id: string;
@@ -52,7 +53,7 @@ export function SidebarGroupButton({ label, icon: Icon, onClick }: { label: stri
   );
 }
 
-function SidebarContent({ user, homeHref, isCollapsed, mobile = false, controlRef, onControl, onNavigate, expand, navigation, onLogout }: {
+function SidebarContent({ user, homeHref, isCollapsed, mobile = false, controlRef, onControl, onNavigate, expand, navigation, onChangePassword, onLogout }: {
   user: WorkspaceUser;
   homeHref: string;
   isCollapsed: boolean;
@@ -62,6 +63,7 @@ function SidebarContent({ user, homeHref, isCollapsed, mobile = false, controlRe
   onNavigate?: () => void;
   expand: SidebarNavigation['expand'];
   navigation: (options: SidebarNavigation) => ReactNode;
+  onChangePassword: () => void;
   onLogout: () => void;
 }) {
   return (
@@ -97,6 +99,10 @@ function SidebarContent({ user, homeHref, isCollapsed, mobile = false, controlRe
             <p className="text-[10px] font-semibold uppercase tracking-wider text-rail-accent">{user.globalRole === 'SUPER_ADMIN' ? 'Super Admin' : 'Admin'}</p>
           </div>
         </div>
+        <button type="button" title={isCollapsed ? 'Change Password' : undefined} aria-label="Change Password" onClick={onChangePassword} className={`flex min-h-9 w-full items-center gap-2 rounded-lg text-xs font-medium text-rail-muted hover:bg-rail-surface hover:text-rail-ink ${isCollapsed ? 'justify-center' : 'px-3'}`}>
+          <KeyRound aria-hidden="true" className="size-4 shrink-0" />
+          {!isCollapsed && 'Change Password'}
+        </button>
         <button type="button" title={isCollapsed ? 'Sign Out' : undefined} aria-label="Sign Out" onClick={onLogout} className={`flex min-h-9 w-full items-center gap-2 rounded-lg text-xs font-medium text-rail-muted hover:bg-rail-surface hover:text-rail-ink ${isCollapsed ? 'justify-center' : 'px-3'}`}>
           <LogOut aria-hidden="true" className="size-4 shrink-0" />
           {!isCollapsed && 'Sign Out'}
@@ -118,6 +124,7 @@ export default function WorkspaceShell({ user, homeHref, title, action, navigati
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [focusSection, setFocusSection] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const drawerTrigger = useRef<HTMLButtonElement>(null);
@@ -162,6 +169,7 @@ export default function WorkspaceShell({ user, homeHref, title, action, navigati
           onControl={() => { setFocusSection(null); setCollapsed(value => !value); }}
           expand={expand}
           navigation={navigation}
+          onChangePassword={() => setPasswordModalOpen(true)}
           onLogout={onLogout}
         />
       </aside>
@@ -189,6 +197,7 @@ export default function WorkspaceShell({ user, homeHref, title, action, navigati
               onNavigate={closeDrawer}
               expand={expand}
               navigation={navigation}
+              onChangePassword={() => { closeDrawer(); setPasswordModalOpen(true); }}
               onLogout={onLogout}
             />
           )}
@@ -218,6 +227,11 @@ export default function WorkspaceShell({ user, homeHref, title, action, navigati
           </div>
         </main>
       </div>
+      <ChangePasswordModal
+        open={passwordModalOpen}
+        onClose={() => setPasswordModalOpen(false)}
+        userEmail={user.email}
+      />
     </div>
   );
 }

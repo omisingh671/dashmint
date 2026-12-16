@@ -8,7 +8,8 @@
     "prebuild": "node scripts/check-tailwind-canonical.mjs",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:e2e": "node scripts/run-e2e.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.45.0",
@@ -24,6 +25,7 @@
     "zustand": "^4.5.2"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
