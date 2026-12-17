@@ -64,6 +64,7 @@ const COL_SPAN_CLASSES: Record<number, string> = {
   4: 'col-span-12 md:col-span-6 xl:col-span-4',
   6: 'col-span-12 lg:col-span-6',
   8: 'col-span-12 xl:col-span-8',
+  9: 'col-span-12 xl:col-span-9',
   12: 'col-span-12'
 };
 
@@ -72,6 +73,7 @@ const WIDTH_LABELS: Array<{ span: number; label: string }> = [
   { span: 4, label: '1/3' },
   { span: 6, label: '1/2' },
   { span: 8, label: '2/3' },
+  { span: 9, label: '3/4' },
   { span: 12, label: 'Full' }
 ];
 
@@ -695,9 +697,9 @@ export default function PowerBiCanvas({
     const widgetLoading = isLoading || isPlaceholderData;
 
     return (
-      <div key={w.id} className={`${spanClass} relative group`}>
+      <div key={w.id} className={`${spanClass} relative group flex flex-col`}>
         {effectiveEditMode && (
-          <div className="mb-1.5 px-2.5 py-1.5 rounded-xl bg-inverse text-on-inverse flex flex-wrap items-center justify-between gap-1.5 text-[11px] shadow-md">
+          <div className="mb-1.5 shrink-0 px-2.5 py-1.5 rounded-xl bg-inverse text-on-inverse flex flex-wrap items-center justify-between gap-1.5 text-[11px] shadow-md">
             <div className="flex flex-wrap items-center gap-1 min-w-0">
               <button
                 type="button"
@@ -773,7 +775,7 @@ export default function PowerBiCanvas({
           </div>
         )}
 
-        <div role="status">
+        <div role="status" className="shrink-0">
           {result?.snapshot && <p className="px-3 text-xs text-text-muted">{snapshotLabel(result.snapshot)}</p>}
           {w.type !== 'table' && result?.unappliedFilters?.length ? (
             <p className="mb-1.5 rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning-ink">
@@ -781,36 +783,38 @@ export default function PowerBiCanvas({
             </p>
           ) : null}
         </div>
-        {w.type === 'kpi' ? (
-          <KpiCardWidget widget={w} result={result} isLoading={widgetLoading} currencySymbol={currencySymbol} />
-        ) : w.type === 'table' ? (
-          <TableWidget
-            key={JSON.stringify([viewerScope, w.queryConfigJson])}
-            dashboardId={dashboardId}
-            widget={w}
-            result={result}
-            isLoading={widgetLoading}
-            canExport={canExport}
-            currencySymbol={currencySymbol}
-            runtimeSlicers={runtimeSlicers}
-            runtimeCrossFilters={runtimeCrossFilters}
-            viewerScope={viewerScope}
-          />
-        ) : (
-          <ChartWidget
-            widget={w}
-            result={result}
-            isLoading={widgetLoading}
-            height={chartHeight}
-            currencySymbol={currencySymbol}
-            dashboardId={dashboardId}
-            pageId={activePage?.id}
-            canExport={canExport}
-            canReadDetail={effectiveCanReadDetail}
-            runtimeSlicers={runtimeSlicers}
-            runtimeCrossFilters={runtimeCrossFilters}
-          />
-        )}
+        <div className="flex-1 min-h-0">
+          {w.type === 'kpi' ? (
+            <KpiCardWidget widget={w} result={result} isLoading={widgetLoading} currencySymbol={currencySymbol} />
+          ) : w.type === 'table' ? (
+            <TableWidget
+              key={JSON.stringify([viewerScope, w.queryConfigJson])}
+              dashboardId={dashboardId}
+              widget={w}
+              result={result}
+              isLoading={widgetLoading}
+              canExport={canExport}
+              currencySymbol={currencySymbol}
+              runtimeSlicers={runtimeSlicers}
+              runtimeCrossFilters={runtimeCrossFilters}
+              viewerScope={viewerScope}
+            />
+          ) : (
+            <ChartWidget
+              widget={w}
+              result={result}
+              isLoading={widgetLoading}
+              height={chartHeight}
+              currencySymbol={currencySymbol}
+              dashboardId={dashboardId}
+              pageId={activePage?.id}
+              canExport={canExport}
+              canReadDetail={effectiveCanReadDetail}
+              runtimeSlicers={runtimeSlicers}
+              runtimeCrossFilters={runtimeCrossFilters}
+            />
+          )}
+        </div>
       </div>
     );
   };

@@ -303,7 +303,7 @@ function DataSourceDetailContent() {
             type="button"
             onClick={() => introspectMutation.mutate()}
             disabled={introspectMutation.isPending}
-            className="inline-flex items-center gap-2 rounded-xl bg-success hover:bg-success-ink px-4 py-2.5 text-xs font-bold text-success-on shadow-sm cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-accent hover:bg-accent-hover px-4 py-2.5 text-xs font-bold text-on-accent shadow-sm cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${introspectMutation.isPending ? 'animate-spin' : ''}`} />
             {introspectMutation.isPending ? 'Scanning...' : 'Re-Scan Live DB'}

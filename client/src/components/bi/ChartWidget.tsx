@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { EChartsOption, ECElementEvent } from 'echarts';
 import { AlertCircle, ChevronRight, Download, Filter, ImageDown, Layers, Table2 } from 'lucide-react';
 import EChartBox, { type EChartBoxHandle } from './EChartBox';
 import DrillThroughDialog from './DrillThroughDialog';
 import WidgetFilterInspector from './WidgetFilterInspector';
+import { DEFAULT_CHART_TOKENS, readChartThemeTokens, type ChartThemeTokens } from '@/lib/theme';
 import {
   DashboardWidgetModel,
   TimeGrain,
@@ -19,17 +20,6 @@ import {
 } from '@/lib/biTypes';
 import { useBiFilterStore } from '@/store/biFilterStore';
 import { getWidgetErrorHint } from '@/lib/biErrorHint';
-
-const PALETTE = [
-  '#4f46e5',
-  '#0ea5e9',
-  '#10b981',
-  '#f59e0b',
-  '#8b5cf6',
-  '#ec4899',
-  '#14b8a6',
-  '#f97316'
-];
 
 function chartNumber(value: unknown): number | null {
   const number = typeof value === 'number' || (typeof value === 'string' && value.trim())
@@ -96,6 +86,15 @@ export default function ChartWidget({
 
   const [clickMode, setClickMode] = useState<'auto' | 'crossFilter' | 'drill' | 'detail'>('auto');
   const [detailTarget, setDetailTarget] = useState<{ open: boolean; value?: string }>({ open: false });
+  const [themeTokens, setThemeTokens] = useState<ChartThemeTokens>(DEFAULT_CHART_TOKENS);
+
+  useEffect(() => {
+    const sync = () => setThemeTokens(readChartThemeTokens());
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => observer.disconnect();
+  }, []);
 
   const resolvedMode: 'crossFilter' | 'drill' | 'detail' =
     clickMode !== 'auto'
@@ -129,6 +128,7 @@ export default function ChartWidget({
 
   const option = useMemo<EChartsOption>(() => {
     const rows = result?.data || [];
+    const palette = themeTokens.palette;
     const dimKey = primaryDimConfig?.key || dimCol?.key || '';
     const categories = rows.map(r => {
       const val = r[dimKey];
@@ -148,17 +148,20 @@ export default function ChartWidget({
           value,
           displayValue: formatBiValue(r[mKey], metricFormat, currencySymbol),
           itemStyle: {
-            color: PALETTE[i % PALETTE.length],
+            color: palette[i % palette.length],
             opacity: isDimmed ? 0.3 : 1
           }
         }];
       });
 
       return {
-        color: PALETTE,
+        color: palette,
         tooltip: {
           trigger: 'item',
           renderMode: 'richText',
+          backgroundColor: themeTokens.cardBg,
+          borderColor: themeTokens.cardBorder,
+          textStyle: { color: themeTokens.foreground },
           formatter: (params: unknown) => {
             const p = params as { name: string; data: { displayValue: string }; percent: number };
             return `${p.name}\n${p.data.displayValue} (${p.percent}%)`;
@@ -169,7 +172,7 @@ export default function ChartWidget({
             ? {
                 bottom: 0,
                 type: 'scroll',
-                textStyle: { fontSize: 11, color: '#64748b' }
+                textStyle: { fontSize: 11, color: themeTokens.textMuted }
               }
             : undefined,
         series: [
@@ -179,7 +182,7 @@ export default function ChartWidget({
             radius: ['46%', '72%'],
             center: ['50%', visual.showLegend !== false ? '44%' : '50%'],
             avoidLabelOverlap: true,
-            itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 },
+            itemStyle: { borderRadius: 6, borderColor: themeTokens.cardBg, borderWidth: 2 },
             label: { show: false },
             data: pieData
           }
@@ -190,7 +193,7 @@ export default function ChartWidget({
     const isHorizontal = widget.type === 'bar' && visual.orientation === 'horizontal';
 
     const series = metricCols.map((mCol, sIdx) => {
-      const seriesColor = PALETTE[sIdx % PALETTE.length];
+      const seriesColor = palette[sIdx % palette.length];
       const baseData = rows.map((r, idx) => {
         const val = chartNumber(r[mCol.key]) ?? '-';
         if (widget.type === 'bar' && isSourceOfCrossFilter && categories[idx] !== crossFilter?.value) {
@@ -252,9 +255,9 @@ export default function ChartWidget({
     const categoryAxis = {
       type: 'category' as const,
       data: categories,
-      axisLine: { lineStyle: { color: '#e2e8f0' } },
+      axisLine: { lineStyle: { color: themeTokens.cardBorder } },
       axisLabel: {
-        color: '#64748b',
+        color: themeTokens.textMuted,
         fontSize: 11,
         width: 90,
         overflow: 'truncate' as const
@@ -263,9 +266,9 @@ export default function ChartWidget({
 
     const valueAxis = {
       type: 'value' as const,
-      splitLine: { lineStyle: { color: '#f1f5f9' } },
+      splitLine: { lineStyle: { color: themeTokens.surfaceSubtle } },
       axisLabel: {
-        color: '#64748b',
+        color: themeTokens.textMuted,
         fontSize: 11,
         formatter: (v: number) =>
           metricFormat === 'currency'
@@ -275,9 +278,12 @@ export default function ChartWidget({
     };
 
     return {
-      color: PALETTE,
+      color: palette,
       tooltip: {
         trigger: 'axis',
+        backgroundColor: themeTokens.cardBg,
+        borderColor: themeTokens.cardBorder,
+        textStyle: { color: themeTokens.foreground },
         axisPointer: { type: widget.type === 'bar' ? 'shadow' : 'line' },
         valueFormatter: (value: unknown) => formatBiValue(value, metricFormat, currencySymbol)
       },
@@ -285,7 +291,7 @@ export default function ChartWidget({
         metricCols.length > 1
           ? {
               bottom: 0,
-              textStyle: { fontSize: 11, color: '#64748b' }
+              textStyle: { fontSize: 11, color: themeTokens.textMuted }
             }
           : undefined,
       grid: {
@@ -313,7 +319,8 @@ export default function ChartWidget({
     metricFormat,
     currencySymbol,
     isSourceOfCrossFilter,
-    crossFilter?.value
+    crossFilter?.value,
+    themeTokens
   ]);
 
   const handlePointClick = (params: ECElementEvent) => {

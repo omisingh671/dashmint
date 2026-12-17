@@ -88,8 +88,11 @@ export default function ThemePicker({ collapsed }: { collapsed: boolean }) {
               onChange={() => selectTheme(theme.id)}
               className="absolute inset-0 z-10 size-full cursor-pointer opacity-0"
             />
-            <span aria-hidden="true" data-theme={theme.id} className="flex h-4 w-6 shrink-0 overflow-hidden rounded-sm border border-rail-control bg-sidebar-bg forced-color-adjust-none">
-              <span className="h-full w-1/2 bg-rail-accent" />
+            <span aria-hidden="true" data-theme={theme.id} className="grid h-4 w-8 shrink-0 grid-cols-4 overflow-hidden rounded-sm border border-rail-control bg-sidebar-bg forced-color-adjust-none">
+              <span className="h-full bg-sidebar-bg" />
+              <span className="h-full bg-rail-accent" />
+              <span className="h-full bg-bg-main" />
+              <span className="h-full bg-accent" />
             </span>
             <span className="flex-1">{theme.name}</span>
             {theme.id === selected && <Check aria-hidden="true" className="size-3.5 shrink-0 text-rail-accent" />}

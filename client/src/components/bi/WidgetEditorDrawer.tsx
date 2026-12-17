@@ -1377,6 +1377,7 @@ export default function WidgetEditorDrawer({
                 <option value={4}>1/3 Width</option>
                 <option value={6}>1/2 Width</option>
                 <option value={8}>2/3 Width</option>
+                <option value={9}>3/4 Width</option>
                 <option value={12}>Full Width</option>
               </select>
             </div>

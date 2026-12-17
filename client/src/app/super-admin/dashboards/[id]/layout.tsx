@@ -335,7 +335,7 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
               type="button"
               disabled={autoGenerateMutation.isPending || !(dashboard?.models && dashboard.models.length > 0)}
               onClick={() => autoGenerateMutation.mutate()}
-              className="inline-flex items-center gap-2 rounded-xl bg-success hover:bg-success-ink active:scale-95 px-4 py-2.5 text-xs font-bold text-success-on shadow-md cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl border border-accent-line bg-accent-soft hover:bg-accent-subtle active:scale-95 px-4 py-2.5 text-xs font-bold text-accent-ink shadow-xs cursor-pointer disabled:opacity-50"
             >
               {autoGenerateMutation.isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -476,20 +476,22 @@ export default function DashboardConfigLayout({ children }: { children: React.Re
               onClick={e => e.stopPropagation()}
             >
               <div className="flex items-center gap-2.5 border-b border-card-border px-4 py-3 bg-surface-subtle">
-                <Search className="h-4 w-4 text-text-muted shrink-0" />
-                <input
-                  type="text"
-                  autoFocus
-                  value={jumpQuery}
-                  onChange={e => setJumpQuery(e.target.value)}
-                  placeholder="Jump to Tables, Links, Rulesets, Restricted SQL, Custom SQL, AI Studio..."
-                  className="flex-1 bg-transparent text-sm text-text-main focus:outline-none"
-                />
+                <div className="flex flex-1 items-center gap-2.5 rounded-xl border border-card-border bg-card-bg px-3 py-2 shadow-xs transition-all focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
+                  <Search className="h-4 w-4 text-text-muted shrink-0" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={jumpQuery}
+                    onChange={e => setJumpQuery(e.target.value)}
+                    placeholder="Jump to Tables, Links, Rulesets, Restricted SQL, Custom SQL, AI Studio..."
+                    className="w-full bg-transparent text-sm text-text-main placeholder:text-text-muted focus:outline-none focus-visible:outline-none"
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() => setJumpOpen(false)}
                   aria-label="Close quick jump"
-                  className="p-1 rounded-lg text-text-muted hover:text-text-main cursor-pointer"
+                  className="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-hover cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>

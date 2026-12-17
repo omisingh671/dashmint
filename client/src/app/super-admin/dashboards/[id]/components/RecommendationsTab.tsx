@@ -327,7 +327,7 @@ export default function RecommendationsTab({ dashboardId }: { dashboardId: strin
                 </Link>
                 <button
                   type="button"
-                  className="min-h-8 inline-flex items-center gap-1.5 rounded-lg bg-success px-3 py-1.5 text-xs font-bold text-success-on hover:bg-success-ink disabled:opacity-50 cursor-pointer"
+                  className="min-h-8 inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-on-accent hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
                   disabled={publishMut.isPending}
                   onClick={() => publishMut.mutate()}
                 >

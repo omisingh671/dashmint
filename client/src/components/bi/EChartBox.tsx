@@ -27,10 +27,14 @@ const EChartBox = forwardRef<EChartBoxHandle, EChartBoxProps>(function EChartBox
     () => ({
       exportPngDataUrl: () => {
         if (!chartRef.current) return null;
+        const backgroundColor =
+          typeof window !== 'undefined'
+            ? window.getComputedStyle(document.documentElement).getPropertyValue('--card-bg').trim() || '#ffffff'
+            : '#ffffff';
         return chartRef.current.getDataURL({
           type: 'png',
           pixelRatio: 2,
-          backgroundColor: '#ffffff'
+          backgroundColor
         });
       }
     }),

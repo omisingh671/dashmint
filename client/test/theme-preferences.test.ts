@@ -73,5 +73,8 @@ test('all registered palettes keep readable text and visible control boundaries'
     assert.ok(contrast(control, white) >= 3, theme.id);
     assert.ok(contrast(railControl, railSurface) >= 3, theme.id);
     assert.ok(contrast(accent, rgb('background')) >= 3, theme.id);
+    for (let idx = 1; idx <= 8; idx++) {
+      rgb(`chart-${idx}`);
+    }
   }
 });

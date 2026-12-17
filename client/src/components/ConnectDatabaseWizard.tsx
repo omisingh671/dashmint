@@ -947,7 +947,7 @@ export default function ConnectDatabaseWizard({ isOpen, onClose, onSuccess }: Co
                 type="submit"
                 form="wizard-step3-form"
                 disabled={createDashboardMutation.isPending || !dashboardName.trim()}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-success hover:bg-success-ink text-xs font-bold text-success-on shadow-md cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-xs font-bold text-on-accent shadow-md cursor-pointer disabled:opacity-50"
               >
                 {createDashboardMutation.isPending ? (
                   <>

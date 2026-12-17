@@ -297,7 +297,7 @@ export default function ConnectionTab({ dashboardId, dashboard, refetch }: Conne
               type="button"
               onClick={() => introspectMutation.mutate()}
               disabled={introspectMutation.isPending || !dashboard?.connection}
-              className="inline-flex items-center gap-2 rounded-xl bg-success hover:bg-success-ink active:scale-95 px-5 py-3 text-sm font-bold text-success-on shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl border border-accent-line bg-accent-soft hover:bg-accent-subtle active:scale-95 px-5 py-3 text-sm font-bold text-accent-ink shadow-xs hover:shadow-sm transition-all cursor-pointer disabled:opacity-50"
             >
               <Play className="h-4 w-4" />
               {introspectMutation.isPending ? 'Syncing Schema...' : 'Trigger Live Introspection'}

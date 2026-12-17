@@ -318,7 +318,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
                         type="text"
                         value={model.displayName}
                         onChange={(e) => handleModelNameChange(mIdx, e.target.value)}
-                        className="bg-transparent border-b border-transparent hover:border-line-strong focus:border-accent text-text-main text-sm font-bold py-0.5 px-2 focus:ring-0 focus:outline-none w-52 transition-all rounded"
+                        className="bg-transparent border border-transparent hover:border-line-strong focus:border-accent focus:ring-2 focus:ring-accent/20 text-text-main text-sm font-bold py-0.5 px-2 focus:outline-none focus-visible:outline-none w-52 transition-all rounded-lg"
                       />
                     </div>
 
@@ -370,7 +370,7 @@ export default function SchemaTab({ dashboardId, dashboard, refetch }: SchemaTab
                                   type="text"
                                   value={field.displayName}
                                   onChange={(e) => handleFieldNameChange(mIdx, fIdx, e.target.value)}
-                                  className="bg-transparent border-b border-transparent hover:border-card-border focus:border-accent text-text-main text-xs py-0.5 px-2 focus:ring-0 focus:outline-none w-52 transition-all rounded font-medium"
+                                  className="bg-transparent border border-transparent hover:border-card-border focus:border-accent focus:ring-2 focus:ring-accent/20 text-text-main text-xs py-0.5 px-2 focus:outline-none focus-visible:outline-none w-52 transition-all rounded-lg font-medium"
                                 />
                               </td>
                               <td className="py-3 text-[10px] font-bold text-text-muted uppercase font-mono">{field.type}</td>
