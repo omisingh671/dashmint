@@ -268,7 +268,7 @@ export default function WidgetEditorDrawer({
   const [sqlBindings, setSqlBindings] = useState(JSON.stringify(initial.rawQueryConfig?.sqlFilterBindings ?? [], null, 2));
   const [sqlParameters, setSqlParameters] = useState(JSON.stringify(initial.rawQueryConfig?.sqlParameters ?? [], null, 2));
   const isCustomSqlWidget = !!initial.customSql;
-  const hasQueryPanels = !!editingWidget && !isCustomSqlWidget;
+  const hasQueryPanels = !isCustomSqlWidget;
   const [queryPanel, setQueryPanel] = useState<QueryPanel>('visual');
   const [focusedTab, setFocusedTab] = useState<QueryPanel>('visual');
   const [technicalMode] = useTechnicalMode();
@@ -812,29 +812,50 @@ export default function WidgetEditorDrawer({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-scrim/40 backdrop-blur-xs">
-      <div className="bg-card-bg w-full max-w-lg h-full shadow-2xl border-l border-card-border flex flex-col">
-        <div className="px-6 py-4 border-b border-card-border flex items-center justify-between bg-surface-subtle">
-          <div>
+      <div className="bg-card-bg w-full max-w-xl h-full shadow-2xl border-l border-card-border flex flex-col">
+        <div className="px-6 py-4 border-b border-card-border flex items-center justify-between gap-3 bg-surface-subtle">
+          <div className="min-w-0">
             <h2 className="text-base font-black text-text-main">
               {editingWidget ? 'Edit widget' : 'Add widget'}
             </h2>
-            <p className="text-xs text-text-muted">{title || 'Configure the visual and its data query.'}</p>
+            <p className="text-xs text-text-muted truncate">{title || 'Configure the visual and its data query.'}</p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close widget editor"
-            className="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-hover/60 cursor-pointer"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {hasQueryPanels && (
+              <button
+                type="button"
+                aria-expanded={showAdvancedOptions}
+                onClick={() => {
+                  const next = !showAdvancedOptions;
+                  if (!next && queryPanel !== 'visual') selectQueryPanel('visual');
+                  setAdvancedOverride(next);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                  showAdvancedOptions
+                    ? 'border-accent-line bg-accent-soft text-accent-ink'
+                    : 'border-card-border bg-card-bg text-text-muted hover:text-text-main hover:bg-surface-hover'
+                }`}
+              >
+                {showAdvancedOptions ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                {showAdvancedOptions ? 'Hide SQL & Advanced' : 'SQL & Advanced'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close widget editor"
+              className="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-hover/60 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
-        {hasQueryPanels && (
+        {hasQueryPanels && showAdvancedOptions && (
           <div
             role="tablist"
             aria-label="Widget editor views"
-            className="flex shrink-0 items-center justify-between gap-3 overflow-x-auto border-b border-card-border bg-card-bg px-4 sm:px-6"
+            className="flex shrink-0 flex-wrap items-center gap-2 border-b border-card-border bg-card-bg px-6"
             onBlur={event => {
               if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(queryPanel);
             }}
@@ -849,37 +870,22 @@ export default function WidgetEditorDrawer({
               tabs[next]?.focus();
             }}
           >
-            <div className="flex gap-3">
-              {QUERY_PANELS.filter(panel => panel.id === 'visual' || showAdvancedOptions).map(panel => (
-                <button
-                  key={panel.id}
-                  id={`${queryPanelId}-tab-${panel.id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={queryPanel === panel.id}
-                  aria-controls={`${queryPanelId}-panel-${panel.id}`}
-                  tabIndex={focusedTab === panel.id ? 0 : -1}
-                  onFocus={() => setFocusedTab(panel.id)}
-                  onClick={() => selectQueryPanel(panel.id)}
-                  className="shrink-0 cursor-pointer whitespace-nowrap border-b-2 border-transparent px-1.5 py-3 text-sm font-semibold text-text-muted hover:bg-surface-subtle hover:text-text-main active:bg-accent-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus aria-selected:border-accent aria-selected:text-accent-ink"
-                >
-                  {panel.label}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              aria-expanded={showAdvancedOptions}
-              onClick={() => {
-                const next = !showAdvancedOptions;
-                if (!next && queryPanel !== 'visual') selectQueryPanel('visual');
-                setAdvancedOverride(next);
-              }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-card-border bg-surface-subtle px-2.5 py-1 text-[11px] font-semibold text-text-muted hover:text-text-main cursor-pointer"
-            >
-              {showAdvancedOptions ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              {showAdvancedOptions ? 'Hide SQL & Advanced' : 'SQL & Advanced'}
-            </button>
+            {QUERY_PANELS.map(panel => (
+              <button
+                key={panel.id}
+                id={`${queryPanelId}-tab-${panel.id}`}
+                type="button"
+                role="tab"
+                aria-selected={queryPanel === panel.id}
+                aria-controls={`${queryPanelId}-panel-${panel.id}`}
+                tabIndex={focusedTab === panel.id ? 0 : -1}
+                onFocus={() => setFocusedTab(panel.id)}
+                onClick={() => selectQueryPanel(panel.id)}
+                className="shrink-0 cursor-pointer whitespace-nowrap border-b-2 border-transparent px-2.5 py-2.5 text-xs font-bold text-text-muted hover:bg-surface-subtle hover:text-text-main active:bg-accent-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus aria-selected:border-accent aria-selected:text-accent-ink"
+              >
+                {panel.label}
+              </button>
+            ))}
           </div>
         )}
 
@@ -1479,9 +1485,15 @@ export default function WidgetEditorDrawer({
               hidden={queryPanel !== 'definition'}
               className="space-y-2"
             >
-              <label htmlFor={`${queryPanelId}-definition`} className="block text-sm font-semibold text-text-main">
-                Structured query (JSON)
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor={`${queryPanelId}-definition`} className="block text-sm font-semibold text-text-main">
+                  Structured query (JSON)
+                </label>
+                <span className="text-[11px] text-text-muted">Edit filters, joins, or expressions</span>
+              </div>
+              <p className="rounded-lg border border-card-border bg-surface-subtle px-3 py-2 text-[11px] text-text-muted">
+                You can preview in <strong>Generated SQL</strong> or click <strong>{editingWidget ? 'Save widget' : 'Add widget'}</strong> directly without switching back to Visual fields.
+              </p>
               <textarea
                 id={`${queryPanelId}-definition`}
                 value={queryText ?? ''}
